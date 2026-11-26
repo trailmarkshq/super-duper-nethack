@@ -8,10 +8,9 @@
 // of the build: this repository plus NetHack 5.0.0, which the patches apply to). The game is fully offline:
 // three.js and the fonts come from web/vendor/ (scripts/vendor.mjs), never from a CDN.
 //
-// macOS: signed with a "Developer ID Application" certificate from the keychain and notarized with the
-// notarytool profile NOTARY_PROFILE (default "sdnethack-notary"; create it once with
-// `xcrun notarytool store-credentials sdnethack-notary --apple-id ... --team-id ...`).
-// Without the certificate the Mac build is left unsigned, with a warning.
+// macOS: ad-hoc signed (no Apple account; Apple Silicon needs at least that) and not notarized. That's fine
+// through Steam, which doesn't quarantine what it installs; a browser download would be blocked by Gatekeeper,
+// so the desktop builds are distributed on Steam only.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -88,12 +87,6 @@ sh("zip", ["-qry", join(SRC, `${SLUG}-${VERSION}-src.zip`), `${SLUG}-${VERSION}-
 rmSync(SRCDIR, { recursive: true });
 
 // ---- package ---------------------------------------------------------------------------------------------
-const devId = (() => {
-  if (process.platform !== "darwin") return null;
-  const ids = sh("security", ["find-identity", "-v", "-p", "codesigning"]);
-  return /"(Developer ID Application: [^"]+)"/.exec(ids)?.[1] || null;
-})();
-
 for (const t of targets) {
   const [platform, arch] = TARGETS[t];
   const opts = {
@@ -105,14 +98,14 @@ for (const t of targets) {
   };
   const icon = join(GAME, "electron/icon");
   if (existsSync(icon + (platform === "darwin" ? ".icns" : ".ico"))) opts.icon = icon;
-  if (platform === "darwin") {
-    if (devId) {
-      opts.osxSign = { identity: devId };
-      opts.osxNotarize = { keychainProfile: process.env.NOTARY_PROFILE || "sdnethack-notary" };
-    } else console.warn("\n!! no Developer ID Application certificate in the keychain: the Mac build is NOT signed or notarized\n");
-  }
   console.log(`packaging ${t} (${platform}-${arch})...`);
   const [appDir] = await packager(opts);
+  if (platform === "darwin") {
+    if (process.platform !== "darwin") throw new Error("the Mac build is signed with codesign: build it on a Mac");
+    const app = join(appDir, `${NAME}.app`);
+    sh("codesign", ["--force", "--deep", "--sign", "-", app]);
+    sh("codesign", ["--verify", "--deep", "--strict", app]);
+  }
   cpSync(LIC, join(appDir, "licenses"), { recursive: true });
   cpSync(SRC, join(appDir, "source"), { recursive: true });
   // the licenses and source sit beside the .app, so the signature over the bundle stays intact

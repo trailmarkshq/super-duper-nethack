@@ -8,8 +8,9 @@ By Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam.
 
 ## Play
 
-- **In the browser:** the GitHub Pages version (link once public).
-- **Desktop:** Windows, macOS and Linux builds (Steam, and the Releases page).
+- **In the browser, free:** the GitHub Pages version (link once public).
+- **Desktop (Windows, macOS, Linux):** on Steam (link once the store page is up). To make a desktop build
+  yourself, see below.
 - A plain text mode is included (`text.html`), for browsers without WebGL.
 
 ## Build from source

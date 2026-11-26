@@ -34,6 +34,9 @@ const KILLCAM = false;
 /* the closest you can scroll in: as close as a fight brings you (FIGHT_ZOOM in frame). Nearer, the simple bodies
    are seen too well (their facets, joins and flat tops show), and bigger pixels don't hide that */
 const ZOOM_MIN = .8;
+/* the scroll wheel goes a little nearer than that (2026-11-26, user: "just a bit further"); ZOOM_MIN still sets
+   the floors the camera's own lean-ins are measured from */
+const ZOOM_IN = .7;
 const TOP_THING = .66, TOP_MON = .76, TOP_FIG = .8;   // the overview's letters: things' as big as the remembered ones, creatures' a little bigger since a figure stands on them, and the figures sized to match
 const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the eye, so they don't shift on screen): over walls and trees, with their letters between
 import { heroMotion, monMotion, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt } from "./motions.js";
@@ -497,7 +500,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.takeCamera();
-      this.zoom = Math.min(this.zoomMax || 2, Math.max(Math.min(ZOOM_MIN, this.zoom), this.zoom * (1 + e.deltaY * .0012)));
+      this.zoom = Math.min(this.zoomMax || 2, Math.max(Math.min(ZOOM_IN, this.zoom), this.zoom * (1 + e.deltaY * .0012)));
     }, { passive: false });
     this.resize();
     requestAnimationFrame(() => this.frame());
@@ -5336,7 +5339,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // leaving by the stairs, the camera goes a little way with you: in after you going down, up going up
     const tro = this.trans?.mode === "out" ? this.trans : null, lv = tro ? sm(Math.min(1, (t - tro.t0) / tro.dur)) : 0;
     const dist = (dOwn + (Math.min(dOwn, base * FIGHT_ZOOM) - dOwn) * fk) * (1 - .05 * punch * (1 - ov)) * (1 + (this.cameDown ? .55 : -.3) * arrK * arrK) * (1 + (tro && tro.key.endsWith(":up") ? .14 : -.16) * lv);
-    this.sfx?.view(Math.max(0, Math.min(1, Math.log(dist / (base * FIGHT_ZOOM)) / Math.log(4))), Math.max(0, Math.min(1, (1 - this.zoom) / (1 - ZOOM_MIN))));   // the camera is the microphone; pull = how far you've leaned in yourself
+    this.sfx?.view(Math.max(0, Math.min(1, Math.log(dist / (base * FIGHT_ZOOM)) / Math.log(4))), Math.max(0, Math.min(1, (1 - this.zoom) / (1 - ZOOM_IN))));   // the camera is the microphone; pull = how far you've leaned in yourself
     this.camDist = dist; this.camAuto = fk > .001 || nudge > .02 || fin > .001 || arrK > .001 || punch > .001;   // (is it doing anything by itself?)
     if (cm) { if (cm.d === null) cm.d = cm.tilt - tilt; tilt += cm.d * cmK; }
     this.camTilt = tilt;

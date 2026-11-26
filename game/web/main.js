@@ -27,7 +27,7 @@ try {
 // statushilites:3 and the hilite_status rules colour the status by NetHack's own rules (see "Configuring Status
 // Hilites" in the Guidebook), only where something is wrong: hit points low, hunger, a heavy load, a trouble.
 // hitpointbar draws NetHack's hit point bar (under the status here). All of it can be changed in O.
-const OPTIONS = ["time", "showexp", "hilite_pet", "color", "number_pad:1", "runmode:walk", "menu_objsyms:entries", "statushilites:3", "hitpointbar"].join(",");
+const OPTIONS = ["time", "showexp", "hilite_pet", "color", "number_pad:1", "runmode:walk", "menu_objsyms:entries", "statushilites:3", "hitpointbar", "toptenwin"].join(",");
 const HILITES = [
   "hitpoints/criticalhp/red&inverse/<34%/red",
   "hunger/hungry/yellow/weak/red/fainting/red&inverse",

@@ -344,7 +344,11 @@ export class WinPort {
       // what's on the square you step onto: shown without waiting, gone with your next key (which still
       // counts), and each thing in it can be picked up with a click
       if (win.lines.some((l) => /^Things that (?:are|you feel) here/.test((l.text || "").trim()))) { this.pileUp = true; this.view.showPile(win.lines); return; }
-      if (win.lines.length) await this.showText(win.lines);
+      // the score list at the end (toptenwin, main.js): NetHack lays its columns out with spaces, so it keeps them
+      if (win.lines.some((l) => /^\s*No\s+Points\s+Name/.test(l.text || ""))) {
+        const lines = win.lines.slice(win.lines.findIndex((l) => (l.text || "").trim()));
+        await this.showText(lines, "High scores", { pre: true });
+      } else if (win.lines.length) await this.showText(win.lines);
     }
   }
 
@@ -688,8 +692,8 @@ export class WinPort {
   }
 
   // text window: Space pages, Enter/Esc close
-  async showText(lines, title = "") {
-    this.view.showText(lines, title);
+  async showText(lines, title = "", opts = {}) {
+    this.view.showText(lines, title, opts);
     this.textOpen = true;   // a click on the map closes it (world3d)
     for (;;) {
       const k = await this.nextKey();

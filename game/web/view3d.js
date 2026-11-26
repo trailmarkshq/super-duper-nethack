@@ -177,7 +177,7 @@ export class View3D extends TextView {
     this.overlayEl.className = "overlay side" + (how === 0 ? " ro" : "");
     this.wireOverlay();
   }
-  showText(lines, title) {
+  showText(lines, title, { pre = false } = {}) {
     // NetHack lists a pile underfoot in a window, not a message: the standing-on hint says how many
     const tl = (lines || []).map((l) => (l.text || "").trim()).filter(Boolean);
     const th = tl.findIndex((t) => /^Things that are here/.test(t)), pile = th < 0 ? [] : tl.slice(th + 1);
@@ -185,11 +185,13 @@ export class View3D extends TextView {
     let html = title ? `<div class="head">${esc(title)}</div>` : "";
     // a line's leading spaces become its margin, so when a long line wraps it carries on under its own text
     const line = (l) => { const tx = l.text || "", n = tx.length - tx.trimStart().length; return `<div class="line" style="--i:${n}"><span class="${attrCls(l.attr).trim()}">${esc(tx.slice(n)) || "&nbsp;"}</span></div>`; };
-    html += `<div class="body text">${lines.map(line).join("")}</div>`;
+    // pre: a table NetHack lines up with spaces (the high scores), shown as it is, centred, your own line marked (bold)
+    const preLine = (l) => `<div class="line"><span class="${attrCls(l.attr).trim()}">${esc(l.text || "") || "&nbsp;"}</span></div>`;
+    html += `<div class="body text${pre ? " pre" : ""}">${lines.map(pre ? preLine : line).join("")}</div>`;
     html += `<div class="foot"><span class="info"></span><span class="where"></span><button data-key="27"><kbd>Esc</kbd>close</button></div>`;
     this.footerExtra = "";
     this.openOverlay(html);
-    this.overlayEl.className = "overlay side text";
+    this.overlayEl.className = pre ? "overlay text scores" : "overlay side text";
     this.wireOverlay();
   }
   /* "What do you want to eat? [fg or ?*]": the items it suggests, on the right, like a menu.

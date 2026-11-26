@@ -1,0 +1,26 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index f974bc490..8feb2c530 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -781,19 +781,8 @@ opt_terminate(void)
+     /*NOTREACHED*/
+ }
+ 
+-/* show the sysconf file name, playground directory, run-time configuration
+-   file name, dumplog file name if applicable, and some other things */
+-ATTRNORETURN void
+-after_opt_showpaths(const char *dir)
+-{
+-#ifdef CHDIR
+-    chdirx(dir, FALSE);
+-#else
+-    nhUse(dir);
+-#endif
+-    opt_terminate();
+-    /*NOTREACHED*/
+-}
++/* sdnethack: after_opt_showpaths() is now defined in src/earlyarg.c;
++   the duplicate copy that used to live here broke the WASM link. */
+ 
+ #ifdef __EMSCRIPTEN__
+ /***

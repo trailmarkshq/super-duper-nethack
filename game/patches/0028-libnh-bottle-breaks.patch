@@ -1,0 +1,91 @@
+diff --git a/include/extern.h b/include/extern.h
+index 1786497dd..2425e0f8e 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4052,6 +4052,7 @@ extern void free_nhuuid(void);
+ #define RH_EV_CAST 10     /* a spell is cast: by a monster, or the hero (patch 0017) */
+ #define RH_EV_MAGIC 11    /* a magical trap goes off under someone (patch 0017) */
+ #define RH_EV_WAND 12     /* a wand zapped, or its unseen beam's effect seen (patch 0022) */
++#define RH_EV_BREAK 13    /* a potion's bottle breaks (patch 0028) */
+ #define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
+ #define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
+ #define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+@@ -4073,6 +4074,8 @@ extern void sdnethack_magic(struct monst *, struct trap *);
+ #define SDNETHACK_MAGIC(m, t) sdnethack_magic((m), (t))
+ extern void sdnethack_wand(struct monst *, struct monst *, int, int, int);
+ #define SDNETHACK_WAND(z, m, x, y, w) sdnethack_wand((z), (m), (x), (y), (w))
++extern void sdnethack_break(struct monst *, coordxy, coordxy);
++#define SDNETHACK_BREAK(m, x, y) sdnethack_break((m), (x), (y))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
+@@ -4082,6 +4085,7 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+ #define SDNETHACK_ATTACK(t, a, d, k, w) do { } while (0)
+ #define SDNETHACK_CAST(m, o) do { } while (0)
++#define SDNETHACK_BREAK(m, x, y) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+ #define SDNETHACK_WAND(z, m, x, y, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+diff --git a/src/dothrow.c b/src/dothrow.c
+index 6b22be638..af0fcfa71 100644
+--- a/src/dothrow.c
++++ b/src/dothrow.c
+@@ -2498,6 +2498,8 @@ breakobj(
+         break;
+     case POT_WATER:      /* really, all potions */
+         obj->in_use = 1; /* in case it's fatal */
++        if (!Blind && cansee(x, y))
++            SDNETHACK_BREAK((struct monst *) 0, x, y);
+         if (obj->otyp == POT_OIL && obj->lamplit) {
+             explode_oil(obj, x, y);
+         } else if (next2u(x, y)) {
+diff --git a/src/potion.c b/src/potion.c
+index cda436427..e5d6e9e08 100644
+--- a/src/potion.c
++++ b/src/potion.c
+@@ -1633,6 +1633,7 @@ potionhit(struct monst *mon, struct obj *obj, int how)
+     if (isyou) {
+         tx = u.ux, ty = u.uy;
+         distance = 0;
++        SDNETHACK_BREAK(mon, tx, ty);
+         pline_The("%s crashes on your %s and breaks into shards.", botlnam,
+                   body_part(HEAD));
+         losehp(Maybe_Half_Phys(rnd(2)),
+@@ -1669,6 +1670,7 @@ potionhit(struct monst *mon, struct obj *obj, int how)
+                 Strcpy(buf, mnam);
+             }
+             Soundeffect(se_potion_crash_and_break, 60);
++            SDNETHACK_BREAK(mon, tx, ty);
+             pline_The("%s crashes on %s and breaks into shards.", botlnam,
+                       buf);
+         }
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index fe3941b55..198dfac71 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1046,6 +1046,24 @@ sdnethack_wand(struct monst *zapper, struct monst *target, int x, int y, int what)
+     rh_ev[n][7] = what;
+ }
+ 
++/* A potion's bottle breaks (patch 0028): on someone's head, or on the floor
++   (mtmp is null).  Recorded just before NetHack says so, and only where it
++   does: the hero's own head, or a square the hero can see.  Nothing about
++   the potion itself: the view has the bottle it saw in flight. */
++void
++sdnethack_break(struct monst *mtmp, coordxy x, coordxy y)
++{
++    int n = rh_ev_n;
++
++    sdnethack_event(RH_EV_BREAK, (struct monst *) 0, mtmp ? mtmp : &gy.youmonst);
++    if (rh_ev_n == n)
++        return;
++    rh_ev[n][4] = x;
++    rh_ev[n][5] = y;
++    if (!mtmp)
++        rh_ev[n][6] = -2; /* nobody: the floor */
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,

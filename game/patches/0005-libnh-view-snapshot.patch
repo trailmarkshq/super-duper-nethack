@@ -1,0 +1,47 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index e63eaff43..55e06e653 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -826,6 +826,42 @@ sdnethack_extcmd_flags(int i)
+     struct ext_func_tab *e = extcmds_getentry(i);
+     return e ? e->flags : 0U;
+ }
++
++/* sdnethack: read-only snapshot of what the hero can see and remembers, for
++   the 3D view.  Per map square, 4 bytes into buf (COLNO*ROWNO*4, row-major
++   by y):
++     [0] lastseentyp: the terrain type as of the last time the hero saw
++         the square.  This is the real typ, so secret doors and corridors
++         come through as SDOOR and SCORR: the view must draw them as wall
++         and solid rock, the way the map glyph shows them.
++     [1] vision bits from viz_array: COULD_SEE 1, IN_SIGHT 2, TEMP_LIT 4
++     [2] 1 if the square itself is lit (a lit room, not a carried lamp):
++         levl.lit while in sight, else waslit
++     [3] 0
++   Returns ux | uy << 8 | ledger_no(&u.uz) << 16, or 0 when no level is
++   loaded.  Writes nothing in the engine. */
++EMSCRIPTEN_KEEPALIVE unsigned sdnethack_view(unsigned char *buf);
++
++unsigned
++sdnethack_view(unsigned char *buf)
++{
++    coordxy x, y;
++
++    if (!program_state.in_moveloop || !gv.viz_array)
++        return 0U;
++    for (y = 0; y < ROWNO; y++)
++        for (x = 0; x < COLNO; x++) {
++            unsigned char *c = buf + 4 * (y * COLNO + x);
++            unsigned char v = (unsigned char) gv.viz_array[y][x];
++
++            c[0] = (unsigned char) svl.lastseentyp[x][y];
++            c[1] = v & (COULD_SEE | IN_SIGHT | TEMP_LIT);
++            c[2] = (v & IN_SIGHT) ? levl[x][y].lit : levl[x][y].waslit;
++            c[3] = 0;
++        }
++    return (unsigned) u.ux | ((unsigned) u.uy << 8)
++           | ((unsigned) ledger_no(&u.uz) << 16);
++}
+ #endif /* __EMSCRIPTEN__ */
+ 
+ #ifdef __EMSCRIPTEN__

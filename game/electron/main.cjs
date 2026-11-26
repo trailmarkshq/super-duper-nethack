@@ -1,0 +1,146 @@
+// Super-duper NetHack, desktop build: the web game in an Electron window.
+// The page is served from the app's own files under app://game/ (nothing is fetched from the network), and
+// saves, bones and scores are real files in the app's data folder, where Steam Cloud can sync them.
+const { app, BrowserWindow, Menu, ipcMain, protocol, net, shell } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+// packaged, web/ sits beside this file; run from the repo (npm run desktop), it is game/web/
+const WEB = fs.existsSync(path.join(__dirname, "web")) ? path.join(__dirname, "web") : path.join(__dirname, "..", "web");
+const DATA = () => app.getPath("userData");
+const SAVE_DIRS = new Set(["save", "keep", "keep-wiz"]);
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+
+if (!app.requestSingleInstanceLock()) app.quit();   // two copies would write over each other's saves
+
+app.setAboutPanelOptions({
+  applicationName: "Super-duper NetHack",
+  applicationVersion: app.getVersion(),
+  credits: "by Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam.\nNetHack General Public License; see the licenses folder.",
+  copyright: "Super-duper changes © 2026 Trailmarks HQ. NetHack: Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. NetHack may be freely redistributed. See license for details.",
+});
+
+// ---- saves on disk ---------------------------------------------------------------------------------------
+const dirOf = (name) => {
+  if (!SAVE_DIRS.has(name)) throw new Error("not a save folder: " + name);
+  const dir = path.join(DATA(), name);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const safeName = (f) => /^[\w.+-]+$/.test(f) && f !== "." && f !== "..";
+
+ipcMain.on("disk-load", (ev, name) => {
+  try {
+    const dir = dirOf(name), out = {};
+    for (const f of fs.readdirSync(dir)) {
+      if (!safeName(f) || f.endsWith(".tmp")) continue;
+      const p = path.join(dir, f);
+      if (fs.statSync(p).isFile()) out[f] = new Uint8Array(fs.readFileSync(p));
+    }
+    ev.returnValue = out;
+  } catch (e) {
+    console.error("disk-load", e);
+    ev.returnValue = {};
+  }
+});
+
+ipcMain.handle("disk-store", (ev, name, files) => {
+  const dir = dirOf(name);
+  for (const [f, bytes] of Object.entries(files)) {
+    if (!safeName(f)) continue;
+    const p = path.join(dir, f), data = Buffer.from(bytes);
+    try { if (fs.readFileSync(p).equals(data)) continue; } catch { /* new file */ }
+    fs.writeFileSync(p + ".tmp", data);
+    fs.renameSync(p + ".tmp", p);   // a crash mid-write leaves the old file, never half of one
+  }
+  for (const f of fs.readdirSync(dir)) if (safeName(f) && !f.endsWith(".tmp") && !(f in files)) fs.rmSync(path.join(dir, f), { force: true });
+});
+
+// ---- window ----------------------------------------------------------------------------------------------
+const PREFS = () => path.join(DATA(), "window.json");
+const readPrefs = () => { try { return JSON.parse(fs.readFileSync(PREFS(), "utf8")); } catch { return { fullscreen: true }; } };
+const writePrefs = (p) => { try { fs.writeFileSync(PREFS(), JSON.stringify(p)); } catch { /* not important */ } };
+
+function createWindow() {
+  const prefs = readPrefs();
+  const win = new BrowserWindow({
+    width: 1600, height: 900, minWidth: 960, minHeight: 540,
+    fullscreen: !!prefs.fullscreen,
+    backgroundColor: "#000000",
+    title: "Super-duper NetHack",
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.once("ready-to-show", () => win.show());
+
+  // F11 and Alt+Enter toggle full screen; nothing else is taken from the game (NetHack uses the Ctrl keys)
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type !== "keyDown") return;
+    if (input.key === "F11" || (input.key === "Enter" && input.alt)) {
+      e.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
+  const remember = () => writePrefs({ ...readPrefs(), fullscreen: win.isFullScreen() });
+  win.on("enter-full-screen", remember);
+  win.on("leave-full-screen", remember);
+
+  // the game never navigates away; outside links open in the player's browser
+  const outside = (url) => { if (/^https?:/.test(url)) shell.openExternal(url); };
+  win.webContents.setWindowOpenHandler(({ url }) => { outside(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (new URL(url).origin === "app://game") return;
+    e.preventDefault();
+    outside(url);
+  });
+
+  // give the page a moment to write its saves before the window goes
+  let flushed = false;
+  win.on("close", (e) => {
+    if (flushed) return;
+    e.preventDefault();
+    const go = () => { if (flushed) return; flushed = true; win.close(); };
+    ipcMain.once("flushed", go);
+    win.webContents.send("flush");
+    setTimeout(go, 2000);
+  });
+
+  win.loadURL("app://game/index.html");
+}
+
+app.on("second-instance", () => {
+  const w = BrowserWindow.getAllWindows()[0];
+  if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
+});
+
+app.whenReady().then(() => {
+  protocol.handle("app", (req) => {
+    const { host, pathname } = new URL(req.url);
+    const file = path.normalize(path.join(WEB, decodeURIComponent(pathname)));
+    if (host !== "game" || !file.startsWith(WEB + path.sep)) return new Response("not found", { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+
+  // macOS keeps a small app menu (About, full screen, Quit); elsewhere there is none, so Ctrl keys reach the game
+  Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([
+    { role: "appMenu", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+    { label: "Edit", submenu: [{ role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    { role: "windowMenu", submenu: [{ role: "togglefullscreen" }, { role: "minimize" }] },
+  ]) : null);
+
+  createWindow();
+});
+
+app.on("window-all-closed", () => app.quit());

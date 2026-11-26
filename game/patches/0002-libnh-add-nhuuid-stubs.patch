@@ -1,0 +1,25 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 8feb2c530..b9972b637 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -784,6 +784,20 @@ opt_terminate(void)
+ /* sdnethack: after_opt_showpaths() is now defined in src/earlyarg.c;
+    the duplicate copy that used to live here broke the WASM link. */
+ 
++/* sdnethack: allmain.c and save.c call these unconditionally, but their only
++   definitions are in sys/unix/unixmain.c, which libnh replaces.  The browser
++   build has no platform UUID source, so they simply leave nhuuid empty. */
++void
++get_nhuuid(void)
++{
++}
++
++void
++free_nhuuid(void)
++{
++    (void) memset(svn.nhuuid, 0, sizeof svn.nhuuid);
++}
++
+ #ifdef __EMSCRIPTEN__
+ /***
+  * Helpers

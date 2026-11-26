@@ -1,0 +1,74 @@
+diff --git a/include/extern.h b/include/extern.h
+index 7e8f55640..bef79e73f 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4057,6 +4057,7 @@ extern void sdnethack_attack(int, struct monst *, struct monst *,
+ #define SDNETHACK_EVENT(t, a, d) sdnethack_event((t), (a), (d))
+ #define SDNETHACK_ATTACK(t, a, d, k, w) sdnethack_attack((t), (a), (d), (k), (w))
+ extern int sdnethack_worm_links(int *, int);
++extern int sdnethack_level_known(void);
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+diff --git a/src/dungeon.c b/src/dungeon.c
+index 89afa002b..a88420e44 100644
+--- a/src/dungeon.c
++++ b/src/dungeon.c
+@@ -3731,4 +3731,37 @@ print_mapseen(
+ #undef ADDNTOBUF
+ #undef ADDTOBUF
+ 
++#ifdef __EMSCRIPTEN__
++/*
++ * sdnethack, what the hero has recognised about this level (patch 0015), for
++ * the air the 3D view gives it.  Only what #overview would also know: the
++ * Big Room (recognised on sight, as the overview does), and a town in the
++ * Mines once the hero has been in one of its temples or shops.  The
++ * overview's own record is used, plus the rooms the hero is in right now,
++ * since that record is only refreshed when the overview runs.  Reads only.
++ *   bit 0: the Big Room      bit 2: a town in the Mines
++ */
++int
++sdnethack_level_known(void)
++{
++    mapseen *mptr = find_mapseen(&u.uz);
++    int i, k = 0;
++    char r;
++
++    if (Is_bigroom(&u.uz) && (!Blind || (mptr && mptr->flags.bigroom)))
++        k |= 1;
++    if (In_mines(&u.uz)) {
++        if (mptr && (mptr->feat.ntemple || mptr->feat.nshop))
++            k |= 4;
++        for (i = 0; (r = u.urooms[i]) != '\0'; ++i) {
++            int rt = svr.rooms[(int) r - ROOMOFFSET].rtype;
++
++            if (rt == TEMPLE || rt >= SHOPBASE)
++                k |= 4;
++        }
++    }
++    return k;
++}
++#endif
++
+ /*dungeon.c*/
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 8b44c638d..74da3af5f 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1047,6 +1047,15 @@ sdnethack_cmdmenu(int x, int y)
+     return sdnethack_cmdmenu_text(x, y);
+ }
+ 
++/* what the hero has recognised about this level, for its air (patch 0015) */
++EMSCRIPTEN_KEEPALIVE int sdnethack_known(void);
++
++int
++sdnethack_known(void)
++{
++    return program_state.in_moveloop ? sdnethack_level_known() : 0;
++}
++
+ /* the long worm's links, for joining its tail into one body (patch 0014) */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_worms(int *buf, int max);
+ 

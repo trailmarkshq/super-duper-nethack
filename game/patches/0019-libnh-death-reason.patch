@@ -1,0 +1,54 @@
+diff --git a/include/extern.h b/include/extern.h
+index 97046e0ed..a921ca35d 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4069,6 +4069,7 @@ extern void sdnethack_magic(struct monst *, struct trap *);
+ #define SDNETHACK_MAGIC(m, t) sdnethack_magic((m), (t))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
++extern int sdnethack_death_how;
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+diff --git a/src/end.c b/src/end.c
+index 2573cace1..f22911dcf 100644
+--- a/src/end.c
++++ b/src/end.c
+@@ -1142,6 +1142,9 @@ really_done(int how)
+      *  The game is now over...
+      */
+     program_state.gameover = 1;
++#ifdef __EMSCRIPTEN__
++    sdnethack_death_how = how; /* sdnethack: why, for the death card (sdnethack_death) */
++#endif
+     /* in case of a subsequent panic(), there's no point trying to save */
+     program_state.something_worth_saving = 0;
+ #ifdef HANGUPHANDLING
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 336f5aaa3..ed220394d 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1237,6 +1237,23 @@ sdnethack_input_state(void)
+     return (int) program_state.input_state;
+ }
+ 
++/* how the game ended (end.c really_done sets it), and the words for it as the
++   tombstone has them: "killed by a minotaur", "drowned in a moat", "quit".
++   Empty until the game is over. */
++int sdnethack_death_how = -1;
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_death(void);
++
++const char *
++sdnethack_death(void)
++{
++    static char buf[BUFSZ];
++
++    buf[0] = '\0';
++    if (sdnethack_death_how >= 0)
++        formatkiller(buf, sizeof buf, sdnethack_death_how, FALSE);
++    return buf;
++}
++
+ /* the monsters the map is showing, as (x | y << 8, m_id) pairs */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_mons(int *buf, int max);
+ 

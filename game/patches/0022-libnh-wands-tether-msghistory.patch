@@ -1,0 +1,213 @@
+diff --git a/include/extern.h b/include/extern.h
+index a921ca35d..52fe28c21 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4051,6 +4051,10 @@ extern void free_nhuuid(void);
+ #define RH_EV_FLY_END 9
+ #define RH_EV_CAST 10     /* a spell is cast: by a monster, or the hero (patch 0017) */
+ #define RH_EV_MAGIC 11    /* a magical trap goes off under someone (patch 0017) */
++#define RH_EV_WAND 12     /* a wand zapped, or its unseen beam's effect seen (patch 0022) */
++#define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
++#define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
++#define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+ #define RH_CAST_FIZZLE 0  /* "the air crackles": a fumbled spell */
+ #define RH_CAST_CURSE 1   /* points and curses: no magic at all */
+ #define RH_CAST_ASTRAY 2  /* cast at thin air or a displaced image */
+@@ -4067,6 +4071,8 @@ extern void sdnethack_cast(struct monst *, int);
+ extern void sdnethack_magic(struct monst *, struct trap *);
+ #define SDNETHACK_CAST(m, o) sdnethack_cast((m), (o))
+ #define SDNETHACK_MAGIC(m, t) sdnethack_magic((m), (t))
++extern void sdnethack_wand(struct monst *, struct monst *, int, int, int);
++#define SDNETHACK_WAND(z, m, x, y, w) sdnethack_wand((z), (m), (x), (y), (w))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
+@@ -4076,6 +4082,7 @@ extern int sdnethack_death_how;
+ #define SDNETHACK_ATTACK(t, a, d, k, w) do { } while (0)
+ #define SDNETHACK_CAST(m, o) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
++#define SDNETHACK_WAND(z, m, x, y, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+ #endif
+ 
+diff --git a/src/display.c b/src/display.c
+index ce1b83ddf..26b977042 100644
+--- a/src/display.c
++++ b/src/display.c
+@@ -1218,7 +1218,6 @@ tmp_at(coordxy x, coordxy y)
+             break;
+ 
+         case DISP_END:
+-            SDNETHACK_FLY(RH_EV_FLY_END, 0, 0, 0, tglyph->style);
+             if (tglyph->style == DISP_BEAM || tglyph->style == DISP_ALL) {
+                 int i;
+ 
+@@ -1231,6 +1230,9 @@ tmp_at(coordxy x, coordxy y)
+                 if (y == BACKTRACK && tglyph->sidx > 1) {
+                     /* backtrack */
+                     for (i = tglyph->sidx - 1; i > 0; i--) {
++                        SDNETHACK_FLY(RH_EV_FLY_STEP, tglyph->saved[i - 1].x,
++                                   tglyph->saved[i - 1].y, tglyph->glyph,
++                                   RH_FLY_BACK);
+                         newsym(tglyph->saved[i].x, tglyph->saved[i].y);
+                         show_glyph(tglyph->saved[i - 1].x,
+                                    tglyph->saved[i - 1].y, tglyph->glyph);
+@@ -1246,6 +1248,7 @@ tmp_at(coordxy x, coordxy y)
+                     newsym(tglyph->saved[0].x, tglyph->saved[0].y);
+             }
+             /* tglyph->sidx = 0; -- about to be freed, so not necessary */
++            SDNETHACK_FLY(RH_EV_FLY_END, 0, 0, 0, tglyph->style);
+             tmp = tglyph->prev;
+             if (tglyph != &tgfirst)
+                 free((genericptr_t) tglyph);
+diff --git a/src/muse.c b/src/muse.c
+index f8d6aef25..30fe905fa 100644
+--- a/src/muse.c
++++ b/src/muse.c
+@@ -180,10 +180,14 @@ mzapwand(
+                                  ? "nearby" : "distant");
+         unknow_object(otmp); /* hero loses info when unseen obj is used */
+     } else if (self) {
++        SDNETHACK_WAND(mtmp, (struct monst *) 0, mtmp->mx, mtmp->my, RH_WAND_ZAP);
+         pline("%s with %s!",
+               monverbself(mtmp, Monnam(mtmp), "zap", (char *) 0),
+               doname(otmp));
+     } else {
++        SDNETHACK_WAND(mtmp, (struct monst *) 0,
++                    mtmp->mx + sgn(mtmp->mux - mtmp->mx),
++                    mtmp->my + sgn(mtmp->muy - mtmp->my), RH_WAND_ZAP);
+         pline_mon(mtmp, "%s zaps %s!", Monnam(mtmp), an(xname(otmp)));
+         stop_occupation();
+     }
+@@ -1600,6 +1604,9 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
+     boolean reveal_invis = FALSE, learnit = FALSE,
+             hits_you = (mtmp == &gy.youmonst);
+ 
++    int rh_x0 = hits_you ? u.ux : mtmp->mx, rh_y0 = hits_you ? u.uy : mtmp->my;
++    boolean rh_seen = hits_you || canseemon(mtmp);
++
+     if (!hits_you && otmp->otyp != WAN_UNDEAD_TURNING) {
+         mtmp->msleeping = 0;
+         if (mtmp->m_ap_type)
+@@ -1704,6 +1711,11 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
+     if (reveal_invis && !DEADMONSTER(mtmp)
+         && cansee(gb.bhitpos.x, gb.bhitpos.y) && !canspotmon(mtmp))
+         map_invisible(gb.bhitpos.x, gb.bhitpos.y);
++    /* seen to take: what the hero learns from, and a monster seen to be
++       teleported away (rloc's "vanishes") */
++    if (otmp->otyp != WAN_STRIKING
++        && (learnit || (otmp->otyp == WAN_TELEPORTATION && rh_seen)))
++        SDNETHACK_WAND((struct monst *) 0, mtmp, rh_x0, rh_y0, RH_WAND_TOOK);
+ 
+     return 0;
+ }
+diff --git a/src/zap.c b/src/zap.c
+index 1b8da316e..5048e4699 100644
+--- a/src/zap.c
++++ b/src/zap.c
+@@ -165,6 +165,8 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+     boolean dbldam = Role_if(PM_KNIGHT) && u.uhave.questart;
+     boolean skilled_spell, helpful_gesture = FALSE;
+     int dmg, otyp = otmp->otyp; /* otmp is not NULL */
++    int rh_x0, rh_y0;
++    boolean rh_took = FALSE; /* seen to take where learn_it isn't set */
+     const char *zap_type_text = "spell";
+     struct obj *obj;
+     boolean disguised_mimic = (mtmp->data->mlet == S_MIMIC
+@@ -181,6 +183,7 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+ 
+     if (engulfing_u(mtmp))
+         reveal_invis = FALSE;
++    rh_x0 = mtmp->mx, rh_y0 = mtmp->my; /* before a teleport moves it */
+ 
+     gn.notonhead = (mtmp->mx != gb.bhitpos.x || mtmp->my != gb.bhitpos.y);
+     skilled_spell = (otmp->oclass == SPBOOK_CLASS && otmp->blessed);
+@@ -224,6 +227,7 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+         if (!resist(mtmp, otmp->oclass, 0, NOTELL)) {
+             if (disguised_mimic)
+                 seemimic(mtmp);
++            rh_took = canseemon(mtmp); /* "seems to be moving slower" */
+             mon_adjust_speed(mtmp, -1, otmp);
+             check_gear_next_turn(mtmp); /* might want speed boots */
+ 
+@@ -238,6 +242,7 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+         if (!resist(mtmp, otmp->oclass, 0, NOTELL)) {
+             if (disguised_mimic)
+                 seemimic(mtmp);
++            rh_took = canseemon(mtmp); /* "seems to be moving faster" */
+             mon_adjust_speed(mtmp, 1, otmp);
+             check_gear_next_turn(mtmp); /* might want speed boots */
+         }
+@@ -570,6 +575,8 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+     }
+     /* if effect was observable then discover the wand type provided
+        that the wand itself has been seen */
++    if ((learn_it || rh_took) && otyp != WAN_STRIKING && otyp != SPE_FORCE_BOLT)
++        SDNETHACK_WAND((struct monst *) 0, mtmp, rh_x0, rh_y0, RH_WAND_TOOK);
+     if (learn_it)
+         learnwand(otmp);
+     return ret;
+@@ -3438,6 +3445,9 @@ weffects(struct obj *obj)
+     boolean disclose = FALSE, was_unkn = !objects[otyp].oc_name_known;
+ 
+     exercise(A_WIS, TRUE);
++    if (obj->oclass == WAND_CLASS && objects[otyp].oc_dir != NODIR)
++        SDNETHACK_WAND(&gy.youmonst, (struct monst *) 0, u.ux + u.dx,
++                    u.uy + u.dy, RH_WAND_ZAP);
+     if (u.usteed && (objects[otyp].oc_dir != NODIR) && !u.dx && !u.dy
+         && (u.dz > 0) && zap_steed(obj)) {
+         disclose = TRUE;
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index f1d3c4c50..972d10289 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1006,6 +1006,35 @@ sdnethack_magic(struct monst *mtmp, struct trap *trap)
+     }
+ }
+ 
++/* A wand (patch 0022).  RH_WAND_ZAP: someone the hero sees zaps a wand;
++   the record's target square is where it's pointed (dx,dy are the zapper's
++   square plus the direction).  RH_WAND_TOOK: an immediate wand or spell,
++   whose beam NetHack never draws, took on someone where the hero could see
++   it take (the code's own learn_it): x,y is where they stood when it did. */
++void
++sdnethack_wand(struct monst *zapper, struct monst *target, int x, int y, int what)
++{
++    int n = rh_ev_n;
++
++    if (what == RH_WAND_ZAP) {
++        if (!zapper || (zapper != &gy.youmonst && !canseemon(zapper)))
++            return;
++        sdnethack_event(RH_EV_WAND, zapper, zapper);
++        if (rh_ev_n == n)
++            return;
++        rh_ev[n][6] = -2; /* nobody: a direction */
++    } else {
++        if (!target)
++            return;
++        sdnethack_event(RH_EV_WAND, (struct monst *) 0, target);
++        if (rh_ev_n == n)
++            return;
++    }
++    rh_ev[n][4] = x;
++    rh_ev[n][5] = y;
++    rh_ev[n][7] = what;
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,
+diff --git a/win/shim/winshim.c b/win/shim/winshim.c
+index dac92211f..60f471761 100644
+--- a/win/shim/winshim.c
++++ b/win/shim/winshim.c
+@@ -160,7 +160,8 @@ DECLCB(short, set_shim_font_name,(winid window_type, char *font_name),"2is", A2P
+ DECLCB(char *,shim_get_color_string,(void),"sv")
+ 
+ VDECLCB(shim_preference_update, (const char *pref), "vp", P2V pref)
+-DECLCB(char *,shim_getmsghistory, (boolean init), "sb", A2P init)
++/* sdnethack (patch 0022): returned as a pointer ("p"); an "s" return copies the text over the pointer itself */
++DECLCB(char *,shim_getmsghistory, (boolean init), "pb", A2P init)
+ VDECLCB(shim_putmsghistory, (const char *msg, boolean restoring_msghist), "vsb", P2V msg, A2P restoring_msghist)
+ VDECLCB(shim_status_init, (void), "v")
+ VDECLCB(shim_status_enablefield,

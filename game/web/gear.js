@@ -1,0 +1,532 @@
+// The hero, dressed in what they're wearing.
+//
+// What the hero wears and wields comes from the inventory lines NetHack already shows you:
+// "an uncursed +0 leather armor (being worn)", "a blessed +1 long sword (weapon in hand)". So
+// the picture knows exactly what you know. An unidentified "tattered cape" is drawn as a
+// tattered cape, and it only looks like a cloak of protection once the game calls it one.
+// (Monsters stay ungeared: the map doesn't say what they carry.)
+//
+// Models are by kind, not by item: a family of body armour, a type of helmet, a weapon family.
+
+import { Lash } from "./lash.js";
+import { dressRole, roleIdle } from "./roles.js";
+import { heroState, noStep } from "./states.js";
+
+const THREE = globalThis.THREE;
+const PI = Math.PI;
+const UP = new THREE.Vector3(0, 1, 0);
+
+// ------------------------------------------------------------ reading the inventory
+const WORN = /\((being worn|being donned|being doffed|embedded in your skin)/;
+const WIELD = /\((weapon in (right |left )?hands?|wielded\)|wielded in (right|left)|tethered to)/;
+
+function slotOf(t) {
+  if (/\bshield\b/.test(t)) return "shield";
+  if (/\b(cloak|cape|cope|piece of cloth|pall|mantelet|robe|smock|apron|mummy wrapping)\b/.test(t)) return "cloak";
+  if (/\b(helm|helmet|hat|cap|fedora|cornuthaum|dented pot|kabuto)\b/.test(t)) return "helm";
+  if (/\b(gloves|gauntlets|yugake)\b/.test(t)) return "gloves";
+  if (/\b(boots|shoes|jackboots)\b/.test(t)) return "boots";
+  if (/\bshirt\b/.test(t)) return "shirt";
+  if (/\b(mail|armor|armour|mithril-coat|jacket|scales|tanko|dou)\b/.test(t)) return "suit";
+  if (/\bamulet\b/.test(t)) return "amulet";
+  if (/\b(blindfold|towel)\b/.test(t)) return "blind";
+  if (/\blenses\b/.test(t)) return "lenses";
+  return null;
+}
+/* the object's own name, without its count, curse state, enchantment and the bracketed state */
+const nameOf = (t) => t.replace(/^[a-z$#] - /, "").replace(/\s*\(.*$/, "").replace(/^(an?|the|\d+)\s+/i, "").replace(/\b(uncursed|cursed|blessed|greased|rusty|very|thoroughly|corroded|burnt|rotted|fireproof|rustproof|erodeproof|partly eaten)\s+/gi, "").replace(/[+-]\d+\s+/, "").trim();
+
+/* the gear from perm_invent's lines (the inventory menu's items) */
+export function parseGear(items) {
+  const g = {};
+  for (const it of items || []) {
+    const raw = (it.text || "").toLowerCase(); if (!raw) continue;
+    if (WORN.test(raw)) { const s = slotOf(raw); if (s && !g[s]) g[s] = nameOf(raw); }
+    if (WIELD.test(raw)) {
+      const n = nameOf(raw), glow = /glowing/.test(raw), two = /weapon in hands/.test(raw);
+      if (/wielded in left/.test(raw) || g.wep) { if (!g.off) g.off = { n, glow }; } else g.wep = { n, glow, two };
+    }
+    if (/\(in quiver\)/.test(raw) && /\b(arrows?|bolts?|ya)\b/.test(raw)) g.quiver = true;
+    // tools and spare arms you carry, which show on the body (roles.js)
+    if (!WIELD.test(raw)) {
+      if (/\b(pick-axe|dwarvish mattock)\b/.test(raw)) g.pick = true;
+      if (/\bstethoscope\b/.test(raw)) g.steth = true;
+      if (/\bexpensive camera\b/.test(raw)) g.camera = true;
+      if (/\b(bow|yumi|crossbow)\b/.test(raw) && !/\b(arrows?|bolts?)\b/.test(raw)) g.bow = nameOf(raw);
+      if (/\b(daggers|knives|athames)\b/.test(raw) || /\(in quiver\)/.test(raw) && /\b(dagger|knife)\b/.test(raw)) g.daggers = true;
+    }
+  }
+  return g;
+}
+export const gearKey = (g, lamp) => JSON.stringify(g) + (lamp ? "L" : "");
+
+// ------------------------------------------------------------ families
+export function weaponKind(n) {
+  const r = [
+    [/unicorn horn/, "horn"], [/pick-axe|mattock|broad pick/, "pick"], [/crossbow/, "crossbow"], [/\bbow\b|yumi/, "bow"],
+    [/\bsling\b/, "sling"], [/whip/, "whip"], [/\blance\b/, "lance"], [/trident/, "trident"], [/spear|javelin/, "spear"],
+    [/naginata|polearm|poleaxe|halberd|glaive|bardiche|voulge|spetum|ranseur|partisan|guisarme|bec de corbin|lucern|fauchard|pole cleaver|pole-sickle|pruning hook|\bfork\b/, "polearm"],
+    [/quarterstaff|\bstaff\b|^bo$/, "staff"], [/battle-axe|double-headed axe/, "axe2"], [/\baxe\b/, "axe"], [/flail|nunchaku/, "flail"],
+    [/morning star/, "mstar"], [/\bmace\b/, "mace"], [/hammer|mallet/, "hammer"], [/club|aklys/, "club"],
+    [/dagger|knife|stiletto|athame|scalpel|crysknife|shito/, "dagger"], [/two-handed sword|tsurugi|claymore/, "great"],
+    [/scimitar|saber|sabre|katana|samurai sword|curved sword/, "curved"], [/short sword|wakizashi/, "short"],
+    [/sword|ninja-to|broadsword/, "long"], [/boomerang/, "boomerang"], [/corpse/, "corpse"],
+    [/arrows?\b|bolts?\b|\bya\b|darts?\b|shuriken|throwing star|rocks?\b|stones?\b|gems?\b|flint/, "pebble"],
+  ];
+  for (const [re, k] of r) if (re.test(n)) return k;
+  return "thing";
+}
+export const metalOf = (n) => /silver/.test(n) ? "#d5d9dc" : /crude|orcish/.test(n) ? "#6a6560" : /runed|elven/.test(n) ? "#b6b8aa" : /bronze/.test(n) ? "#9c7a45" : /crystal|glass/.test(n) ? "#cfe0e6" : "#a9afb2";
+const DRAGON = { gray: "#6a6a66", gold: "#a08440", silver: "#b8bcc0", shimmering: "#4f8f90", red: "#7a2e26", white: "#b9b6ac", orange: "#8c5a2a", black: "#1e1d1f", blue: "#2f3f78", green: "#2f5a2e", yellow: "#9a8a3a" };
+const CLOAKS = ["#4a3c34", "#2b2230", "#4b3d26", "#3e4438", "#3d3529", "#4a3a2a", "#2f3a3c", "#3b3440"];
+const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+
+// ------------------------------------------------------------ the body
+/* k is bodies.js's kit (part, mat, limb...); gear from parseGear; lamp: the hero carries a lamp */
+export function buildHero(k, gear, lamp) { return buildPeg(k, gear, lamp); }
+
+// ------------------------------------------------------------ the hooded wanderer
+// The first hero's shape, kept: a hooded cone with a big head, the size of a square, and the lamp
+// held out. Gear goes onto that shape in layers, like dressing a peg doll: armour is a shell on the
+// upper cone, a cloak an open cone over it, a helmet takes the hood's place. A big head and a simple
+// body are what make a helmet, a shield or a weapon read at forty pixels.
+const PEG = { H: .68, R0: .23, Rt: .05, headY: .8, hr: .125 };
+const rAt = (y) => PEG.R0 - (PEG.R0 - PEG.Rt) * y / PEG.H;   // the cone's radius at height y
+/* the Tourist's shirt: a red aloha print, cream hibiscus and dark leaves, the motifs big enough to survive
+   the pixels. Painted once and shared; it wraps around the body cone seamlessly. */
+let ALOHA = null;
+function alohaPrint() {
+  if (ALOHA) return ALOHA;
+  const W = 256, Hc = 128, c = document.createElement("canvas"); c.width = W; c.height = Hc;
+  const g = c.getContext("2d");
+  g.fillStyle = "#c0332a"; g.fillRect(0, 0, W, Hc);
+  const wrap = (f) => { for (const dx of [-W, 0, W]) f(dx); };
+  const leaf = (x, y, a, L) => wrap((dx) => {
+    g.save(); g.translate(x + dx, y); g.rotate(a);
+    g.fillStyle = "#1f4a32"; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(L * .5, -L * .32, L, 0); g.quadraticCurveTo(L * .5, L * .32, 0, 0); g.fill();
+    g.strokeStyle = "#b3362a"; g.lineWidth = 1.5; for (let i = 1; i < 5; i++) { const u = i / 5 * L; g.beginPath(); g.moveTo(u, 0); g.lineTo(u + L * .08, -L * .2 * (1 - i / 6)); g.moveTo(u, 0); g.lineTo(u + L * .08, L * .2 * (1 - i / 6)); g.stroke(); }
+    g.restore();
+  });
+  const flower = (x, y, r, a) => wrap((dx) => {
+    g.save(); g.translate(x + dx, y); g.rotate(a);
+    g.fillStyle = "#fff8e6";
+    for (let i = 0; i < 5; i++) { g.rotate(PI * 2 / 5); g.beginPath(); g.ellipse(r * .55, 0, r * .55, r * .4, 0, 0, PI * 2); g.fill(); }
+    g.fillStyle = "#d9a23a"; g.beginPath(); g.arc(0, 0, r * .22, 0, PI * 2); g.fill();
+    g.strokeStyle = "#d9a23a"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(r * .75, -r * .2); g.stroke();
+    g.restore();
+  });
+  for (const [x, y, a, L] of [[10, 30, -.6, 46], [70, 100, 2.4, 50], [120, 20, .3, 44], [180, 70, -2.2, 48], [230, 110, -.9, 40], [40, 75, 1.2, 38], [150, 115, -.2, 36], [210, 18, 2.8, 42]]) leaf(x, y, a, L);
+  for (const [x, y, r, a] of [[36, 46, 19, .2], [100, 82, 22, 1.1], [158, 36, 20, 2.0], [214, 88, 21, .6], [86, 14, 14, 2.6], [190, 124, 15, 1.7], [12, 108, 15, .9]]) flower(x, y, r * 1.15, a);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
+  return ALOHA = t;
+}
+
+/* your own wool and hair: dyed from the character's name, so each new hero comes out in a colour of their own */
+const WOOLS = ["#3f382f", "#4a3a2a", "#3b4434", "#2f3a46", "#4a2e2e", "#3d3348", "#4b4430", "#2e3d3c", "#45362f", "#353a2c"];
+const HAIRS = ["#2a2017", "#4a3220", "#6b4426", "#1a1614", "#8a6a3e", "#7a3a22", "#5c5650"];
+/* a race's proportions: the same doll, from another box. [width, height, depth, head size] */
+const RACE = { human: [1, 1, 1, 1], elf: [.9, 1.1, .9, .93], dwarf: [1.18, .8, 1.12, 1], gnome: [.86, .78, .86, 1.07], orc: [1.08, .95, 1.06, 1.03] };
+
+/* the hood: a cowl drawn round the face, open at the front, its rim rolled; the face sits back in its dark */
+let COWL = null;
+function cowlGeo(hr) {
+  if (COWL && COWL.hr === hr) return COWL.geo;
+  const prof = [[.02, -1.04], [.5, -.9], [.85, -.58], [1.05, -.12], [1.07, .22], [1.0, .52], [.9, .76], [.82, .9], [.75, .88], [.72, .72]];
+  const geo = new THREE.LatheGeometry(prof.map(([r, a]) => new THREE.Vector2(r * hr, a * hr)), 10);
+  geo.rotateX(PI / 2);   // the lathe's axis turned to face forward
+  COWL = { hr, geo }; return geo;
+}
+
+function buildPeg(k, gear, lamp) {
+  const { part, Sp, Cy, Co, B, mat, grp, inner, parts } = k;
+  const g = gear || {}, { H, headY, hr } = PEG, role = g.role || null;
+  const seed = g.name ? hashStr(g.name) : 0, wool = WOOLS[seed % WOOLS.length], hairCol = HAIRS[(seed >>> 8) % HAIRS.length];
+  const race = RACE[g.race] ? g.race : "human", male = g.gender === "male", female = g.gender === "female";
+  parts.peg = true;
+  const metal = (c, o) => mat(c, Object.assign({ metalness: .42, roughness: .4 }, o || {}));
+  const suit = g.suit || "", cloak = g.cloak || "", helm = g.helm || "";
+  const robe = /\brobe\b/.test(cloak), cloakM = cloak ? mat(robe && role === "Monk" ? "#7a4a1c" : cloakCol(cloak), Object.assign({ side: THREE.DoubleSide }, /oilskin|slippery/.test(cloak) ? { roughness: .18, metalness: .15 } : {})) : null;
+  // the garment underneath: the first hero's dun cloth, a robe, or the shirt when nothing hides it
+  const shirtShows = g.shirt && !suit && !cloak;
+  const aloha = shirtShows && /hawaiian/.test(g.shirt);
+  const cloth = robe ? cloakM : shirtShows ? (aloha ? mat("#ffffff", { map: alohaPrint() }) : mat("#bdb8ab")) : mat(wool);
+
+  // ---- the body: one cone, breathing
+  const body = parts.torso = grp(inner, 0, 0, 0);
+  if (shirtShows) {
+    /* a shirt on its own is a shirt, not a robe: it ends at the hips, with legs below. The Tourist's are bare
+       under khaki shorts, in white socks; anyone else's are in trousers */
+    const hem = .27, tour = aloha || role === "Tourist";
+    part(Cy(rAt(H), rAt(hem) * .9, H - hem, 8), cloth, 0, (H + hem) / 2, 0, body);
+    const pants = mat(tour ? "#b39f72" : "#3a332b", { roughness: .85 }), skin = mat("#7a6656", { roughness: .8 }), sock = mat("#e6e2d6");
+    // jointed: a thigh from the hip, a shin from the knee; pegIdle bends them so the ankle stays over the foot
+    parts.legs2 = [];
+    for (const sd of [-1, 1]) {
+      const th = grp(inner, sd * .08, .31, .05), kn = grp(th, 0, -.14, 0);
+      k.limb(th, [0, 0, 0], [0, -.14, 0], tour ? .03 : .04, tour ? .028 : .034, tour ? skin : pants, 6);
+      if (tour) part(Cy(.056, .062, .11, 7), pants, -sd * .008, -.045, 0, th);   // the shorts, flapping with the thigh
+      k.limb(kn, [0, 0, 0], [0, -.15, 0], tour ? .028 : .033, .026, tour ? skin : pants, 6);
+      if (tour) part(Cy(.031, .031, .06, 6), sock, 0, -.12, 0, kn);
+      th.userData.knee = kn; parts.legs2.push(th);
+    }
+  } else part(Co(PEG.R0, H / (1 - PEG.Rt / PEG.R0), 8), cloth, 0, H / (1 - PEG.Rt / PEG.R0) / 2, 0, body).scale.y = 1;
+  // the cone's tip is hidden in the head, so its true height runs past the shoulders
+  if (aloha) {   // deadpan: the only flowers this deep are on your shirt. An open collar, and the buttons down the front
+    const cm = mat("#ffffff", { map: alohaPrint(), side: THREE.DoubleSide });
+    for (const sd of [-1, 1]) { const c = part(B(.075, .055, .008), cm, sd * .04, .615, rAt(.615) - .005, body); c.rotation.set(-.55, 0, sd * .62); }
+    const bm = mat("#e9dcc0", { roughness: .5 });
+    for (const y of [.5, .4, .3, .2]) part(Sp(.008, 4, 3), bm, 0, y, rAt(y) + .002, body);
+  }
+  if (robe) {   // a rope belt
+    const t = part(k.To(rAt(.4) + .006, .011, 4, 12), mat("#8a7a5a"), 0, .4, 0, body); t.rotation.x = PI / 2;
+  }
+  pegSuit(k, body, suit, metal);
+  if (/apron|smock/.test(cloak)) { const a = part(B(.2, .4, .012), cloakM, 0, .3, rAt(.3) + .005, body); a.rotation.x = -Math.atan((PEG.R0 - PEG.Rt) / H); }
+  if (/mummy/.test(cloak)) for (let q = 0; q < 7; q++) { const y = .08 + q * .085, w = part(Cy(rAt(y + .03) + .008, rAt(y - .03) + .008, .045, 8, 1, true), cloakM, 0, y, 0, body); w.rotation.z = q % 2 ? .1 : -.1; }
+  if (g.amulet) { part(Cy(.003, .003, .1, 3), metal("#8a7a50"), 0, .62, .045, body).rotation.x = .5; part(Sp(.022, 6, 4), metal("#b9a46a"), 0, .57, rAt(.57) + .02, body); }
+  if (g.quiver) {
+    const q = part(Cy(.04, .034, .3, 6), mat("#4b3726"), .06, .48, -rAt(.48) - .03, body); q.rotation.z = -.4;
+    const fm = mat("#9a9384");
+    for (const dx of [-.014, .012, 0]) part(Co(.014, .06, 3), fm, .13 + dx, .66, -rAt(.48) - .03 + dx, body).rotation.z = -.4;
+  }
+
+  // ---- feet, peeping from under the hem: boots, or wrapped feet
+  const boots = g.boots || "", bootM = /hard shoes|iron shoes/.test(boots) ? metal("#5c5f61") : mat(boots ? (/jungle|mud|hiking/.test(boots) ? "#3b3326" : "#2a221c") : "#241e19", { roughness: .7 });
+  parts.feet = [];
+  for (const sd of [-1, 1]) {
+    const f = grp(inner, sd * .085, 0, .02);
+    part(Sp(.05, 6, 4), bootM, 0, .022, .1, f).scale.set(.85, .55, 1.3);
+    if (/jackboots|high boots|riding|combat|kicking|elven/.test(boots)) part(Cy(.04, .045, .1, 6), bootM, 0, .07, .07, f);
+    parts.feet.push(f);
+  }
+
+  // ---- the head: the hood, or a helmet over a face in shadow
+  const hd = parts.head = grp(inner, 0, headY, 0);
+  const hoodUp = !helm && !/Samurai|Valkyrie|Wizard|Tourist/.test(role || ""), hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
+  const shade = mat("#120f0d", { roughness: 1 });
+  if (hoodUp) {
+    // a cowl open at the front, its brow a little over the face; inside it, the dark the eyes look out of
+    const cw = part(cowlGeo(hr), hoodM, 0, 0, -hr * .04, hd); cw.rotation.x = .1; cw.scale.set(.97, 1.03, 1);
+    part(Sp(hr * .8, 8, 6), shade, 0, -hr * .04, -hr * .12, hd);
+    part(Sp(hr * .86, 8, 6), shade, 0, -hr * .12, hr * .38, hd).scale.set(1, 1.08, .5);   // the dark fills the whole opening, chin to brow: nothing below shows through
+    const tip = parts.hoodTip = grp(hd, 0, hr * .55, -hr * .55);   // the point of the hood, flopping back (a gnome's is tall)
+    const c = part(Co(hr * .62, hr * 1.5 * (race === "gnome" ? 1.75 : 1), 6), hoodM, 0, hr * .6 * (race === "gnome" ? 1.75 : 1), 0, tip); c.rotation.x = 0;
+    tip.rotation.x = race === "gnome" ? -.75 : -.95; tip.userData.rx = tip.rotation.x;
+  } else {
+    part(Sp(hr, 8, 6), shade, 0, 0, 0, hd);
+    if (role !== "Tourist") { const col = part(k.To(hr * .62, hr * .22, 5, 10), hoodM, 0, -hr * 1.02, -hr * .1, hd); col.rotation.x = PI / 2 + .25; }   // the hood, down (a tourist never had one)
+    if (helm) buildHelm(k, hd, helm, hr, metal);
+  }
+  // two points of light in the dark of the face: white, like the @ on the map
+  /* in a hood, set back inside it. Bare-headed (or under a hat), higher on the face, under a brow of shadow:
+     seen from the game's camera, eyes at the middle of a dark ball read as being at the chin */
+  const bare = !hoodUp && !helm;
+  if (!g.blind) k.eyesOn(hd, "#e9e4d6", hr * .3, bare ? hr * .14 : -hr * .04, hoodUp ? hr * .7 : bare ? hr * 1.0 : hr * 1.06, hr * .1, .85);
+  if (bare) { const br = part(new THREE.SphereGeometry(hr * 1.035, 10, 4, PI * .18, PI * .64, PI * .26, PI * .14), mat("#070605", { roughness: 1 }), 0, 0, 0, hd); br.userData.brow = true; }
+  else part(Cy(hr * 1.05, hr * 1.05, hr * .3, 8, 1, true), mat(/towel/.test(g.blind) ? "#8a8478" : "#1b1816"), 0, 0, 0, hd);
+  if (g.lenses) for (const sd of [-1, 1]) part(k.To(hr * .2, hr * .04, 4, 10), metal("#8a8f92"), sd * hr * .3, -hr * .02, hr * .9, hd);
+
+  // ---- a cloak: an open cone over the shoulders, longer behind than in front
+  if (cloak && !robe && !/apron|smock|mummy/.test(cloak)) pegCloak(k, inner, cloak, cloakM, metal);
+
+  // ---- arms: short, from the shoulders, mittened
+  const shY = .56, shX = male ? .097 : female ? .078 : .085;   // a man's shoulders a little broader, a woman's a little narrower
+  const sleeve = robe ? cloakM : /mail|plate|tanko|dou|mithril|dragon/.test(suit) ? (/dragon/.test(suit) ? mat(dragonCol(suit), { roughness: .5, metalness: .2 }) : metal(metalOf(suit), { roughness: .5 })) : /leather|jacket|studded/.test(suit) ? mat("#5b4630", { roughness: .7 }) : cloakM && !/apron|smock|mummy/.test(cloak) ? cloakM : cloth;
+  const handM = g.gloves ? (/gauntlets/.test(g.gloves) ? mat("#4f4a44", { metalness: .3 }) : mat("#4a3a2a", { roughness: .7 })) : mat("#5e5246");
+  const arm = (sd, hand) => {
+    const am = grp(inner, sd * shX, shY, 0), Hn = [hand[0] - sd * shX, hand[1] - shY, hand[2]];
+    k.limb(am, [0, 0, 0], Hn, .036, .03, sleeve, 6);
+    (parts.hands ||= []).push(part(Sp(g.gloves ? .04 : .036, 6, 4), handM, Hn[0], Hn[1], Hn[2], am));
+    am.userData.rx = 0; return { am, hand: Hn };
+  };
+  const wep = g.wep, wk = wep ? weaponKind(wep.n) : null, two = !!(wep && wep.two), shield = g.shield, off = g.off;
+  const R = wep ? arm(-1, [-.21, .4, .14]) : arm(-1, [-.2, .33, .03]);
+  if (wep) { const w = buildWeapon(k, R.am, wk, wep, metal); w.position.set(...R.hand); w.scale.setScalar(1.45); parts.weapon = w; parts.lash = w.userData.lash || null; }
+  let L, pivotAt;
+  if (shield) { L = arm(1, [.21, .42, .13]); const sg = buildShield(k, L.am, shield, L.hand, metal); }
+  else if (off) { L = arm(1, [.21, .4, .14]); const w = buildWeapon(k, L.am, weaponKind(off.n), off, metal); w.position.set(...L.hand); w.scale.setScalar(1.45); }
+  else if (two) L = arm(1, [-.06, .4, .2]);
+  else if (lamp) { L = arm(1, [.25, .55, .12]); pivotAt = [.25, .53, .12]; }
+  else L = arm(1, [.2, .33, .03]);
+  parts.arms = [R.am, L.am]; parts.hangs = [!wep, !(shield || off || two || pivotAt)];
+  parts.twoHand = two; parts.offWep = !!off;   // for the attack motions (motions.js)
+  if (!pivotAt) pivotAt = [.21, .4, .1];   // no free hand: the lamp hangs from the belt
+  parts.lampOnBelt = pivotAt[1] < .45;
+  buildLamp(k, pivotAt);
+  if (parts.lampOnBelt && lamp) part(Cy(.005, .005, .05, 4), metal("#4a3b28"), pivotAt[0], pivotAt[1] - .02, pivotAt[2]);
+  parts.kind = "hero";
+  dressRole(k, { g, role, body, hd, hr, hoodUp, rAt, metal, wk, two, lean: Math.atan((PEG.R0 - PEG.Rt) / H), weapon: (par, kind, n) => buildWeapon(k, par, kind, { n }, metal) });
+
+  // ---- who you are: your sex in the shoulders and the hem, your race in the doll's proportions and a few marks
+  if (male) part(Sp(.1, 8, 5), sleeve, 0, .585, -.005, body).scale.set(1.38, .38, .92);   // a yoke of shoulder under the hood
+  if (female && !shirtShows) part(Cy(PEG.R0 * 1.0, PEG.R0 * 1.13, .075, 10), robe ? cloakM : cloth, 0, .0375, 0, body);   // the hem flares
+  const hair = mat(hairCol, { roughness: .7 }), skin = mat("#7a6656", { roughness: .8 });
+  if (female && !/Caveman|Valkyrie|Samurai/.test(role || "")) {   // a lock of hair escaping the hood, the hat or the helmet
+    if (hoodUp) k.limb(hd, [-hr * .74, hr * .12, hr * .62], [-hr * .84, -hr * .62, hr * .7], hr * .1, hr * .05, hair, 5);
+    else k.limb(hd, [-hr * .86, hr * .02, hr * .5], [-hr * .95, -hr * .78, hr * .6], hr * .11, hr * .05, hair, 5);
+  }
+  if (race === "elf") for (const sd of [-1, 1]) { const e = part(Co(hr * .21, hr * (helm ? .78 : .66), 4), skin, sd * hr * (helm ? 1.12 : hoodUp ? 1.0 : .92), hr * .18, -hr * .02, hd); e.scale.z = .5; e.rotation.set(-.35, 0, -sd * 1.05); }   // ear tips through the hood (or out from under the helmet)
+  if (race === "dwarf" && !female) for (const [x, l] of [[-.42, .9], [-.2, 1.2], [0, 1.4], [.2, 1.2], [.42, .9]]) { const b = part(Co(hr * .2, hr * l * 1.3, 4), hair, x * hr, -hr * .62, hr * .84, hd); b.rotation.set(PI + .55, 0, x * .5); }   // a beard spilling out, long enough to show below any brim
+  if (race === "orc") { const tusk = mat("#d6cdb8", { roughness: .35 }); tusk.userData.noShade = true; for (const sd of [-1, 1]) { const t = part(Co(hr * .07, hr * .3, 4), tusk, sd * hr * .24, -hr * .36, hoodUp ? hr * .74 : hr * .95, hd); t.rotation.set(-.3, 0, -sd * .2); } parts.raceLean = .08; }
+  const [sx, sy, sz, hs] = RACE[race];
+  if (sx !== 1 || sy !== 1 || sz !== 1 || hs !== 1) {   // the whole doll scaled, the head kept round and big
+    const doll = new THREE.Group(); while (inner.children.length) doll.add(inner.children[0]);
+    inner.add(doll); doll.scale.set(sx, sy, sz); hd.scale.set(hs / sx, hs / sy, hs / sz); parts.doll = doll;
+  }
+}
+
+/* body armour on the cone: a shell over its upper part, by family */
+function pegSuit(k, body, s, metal) {
+  if (!s) return;
+  const { part, Sp, Cy, Co, B, mat } = k;
+  const shell = (m, y0, y1, grow) => part(Cy(rAt(y1) * grow + .012, rAt(y0) * grow + .006, y1 - y0, 8, 1, false), m, 0, (y0 + y1) / 2, 0, body);
+  const pauldrons = (m, r) => { for (const sd of [-1, 1]) part(new THREE.SphereGeometry(r, 7, 4, 0, PI * 2, 0, PI / 2), m, sd * .1, .58, 0, body).rotation.z = -sd * .55; };
+  const lean = Math.atan((PEG.R0 - PEG.Rt) / PEG.H);
+  const onFront = (geo, m, y, a = 0) => { const r = rAt(y) + .012, me = part(geo, m, Math.sin(a) * r, y, Math.cos(a) * r, body); me.rotation.order = "YXZ"; me.rotation.set(-lean, a, 0); return me; };
+  if (/dragon/.test(s)) {
+    const m = mat(dragonCol(s), { roughness: .45, metalness: .25 });
+    shell(m, /scales/.test(s) ? .3 : .12, .64, 1.08); pauldrons(m, .06);
+    for (let q = 0; q < 5; q++) { const y = .25 + q * .085, sp = part(Co(.016, .07, 4), m, 0, y, -rAt(y) - .01, body); sp.rotation.x = -1; }   // a ridge down the back
+  } else if (/crystal plate/.test(s)) {
+    const m = k.clear("#cfe0e6", .55, { roughness: .08, metalness: .1 }); shell(m, .1, .64, 1.1); pauldrons(m, .065);
+  } else if (/plate|tanko/.test(s)) {
+    const m = metal(/bronze/.test(s) ? "#8a6a3a" : "#8f9396", { roughness: .32 });
+    shell(m, .12, .64, 1.1); pauldrons(m, .068);
+    onFront(B(.012, .32, .014), m, .38);   // the breastplate's ridge
+  } else if (/splint|banded|dou/.test(s)) {
+    const m = metal("#7d8083", { roughness: .45 }); shell(m, .14, .64, 1.06); pauldrons(m, .056);
+    for (let q = 0; q < 5; q++) { const y = .17 + q * .095; part(Cy(rAt(y + .01) * 1.1 + .01, rAt(y - .01) * 1.1 + .01, .02, 8), m, 0, y, 0, body); }
+  } else if (/mithril/.test(s)) {
+    shell(metal(/elven/.test(s) ? "#c4c9c2" : "#b8bec4", { roughness: .26, metalness: .8 }), .16, .64, 1.04);
+  } else if (/chain|ring|scale/.test(s)) {
+    const crude = /crude|orcish/.test(s), m = metal(crude ? "#5f5c57" : "#7c7f80", { roughness: .55 });
+    shell(m, .14, .64, 1.05);
+    if (/scale/.test(s)) for (let r = 0; r < 4; r++) for (let q = -2; q <= 2; q++) onFront(Sp(.017, 4, 3), m, .22 + r * .1, q * .28).scale.z = .4;
+    if (/ring/.test(s)) for (let r = 0; r < 3; r++) for (let q = -1; q <= 1; q++) onFront(k.To(.014, .004, 3, 8), m, .26 + r * .11, q * .3 + (r % 2) * .15);
+  } else if (/studded|leather|jacket/.test(s)) {
+    const m = mat("#5b4630", { roughness: .7 }), jacket = /jacket/.test(s);
+    shell(m, jacket ? .3 : .18, .64, 1.04);
+    if (jacket) onFront(B(.008, .26, .01), mat("#2a201a"), .45);
+    if (/studded/.test(s)) { const st = metal("#9a9a92"); for (let r = 0; r < 3; r++) for (let q = -1; q <= 1; q++) onFront(Sp(.01, 4, 3), st, .26 + r * .11, q * .32); }
+  } else shell(mat("#4a4238"), .2, .64, 1.04);
+}
+
+/* a cloak over the cone: open in front, hanging from the shoulders, stirring when you walk */
+function pegCloak(k, inner, c, m, metal) {
+  const { part, Co } = k;
+  const top = .63, ch = /opera/.test(c) ? .6 : .56, cg = k.parts.cape = k.grp(inner, 0, top, -.012);
+  const r0 = rAt(top) + .022, r1 = rAt(top - ch) + .05;
+  part(new THREE.CylinderGeometry(r0, r1, ch, 10, 2, true, PI * .3, PI * 1.4), m, 0, -ch / 2, 0, cg);
+  if (/opera/.test(c)) part(new THREE.CylinderGeometry(r0 * 1.7, r0 * 1.05, .1, 9, 1, true, PI * .65, PI * .7), m, 0, .02, -.01, cg);   // the high collar
+  if (/ornamental|cope/.test(c)) part(new THREE.TorusGeometry((r0 + r1) / 2, .009, 4, 12, PI * 1.4), metal("#9a8240"), 0, -ch * .5, 0, cg).rotation.set(PI / 2, 0, PI * .3 - PI / 2);
+  if (/tattered/.test(c)) for (let q = 0; q < 6; q++) { const a = PI * (.42 + q * .23); part(Co(.03, .08, 3), m, Math.sin(a) * r1, -ch - .025, Math.cos(a) * r1, cg).rotation.x = PI; }
+}
+
+/* the lamp, exactly as before: a cage and a bulb on a pivot the swing physics moves */
+function buildLamp(k, at) {
+  const { part, Sp, Cy, mat, inner, parts } = k;
+  const pivot = k.grp(inner, at[0], at[1], at[2]);
+  const lamp = k.grp(pivot, 0, -.14, 0);
+  parts.pivot = pivot; parts.swing = { x: 0, z: 0, vx: 0, vz: 0, px: null, pz: null, pvx: 0, pvz: 0 };
+  const cage = mat("#4a3b28", { metalness: .5 });
+  part(Cy(.035, .045, .03), cage, 0, -.065, 0, lamp).castShadow = false;
+  part(Cy(.02, .035, .03), cage, 0, .065, 0, lamp).castShadow = false;
+  const bulbMat = new THREE.MeshBasicMaterial({ color: k.C("#ffd08a") });
+  lamp.add(new THREE.Mesh(Sp(.05), bulbMat));
+  parts.lamp = lamp; parts.bulbMat = bulbMat;
+}
+
+const dragonCol = (n) => { for (const c in DRAGON) if (n.includes(c)) return DRAGON[c]; return DRAGON.gray; };
+const cloakCol = (n) => /leather/.test(n) ? "#4f3a26" : /robe/.test(n) ? "#4a3424" : /mummy/.test(n) ? "#7f786a" : /oilskin|slippery/.test(n) ? "#2f3a3c" : /apron|smock/.test(n) ? "#8a8273" : CLOAKS[hashStr(n) % CLOAKS.length];
+
+/* a fedora, soft felt: the crown narrows to a pinch at the front and is creased down the middle, the brim is
+   snapped down in front, turned up a little behind and at the sides, and not quite even; worn tipped forward.
+   (A flat brim on a round crown reads as some other hat entirely.) The archeologists' monsters wear it too */
+export function fedora(k, hd, hr, col) {
+  const { part, mat } = k, felt = mat(col || "#5a4632", { roughness: .85, side: THREE.DoubleSide }), band = mat("#2a201a", { roughness: .7, side: THREE.DoubleSide });
+  const hat = k.grp(hd, 0, hr * .6, hr * .03); hat.rotation.x = .12;
+  const cr = hr * .92, ch = hr * .86;
+  const cg = new THREE.LatheGeometry([[1, 0], [.99, .3], [.95, .6], [.88, .82], [.72, .9], [.4, .86], [0, .82]].map(([r, y]) => new THREE.Vector2(r * cr, y * ch)), 14);
+  const p = cg.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i); const z = p.getZ(i), h = y / ch, front = Math.max(0, z / cr);
+    x *= 1 - .36 * h * h * front * front;   // the pinch: narrower toward the front, the more so near the top
+    const top = Math.min(1, Math.max(0, (y - ch * .55) / (ch * .3)));
+    y -= ch * .24 * top * Math.exp(-((x / (hr * .3)) ** 2)) * (1 - .45 * Math.max(0, -z / cr));   // the crease, shallower behind
+    p.setXYZ(i, x, y, z);
+  }
+  cg.computeVertexNormals();
+  part(cg, felt, 0, 0, 0, hat);
+  part(new THREE.CylinderGeometry(cr * 1.03, cr * 1.04, hr * .17, 14, 1, true), band, 0, hr * .09, 0, hat);
+  const A = 28, R = 4, pos = [], ix = [];
+  for (let j = 0; j <= R; j++) for (let a = 0; a <= A; a++) {
+    const th = a / A * PI * 2, c = Math.cos(th), sn = Math.sin(th), s = j / R;
+    const r = cr * .97 + (hr * (1.6 + .16 * c * c) - cr * .97) * s;   // a touch longer front and back
+    const y = hr * s * s * (-.46 * Math.max(0, c) ** 2 + .18 * Math.max(0, -c) ** 2 + .2 * sn * sn + .04 * Math.sin(3 * th + .7));
+    pos.push(r * sn, y, r * c);
+  }
+  for (let j = 0; j < R; j++) for (let a = 0; a < A; a++) { const i = j * (A + 1) + a; ix.push(i, i + A + 1, i + 1, i + 1, i + A + 1, i + A + 2); }
+  const bg = new THREE.BufferGeometry(); bg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); bg.setIndex(ix); bg.computeVertexNormals();
+  part(bg, felt, 0, 0, 0, hat);
+  return hat;
+}
+
+function buildHelm(k, hd, h, hr, metal) {
+  const { part, Sp, Cy, Co, B, mat } = k;
+  const dome = (m, s) => part(new THREE.SphereGeometry(hr * (s || 1.13), 8, 4, 0, PI * 2, 0, PI * .55), m, 0, hr * .1, -hr * .04, hd);
+  if (/fedora/.test(h)) { fedora(k, hd, hr); return; }
+  if (/conical|cornuthaum|dunce/.test(h)) { const m = mat(/dunce/.test(h) ? "#a09a8a" : "#33304a"); part(Cy(hr * 1.4, hr * 1.4, hr * .07, 10), m, 0, hr * .6, 0, hd); const c = part(Co(hr * .9, hr * 3.6, 8), m, 0, hr * 2.4, -hr * .1, hd); c.rotation.x = -.12; return; }
+  if (/dented pot/.test(h)) { const m = metal("#4c4b48", { roughness: .55 }); part(Cy(hr * 1.12, hr * 1.05, hr * .95, 9), m, 0, hr * .7, 0, hd).rotation.z = .08; part(B(hr * 1.1, hr * .14, hr * .2), m, hr * 1.5, hr * .85, 0, hd); return; }
+  if (/crystal|brilliance/.test(h)) { dome(k.clear("#cfe0e6", .5, { roughness: .06 }), 1.2); return; }
+  if (/leather hat|leather helm/.test(h)) { dome(mat("#5b4630", { roughness: .7 })); return; }
+  if (/skull cap|orcish/.test(h)) { dome(metal("#5f5c57", { roughness: .6 }), 1.1); return; }
+  if (/hard hat|dwarvish/.test(h)) { const m = metal("#6f6a62"); dome(m); part(Cy(hr * 1.45, hr * 1.45, hr * .07, 10), m, 0, hr * .2, 0, hd); return; }
+  const m = metal("#8a8e91", { roughness: .34 });
+  dome(m); part(B(hr * .16, hr * .7, hr * .1), m, 0, -hr * .1, hr * 1.08, hd);   // dome and nasal
+  if (/plumed/.test(h)) for (let q = 0; q < 4; q++) part(Co(hr * .12, hr * 1.3, 4), mat("#5e2f2a"), 0, hr * (1.2 + q * .04), -hr * (.2 + q * .35), hd).rotation.x = -1 - q * .25;
+  else if (/crested/.test(h)) part(B(hr * .14, hr * .5, hr * 1.7), m, 0, hr * 1.18, -hr * .1, hd);
+  else if (/visored/.test(h)) part(new THREE.CylinderGeometry(hr * 1.16, hr * 1.16, hr * .5, 9, 1, true, -PI * .35, PI * .7), m, 0, hr * .05, 0, hd);
+  else if (/etched/.test(h)) part(Cy(hr * 1.14, hr * 1.14, hr * .1, 9), metal("#9a8a5a"), 0, hr * .2, -hr * .04, hd);
+  else if (/kabuto/.test(h)) { part(Cy(hr * 1.6, hr * 1.8, hr * .4, 9, 1, true), m, 0, hr * .05, -hr * .25, hd); for (const sd of [-1, 1]) part(Co(hr * .1, hr * 1.1, 3), metal("#9a8240"), sd * hr * .5, hr * 1.3, hr * .55, hd).rotation.z = -sd * .5; }
+}
+
+function buildShield(k, am, s, hand, metal) {
+  const { part, Cy, B, Sp, mat } = k;
+  const g = k.parts.shieldG = k.grp(am, hand[0] + .065, hand[1] + .03, hand[2] - .035); g.rotation.y = .55;
+  g.scale.setScalar(1.3);
+  const disc = (r, m) => { const d = part(Cy(r, r, .022, 12), m, 0, 0, 0, g); d.rotation.x = PI / 2; return d; };
+  if (/large shield/.test(s)) { part(B(.23, .34, .026), mat("#4a3c2c", { roughness: .8 }), 0, 0, 0, g); part(B(.25, .02, .03), metal("#6f6a62"), 0, .16, 0, g); part(B(.25, .02, .03), metal("#6f6a62"), 0, -.16, 0, g); return; }
+  if (/polished silver|reflection/.test(s)) { const d = disc(.13, metal("#e3e6e8", { roughness: .1, metalness: .55, emissive: k.C("#3a3c3e") })); return; }
+  if (/large round|roundshield/.test(s)) { disc(.16, metal("#6c6a65", { roughness: .5 })); part(Sp(.03, 6, 4), metal("#8a8680"), 0, 0, .02, g); return; }
+  if (/blue and green|elven/.test(s)) {
+    disc(.125, mat("#2f4a6a", { roughness: .6 }));
+    const h = part(new THREE.CylinderGeometry(.127, .127, .024, 12, 1, false, 0, PI), mat("#35583a", { roughness: .6 }), 0, 0, 0, g); h.rotation.x = PI / 2; return;
+  }
+  if (/white-handed|uruk/.test(s)) { disc(.13, mat("#2a2826")); part(B(.05, .06, .01), mat("#c9c4b6"), 0, .01, .015, g); return; }
+  if (/red-eyed|orcish/.test(s)) { disc(.12, mat("#33302b")); part(Sp(.02, 6, 4), mat("#8a2a24"), 0, .02, .012, g).scale.z = .3; return; }
+  disc(.11, mat("#5a4430", { roughness: .85 })); part(Sp(.025, 6, 4), metal("#8a8680"), 0, 0, .014, g);   // a wooden shield with a boss
+}
+
+/* a flat profile cut from a shape and given a thickness, centred on it. side: the shape's x runs forward (+z),
+   for a head standing out from a haft; otherwise sideways (+x), for a blade */
+function flatGeo(sh, depth, side) {
+  const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 4 });
+  geo.translate(0, 0, -depth / 2);
+  if (side) geo.rotateY(-PI / 2);
+  return geo;
+}
+
+/* a weapon in a hand: +y runs from the grip to the point, tipped forward a little */
+function buildWeapon(k, am, kind, w, metal) {
+  const { part, Sp, Cy, Co, B, mat } = k;
+  const g = k.grp(am, 0, 0, 0); g.rotation.x = .55; g.scale.setScalar(1.3);   // a little larger than life, so it reads at this size
+  const n = w.n, steel = w.glow ? k.glow("#6fa8d8", 1.3) : metal(metalOf(n), { roughness: .26 }), wood = mat(/elven|runed/.test(n) ? "#6a5a3c" : "#4a3624", { roughness: .8 }), dark = mat("#2c241c");
+  const blade = (len, wd, y0) => part(B(wd, len, .008), steel, 0, y0 + len / 2, 0, g);
+  const hilt = (gw) => { part(B(gw, .014, .02), metal("#6f6a62"), 0, .02, 0, g); part(Cy(.011, .011, .07, 5), dark, 0, -.02, 0, g); part(Sp(.014, 5, 4), metal("#6f6a62"), 0, -.06, 0, g); };
+  const pole = (lo, hi, r) => part(Cy(r || .011, r || .011, hi - lo, 5), wood, 0, (lo + hi) / 2, 0, g);
+  switch (kind) {
+    case "dagger": hilt(.06); blade(.15, .024, .027); break;
+    case "short": hilt(.08); blade(.26, .028, .027); break;
+    case "long": hilt(.11); blade(.42, .03, .027); break;
+    case "great": hilt(.14); part(Cy(.011, .011, .08, 5), dark, 0, -.07, 0, g); blade(.56, .036, .027); break;
+    case "curved": {   // one clean blade with a gentle curve in its own plane, an angled point; a katana's round guard and long grip
+      const kat = /katana|samurai/.test(n), L = kat ? .5 : .42, c = kat ? .028 : .06, w0 = kat ? .03 : .036, sh = new THREE.Shape(), N = 10;
+      const off = (t) => c * t * t, wd = (t) => w0 * (1 - .22 * t);
+      for (let i = 0; i <= N; i++) { const t = i / N; i ? sh.lineTo(off(t) - wd(t) / 2, .03 + t * L) : sh.moveTo(-wd(0) / 2, .03); }   // the back
+      sh.lineTo(off(1) - wd(1) * .35, .03 + L + .03);   // the point
+      for (let i = N; i >= 0; i--) { const t = i / N; sh.lineTo(off(t) + wd(t) / 2 + (t > .88 ? -(t - .88) * .2 : 0), .03 + t * L); }   // the edge, curving up into it
+      const bl = part(flatGeo(sh, .007), w.glow ? steel : metal(metalOf(n), { roughness: .16, metalness: .55 }), 0, 0, 0, g);
+      if (kat) { const gd = part(Cy(.032, .032, .009, 10), metal("#3a342c", { roughness: .5 }), 0, .025, 0, g); part(Cy(.012, .013, .13, 6), dark, 0, -.045, 0, g); part(Cy(.013, .013, .012, 6), metal("#8a7a50"), 0, -.11, 0, g); }
+      else hilt(.07);
+      break;
+    }
+    case "axe": case "axe2": {   // a dark iron head flaring to a bright, curved edge
+      pole(-.14, .4); part(Sp(.016, 5, 4), wood, 0, -.15, 0, g);
+      const iron = metal("#5f6164", { roughness: .38 }), edge = metal("#dfe3e6", { roughness: .1, metalness: .6 });
+      const head = (sd) => {
+        const H = new THREE.Shape(), arc = [];
+        for (let i = 0; i <= 8; i++) { const a = -1 + i / 4; arc.push([.112 + .026 * (1 - a * a), .3 + a * .1]); }
+        H.moveTo(-.016, .275); H.lineTo(.035, .262); H.lineTo(.085, .215);
+        for (const [x, y] of arc) H.lineTo(x, y);
+        H.lineTo(.085, .385); H.lineTo(.035, .338); H.lineTo(-.016, .325); H.lineTo(-.016, .275);
+        const E = new THREE.Shape(); E.moveTo(arc[0][0] - .022, arc[0][1] + .01);
+        for (const [x, y] of arc) E.lineTo(x + .002, y);
+        for (let i = arc.length - 1; i >= 0; i--) E.lineTo(arc[i][0] - .024 * (1 - Math.abs(i - 4) / 6), arc[i][1]);
+        for (const [sh, m, d] of [[H, iron, .014], [E, edge, .016]]) { const me = part(flatGeo(sh, d, true), m, 0, 0, 0, g); me.scale.z = sd; }
+      };
+      head(1); if (kind === "axe2") head(-1);
+      break;
+    }
+    case "pick": { pole(-.12, .36); const h = part(Co(.018, .14, 4), steel, 0, .34, .07, g); h.rotation.x = PI / 2; const t = part(Co(.016, .08, 4), steel, 0, .34, -.04, g); t.rotation.x = -PI / 2; break; }
+    case "mace": pole(-.08, .26, .012); part(Sp(.04, 6, 4), steel, 0, .28, 0, g); break;
+    case "mstar": { pole(-.08, .26, .012); part(Sp(.038, 6, 4), steel, 0, .28, 0, g); for (let q = 0; q < 6; q++) { const a = q * 1.05, s = part(Co(.008, .035, 3), steel, Math.cos(a) * .04, .28 + (q % 2 ? .02 : -.02), Math.sin(a) * .04, g); s.rotation.set(Math.sin(a) * 1.4, 0, -Math.cos(a) * 1.4); } break; }
+    case "hammer": pole(-.1, .3, .012); part(B(.05, .05, .11), steel, 0, .31, 0, g); break;
+    case "club": part(Cy(.026, .012, .34, 6), wood, 0, .1, 0, g); break;
+    case "flail": { pole(-.08, .12, .012); for (let q = 0; q < 3; q++) part(k.To(.012, .004, 3, 6), steel, 0, .14 + q * .022, .01 * q, g); part(Sp(.035, 6, 4), steel, 0, .22, .04, g); break; }
+    case "staff": pole(-.4, .55, .013); break;
+    case "spear": pole(-.3, .58); part(Co(.022, .1, 4), steel, 0, .63, 0, g); break;
+    case "lance": part(Co(.04, .95, 6), wood, 0, .4, 0, g); part(Cy(.05, .05, .02, 8), steel, 0, -.05, 0, g); break;
+    case "trident": { pole(-.3, .55); part(B(.09, .012, .012), steel, 0, .55, 0, g); for (const x of [-.04, 0, .04]) part(Co(.008, .09, 3), steel, x, .6, 0, g); break; }
+    case "polearm": pole(-.35, .62); part(B(.012, .14, .07), steel, 0, .56, .03, g); part(Co(.015, .07, 4), steel, 0, .66, 0, g); break;
+    case "bow": {   // held upright, limbs curving away from the string
+      const pts = [-1, -.6, -.2, .2, .6, 1].map((a) => [0, .26 * a + .02, .07 * (1 - a * a) - .02]);
+      for (let q = 0; q < pts.length - 1; q++) k.limb(g, pts[q], pts[q + 1], .011, .009, wood, 4);
+      k.limb(g, pts[0], pts[5], .002, .002, mat("#9a9384"), 3); g.rotation.x = .1; break;
+    }
+    case "crossbow": { part(B(.03, .3, .03), wood, 0, .08, 0, g); const b = part(new THREE.TorusGeometry(.13, .008, 4, 10, PI * .7), wood, 0, .2, 0, g); b.rotation.set(-PI / 2, 0, PI * .15); break; }
+    case "sling": part(Cy(.003, .003, .22, 3), mat("#5b4630"), 0, -.1, 0, g); part(Sp(.02, 5, 4), mat("#5b4630"), 0, -.21, 0, g); g.rotation.x = 0; break;
+    case "whip": {   // a braided handle with a knob; the lash is a live chain (lash.js), tied to the handle's tip
+      const hide = mat("#4a3624", { roughness: .62 });
+      part(Cy(.012, .014, .15, 5), dark, 0, .035, 0, g); part(Sp(.017, 5, 4), dark, 0, -.045, 0, g);
+      const lash = new Lash(hide, { len: /bullwhip/.test(n) ? 1.0 : .8, anchor: new THREE.Vector3(0, .11, 0) });
+      g.add(lash.mesh); g.userData.lash = lash; g.rotation.x = .3; break;
+    }
+    case "horn": { const h = part(Co(.022, .3, 6), mat("#d2ccbc", { roughness: .4 }), 0, .15, 0, g); h.rotation.y = 0; for (let q = 0; q < 4; q++) part(k.To(.022 - q * .005, .003, 3, 8), mat("#b9b2a0"), 0, .05 + q * .06, 0, g).rotation.x = PI / 2 + .3; break; }
+    case "boomerang": part(B(.18, .02, .04), wood, .05, .05, 0, g).rotation.z = .6; part(B(.18, .02, .04), wood, -.04, .05, 0, g).rotation.z = -.6; break;
+    case "pebble": part(Sp(.022, 5, 4), mat("#6d675e"), 0, .02, 0, g); break;
+    case "corpse": { const fl = mat("#3a2c22", { roughness: 1 }); part(Sp(.07, 6, 4), fl, 0, -.04, .02, g).scale.set(.8, .5, 1.6); g.rotation.x = 0; break; }
+    default: part(B(.07, .06, .07), mat("#5a4126"), 0, .02, 0, g);
+  }
+  return g;
+}
+
+export const heroIdle = (e, t) => pegIdle(e, t);
+
+/* the wanderer's motion: it rocks from foot to foot when it walks, the hood's point lags behind and
+   flops, the head looks about a little when you stand still, and the eyes blink */
+function pegIdle(e, t) {
+  const p = e.parts, mv = !!e.anim && !noStep(e.cond), ph = e.phase || 0;
+  // the step's own clock: a load slows it (states.js)
+  const sdt = Math.min(.1, Math.max(0, t - (e.stepT ?? t))); e.stepT = t;
+  e.wph = (e.wph || 0) + sdt * 17 * (1 - .1 * Math.min(4, e.cond?.cap || 0));
+  const W = e.wph, sw = mv ? Math.sin(W) : 0;
+  e.mvK = (e.mvK || 0) + ((mv ? 1 : 0) - (e.mvK || 0)) * .15;
+  e.inner.rotation.x = 0;
+  const m = e.mvK, legs = p.legs2;
+  /* a step: the body rides highest over the planted foot and dips as the feet spread (twice a stride),
+     the feet staying on the floor. With legs showing, the stride is longer, the rock smaller, and the
+     shoulders turn against the hips */
+  const bob = m * (legs ? .018 : .007) * (.5 + .5 * Math.cos(W * 2));
+  e.inner.position.y = bob;
+  e.inner.rotation.z = sw * (legs ? .045 : .07);
+  if (p.torso) { p.torso.scale.set(1 - .01 * Math.sin(t * 2.1), 1 + .018 * Math.sin(t * 2.1), 1); if (legs) p.torso.rotation.y = -sw * .11; }
+  const st = legs ? .078 : .06, up = legs ? .045 : .03;
+  if (p.feet) p.feet.forEach((f, q) => { const s = q ? -sw : sw, c = mv ? Math.cos(W) * (q ? -1 : 1) : 0; f.position.z = .02 + s * st; f.position.y = (legs ? Math.max(0, c) : Math.max(0, s)) * up - bob; });
+  if (legs) legs.forEach((th, q) => {   // two-bone reach from the hip to the ankle; the knee goes forward
+    const f = p.feet[q], kn = th.userData.knee, l1 = .14, l2 = .15;
+    const dy = .04 + f.position.y - th.position.y, dz = f.position.z + .06 - th.position.z, L = Math.min(l1 + l2 - .003, Math.hypot(dy, dz));
+    const cl = (v) => Math.max(-1, Math.min(1, v)), a = Math.atan2(dz, -dy);
+    const al = Math.acos(cl((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L))), be = Math.acos(cl((l1 * l1 + l2 * l2 - L * L) / (2 * l1 * l2)));
+    th.rotation.x = -(a + al); kn.rotation.x = PI - be;
+  });
+  if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = p.hangs[q] ? (q ? -.4 : .4) * sw : .05 * Math.sin(t * 1.3 + q); });
+  if (p.cape) p.cape.rotation.x = .04 + .14 * m + .025 * Math.sin(t * 1.6);
+  if (p.weapon) p.weapon.rotation.z = .03 * Math.sin(t * 1.1);
+  // standing, the head turns now and then to look about; walking, it faces the way it goes
+  const look = Math.sin(t * .31 + ph) * Math.sin(t * .17 + ph * 2), hy = (1 - m) * .45 * Math.sign(look) * Math.min(1, Math.abs(look) * 2.2);
+  if (p.head) { p.head.rotation.y += (hy - p.head.rotation.y) * .06; p.head.rotation.x = .04 * Math.sin(t * 2.1 + .6) - .06 * m; }
+  if (p.hoodTip) p.hoodTip.rotation.x = p.hoodTip.userData.rx - .35 * m + Math.sin(W + .8) * .12 * m + .04 * Math.sin(t * 1.4);
+  roleIdle(e, t, m);
+  heroState(e, t);
+  if (p.eyes.length) { if (!e.blinkAt || t > e.blinkAt + .13) e.blinkAt = t + 2.5 + ((Math.sin(t * 91.7) + 1) * 2.5); const b = t > e.blinkAt || e.eyesShut ? .1 : 1; for (const o of p.eyes) o.scale.y = b; }
+}

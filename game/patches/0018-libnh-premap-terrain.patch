@@ -1,0 +1,46 @@
+diff --git a/src/detect.c b/src/detect.c
+index 11c370a05..ff1e582fa 100644
+--- a/src/detect.c
++++ b/src/detect.c
+@@ -2147,6 +2147,8 @@ premap_detect(void)
+             if (levl[x][y].typ == SDOOR)
+                 levl[x][y].wall_info = 0; /* see rm.h for explanation */
+             map_background(x, y, 1);
++            update_lastseentyp(x, y); /* sdnethack: the hero knows the terrain too,
++                                         as magic mapping records it */
+             if ((obj = sobj_at(BOULDER, x, y)) != 0)
+                 map_object(obj, 1);
+         }
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 04245a2d9..336f5aaa3 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -847,14 +847,25 @@ sdnethack_view(unsigned char *buf)
+ {
+     coordxy x, y;
+ 
+-    if (!program_state.in_moveloop || !gv.viz_array)
++    /* while saving, the other levels are loaded in turn to be written out
++       (none of them the hero's), and once saved the level is freed, still
++       in the move loop for the "Saving..." --More-- (patch 0018) */
++    if (!program_state.in_moveloop || !gv.viz_array || program_state.saving
++        || !program_state.something_worth_saving)
+         return 0U;
+     for (y = 0; y < ROWNO; y++)
+         for (x = 0; x < COLNO; x++) {
+             unsigned char *c = buf + 4 * (y * COLNO + x);
+             unsigned char v = (unsigned char) gv.viz_array[y][x];
+-
+-            c[0] = (unsigned char) svl.lastseentyp[x][y];
++            schar t = svl.lastseentyp[x][y];
++
++            /* Sokoban is mapped for the hero on arrival (premap_detect marks
++               every square seen from all sides), but before patch 0018 that
++               left no terrain recorded, and a level saved then keeps none:
++               there the terrain is the map that was handed over */
++            if (t == STONE && levl[x][y].seenv && In_sokoban(&u.uz))
++                t = levl[x][y].typ;
++            c[0] = (unsigned char) t;
+             c[1] = v & (COULD_SEE | IN_SIGHT | TEMP_LIT);
+             c[2] = (v & IN_SIGHT) ? levl[x][y].lit : levl[x][y].waslit;
+             c[3] = 0;

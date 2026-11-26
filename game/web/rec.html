@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super-duper NetHack · recording</title>
+<style>
+/* Recording frame: the game (index.html?rec) is laid out as a 1920×1080 screen in an iframe, whatever
+   the window, and scaled to fit at a step where each of its pixels covers a whole number of screen
+   pixels. The video then shows the same picture on any machine, and scaling it to 1080p or 4K later
+   keeps the pixels even. Fullscreen the browser (Cmd+Ctrl+F) and record the area this page reports. */
+html,body{margin:0;height:100%;overflow:hidden;background:#000}
+body.idle{cursor:none}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0;background:#000}
+#info{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2;max-width:calc(100vw - 32px);
+  font:12px/1.5 "IBM Plex Mono",ui-monospace,Menlo,monospace;color:#d8d2c3;background:rgba(9,9,12,.92);
+  border:1px solid rgba(216,210,195,.2);padding:8px 14px;white-space:pre-wrap;pointer-events:none;
+  transition:opacity .6s}
+#info.gone{opacity:0}
+#info b{color:#e9a15b;font-weight:500}
+</style>
+</head>
+<body class="idle">
+<iframe id="stage" title="Super-duper NetHack" allow="fullscreen"></iframe>
+<div id="info" class="gone"></div>
+<script>
+const SW = 1920, SH = 1080;
+const frame = document.getElementById("stage"), info = document.getElementById("info");
+frame.src = "index.html?rec";
+
+/* u = screen pixels per stage pixel. The game's pixel size px (stage pixels per picture pixel) times u
+   must be whole, so u steps in 1/px; past the window, it falls back to plain fit-to-window. */
+const rec = globalThis.sdnethackRec = { u: 1, refit };
+let gamePx = 4;   // the game tells it, each time its frame is laid out
+let last = "", infoTimer = 0;
+function refit(p) {
+  if (p > 0) gamePx = p; else p = gamePx;
+  const dpr = devicePixelRatio || 1;
+  const fit = Math.min(innerWidth / SW, innerHeight / SH) * dpr;
+  const u = Math.floor(fit * p + 1e-9) / p || fit;
+  const s = u / dpr;
+  // the stage's corner on a whole screen pixel too
+  const x = Math.round((innerWidth - SW * s) / 2 * dpr) / dpr, y = Math.round((innerHeight - SH * s) / 2 * dpr) / dpr;
+  rec.u = u;
+  frame.style.transform = `translate(${x}px,${y}px) scale(${s})`;
+  const key = [u, x, y, p, innerWidth, innerHeight, dpr].join();
+  if (key === last) return;
+  last = key;
+  const dw = Math.round(SW * u), dh = Math.round(SH * u), even = SW % p === 0 && SH % p === 0 && Number.isInteger(Math.round(p * u * 1e6) / 1e6);
+  const lines = [
+    `<b>Recording frame</b> ${dw}×${dh} screen pixels, at x ${Math.round(x * dpr)}, y ${Math.round(y * dpr)} in the window` +
+      (dw === Math.round(innerWidth * dpr) && dh === Math.round(innerHeight * dpr) ? " (all of it)" : ""),
+    `picture ${SW / p}×${SH / p} pixels, each ${+(p * u).toFixed(2)} screen pixels` + (even ? "" : "  ·  not even: use pixel size 2, 3, 4, 5, 6 or 8"),
+    `export at 1920×1080 or 3840×2160 and the pixels stay square`,
+  ];
+  console.log("[rec] " + lines.join("\n      ").replace(/<\/?b>/g, ""));
+  info.innerHTML = lines.join("\n");
+  info.classList.remove("gone");
+  clearTimeout(infoTimer); infoTimer = setTimeout(() => info.classList.add("gone"), 6000);
+}
+addEventListener("resize", () => refit());
+matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener?.("change", () => refit());   // moved to another screen
+frame.addEventListener("load", () => frame.focus());
+// keys belong to the game: a click on the black margin gives them back to it
+addEventListener("pointerdown", () => setTimeout(() => frame.focus(), 0));
+addEventListener("focus", () => frame.focus());
+let idle = 0;
+addEventListener("pointermove", () => { document.body.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.add("idle"), 1500); });
+refit();
+</script>
+</body>
+</html>

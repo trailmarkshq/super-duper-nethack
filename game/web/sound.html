@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound test</title>
+<style>
+:root{--void:#060608;--bone:#d8d2c3;--dim:#8d877b;--faint:#58544c;--line:#24232a;--warm:#ffd08a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--void);color:var(--bone);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:28px 16px 60px}
+main{max-width:900px;margin:0 auto}
+h1{font-size:15px;font-weight:600;letter-spacing:.04em;margin:0 0 4px}
+p{color:var(--dim);margin:0 0 18px;max-width:64ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:8px}
+label{color:var(--dim);display:flex;gap:8px;align-items:center}
+select,button{font:inherit;color:var(--bone);background:transparent;border:1px solid var(--faint);padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--bone)}
+button.f{border-color:var(--warm);color:var(--warm)}
+table{width:100%;border-collapse:collapse}
+td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td:first-child{width:100%}
+td button{white-space:nowrap}
+td small{display:block;color:var(--faint)}
+#meas{margin-top:22px;font-size:12px;color:var(--dim);white-space:pre;overflow-x:auto}
+@media (max-width:560px){td button{padding:4px 7px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Sound test: four directions</h1>
+  <p>Headphones. Each moment in each style, over the room tone and lamp as in the game; start with the scene. Cinematic is the first pass; Close and dry is intimate foley; Lo-fi is the cinematic mix rendered at low resolution; Sparse is almost no foley, the room humming and the big moments tonal. In the game, F8 cycles them.</p>
+  <div class="bar">
+    <label>Place <select id="place">
+      <option value="The Dungeons of Doom|1">Dungeons, level 1</option>
+      <option value="The Dungeons of Doom|12">Dungeons, level 12</option>
+      <option value="The Gnomish Mines|4">Gnomish Mines</option>
+      <option value="Sokoban|6">Sokoban</option>
+      <option value="Gehennom|30">Gehennom</option>
+    </select></label>
+    <label><input type="checkbox" id="lamp" checked> Lamp lit</label>
+    <label>Room <select id="room"><option value=".05">corridor</option><option value=".4" selected>room</option><option value="1">great hall</option></select></label>
+    <label>Camera <input type="range" id="zoom" min="0" max="1" step=".05" value=".16"> <span id="oZoom">default</span></label>
+    <label>Volume <input type="range" id="vol" min="0" max="1" step=".05"></label>
+  </div>
+  <div style="overflow-x:auto"><table id="moments"></table></div>
+  <div class="bar" style="margin-top:22px"><button id="measure">Measure (renders offline)</button></div>
+  <div id="meas"></div>
+</main>
+<script type="module">
+import { Sound, STYLES } from "./sound.js";
+const S = new Sound(); S.save = () => {}; if (S.mode === "off") S.mode = "film";   // always on here; never touches the game's setting
+const $ = (s) => document.querySelector(s);
+const where = () => { const [dname, depth] = $("#place").value.split("|"); return { dname, depth: +depth }; };
+const lampOn = () => $("#lamp").checked;
+const steps = (s, surf, t0, n, gap = .185) => { for (let i = 0; i < n; i++) s.step(surf, t0 + i * gap); };
+
+/* the moments, each fn(sound) with times in seconds from now, as world3d would call them. The scene is the
+   same 14 seconds of play for every style: arriving down the stairs, a run, a short fight, a walk, the stairs. */
+const M = [
+  ["The scene", "arrive, run, fight and kill, walk on, down the stairs, a new level", (s) => {
+    s.arrive({ in: 0, where: where(), stairs: true, down: true, first: true });
+    steps(s, "stone", 1.8, 8);
+    s.hit({ w: 3.6, in: 3.8, x: 1, z: 0, kind: "slash", byHero: true });
+    s.hit({ w: 4.05, in: 4.17, x: 1, z: 0, kind: "bite", onHero: true, hp: .8 });
+    s.miss({ w: 4.7, in: 4.9, x: 1, z: 0, kind: "slash", byHero: true });
+    s.hit({ w: 5.2, in: 5.32, x: 1, z: 0, kind: "bite", onHero: true, hp: .6 });
+    s.kill({ w: 5.8, in: 6, x: 1, z: 0, kind: "slash", byHero: true, hold: .16 });
+    steps(s, "dirt", 7.6, 7);
+    s.stairs({ in: 9, down: true, n: 4, v: 2, dur: 1.16 });
+    s.arrive({ in: 10.3, where: { dname: "The Dungeons of Doom", depth: where().depth + 1 }, stairs: true, down: true, first: true });
+  }],
+  ["Running", "eight steps on stone, as the feet plant", (s) => steps(s, "stone", 0, 8)],
+  ["Walking a corridor", "four single steps", (s) => steps(s, "dirt", 0, 4, .5)],
+  ["Your sword hits", "the foe east of you", (s) => s.hit({ w: 0, in: .2, x: 1, z: 0, kind: "slash", byHero: true })],
+  ["Your sword on different bodies", "a jackal, a skeleton, an iron golem, a gargoyle, a pudding, a giant ant", (s) => ["flesh", "bone", "metal", "stone", "goo", "chitin"].forEach((m, i) => s.hit({ w: i * .9, in: i * .9 + .2, x: 1, z: 0, kind: "slash", byHero: true, mat: m }))],
+  ["A goblin's sword finds you", "in leather, then in chain mail", (s) => { s.hit({ w: 0, in: .2, x: 1, z: 0, kind: "mslash", onHero: true, hp: .8, mat: "leather" }); s.hit({ w: 1, in: 1.2, x: 1, z: 0, kind: "mslash", onHero: true, hp: .7, mat: "metal" }); }],
+  ["Your swing misses", "", (s) => s.miss({ w: 0, in: .2, x: 1, z: 0, kind: "slash", byHero: true })],
+  ["A jackal bites you", "from the west, at half health", (s) => s.hit({ w: 0, in: .12, x: -1, z: 0, kind: "bite", onHero: true, hp: .5 })],
+  ["You kill it", "a small one, sword", (s) => s.kill({ w: 0, in: .2, x: 1, z: 0, kind: "slash", byHero: true, hold: .16 })],
+  ["You kill a big one", "an ogre, mace", (s) => s.kill({ w: 0, in: .26, x: 1, z: -1, kind: "smash", byHero: true, big: true, hold: .26 })],
+  ["Your pet kills something", "two squares off", (s) => s.kill({ w: 0, in: .2, x: -2, z: 1, kind: "bite", byHero: false })],
+  ["A door opens", "the latch, the hinge, and it swings into the wall", (s) => { s.door("open", { in: .2, x: 0, z: -1 }); s.door("knock", { in: .55, x: 0, z: -1, v: .8 }); }],
+  ["A door shuts", "", (s) => s.door("slam", { in: .2, x: 0, z: -1, v: 1 })],
+  ["\u201cThis door is locked.\u201d", "", (s) => s.door("locked", { in: .2, x: 1, z: 0 })],
+  ["\u201cThe door resists!\u201d", "stuck in its frame", (s) => s.door("stuck", { in: .2, x: 1, z: 0 })],
+  ["\u201cWHAMM!!\u201d", "you kick a door and it holds", (s) => s.door("kick", { in: .2, x: 1, z: 0 })],
+  ["\u201cAs you kick the door, it crashes open!\u201d", "", (s) => s.door("crash", { in: .2, x: 1, z: 0 })],
+  ["\u201c\u2026it shatters to pieces!\u201d", "", (s) => s.door("crash", { in: .2, x: 1, z: 0, shatter: true })],
+  ["\u201cKlunk!  The pipes vibrate noisily.\u201d", "you kick a sink", (s) => s.sink("pipes", { in: .2, x: 1, z: 0 })],
+  ...[["a", "the first version, slowed: a faint trickle under small bubbles"], ["b", "glugs: watery bubbles in little clusters, a faint trickle under"], ["c", "glugs alone, rarer, nothing under them"]].map(([k, d]) => [`Fountain ${k.toUpperCase()}`, d + " (live: you walk past it)", (s) => {
+    s.fntStyle = k;
+    if (s !== S) { s.fountain({ x: 1, z: 0, see: true }, 6); return; }
+    const t0 = performance.now(), iv = setInterval(() => { const u = (performance.now() - t0) / 9000; if (u > 1) { clearInterval(iv); S.fountain(null); } else S.fountain({ x: 1.5, z: 4 - 8 * u, see: true }); }, 50);
+  }]),
+  ["You hear\u2026", "a door open, a door crash open, bubbling water, a slow drip (out of sight)", (s) => { s.heard("door"); setTimeout(() => s.heard("crash"), 2500); setTimeout(() => s.heard("bubbling"), 5000); setTimeout(() => s.heard("drip"), 8500); }],
+  ["Down the stairs", "onto a level you haven't seen", (s) => { s.stairs({ in: 0, down: true, n: 4, v: 2, dur: 1.16 }); s.arrive({ in: 1.3, where: where(), stairs: true, down: true, first: true }); }],
+  ["Up the stairs", "back to a level you know", (s) => { s.stairs({ in: 0, down: false, n: 2, v: 2, dur: .84 }); s.arrive({ in: 1, where: where(), stairs: true, down: false, first: false }); }],
+ ["Water in the dark", "a few drops near and far, then a leak somewhere (they also fall on their own while the page is open)", (s) => {
+    for (let i = 0; i < 4; i++) s.drop((i % 2 ? -1 : 1) * (2 + i * 2), -1 - i, 700 + 200 * i, i / 4, s.ctx.currentTime + .2 + i * 1.3);
+    s.leak = { x: 4, z: -3, far: .5, f: 950, per: 1.7, next: s.ctx.currentTime + 6, end: s.ctx.currentTime + 20 };
+  }],
+  ["Lighting the lamp", "", () => { $("#lamp").checked = false; S.lampK = 0; setTimeout(() => { $("#lamp").checked = true; }, 400); }],
+];
+const tb = $("#moments");
+for (const [name, sub, fn] of M) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${name}${sub ? `<small>${sub}</small>` : ""}</td>` + Object.entries(STYLES).map(([k, v]) => `<td><button data-s="${k}">${v}</button></td>`).join("");
+  tr.querySelectorAll("button").forEach((b) => { b.onclick = () => { S.unlock(); S.setMode(b.dataset.s); S.space(+$("#room").value); fn(S); document.querySelectorAll("button[data-s]").forEach((x) => x.classList.toggle("f", x.dataset.s === b.dataset.s)); }; });
+  tb.appendChild(tr);
+}
+$("#vol").value = S.vol; $("#vol").oninput = (e) => S.setVol(+e.target.value);
+$("#place").onchange = () => S.place(where(), 1.5);
+$("#room").onchange = () => S.space(+$("#room").value);
+const pullOf = (k) => Math.max(0, Math.min(1, 1 - k / .16));   // the game: leaning in past the usual view (zoom 1 → .8)
+$("#zoom").oninput = (e) => { const k = +e.target.value; S.view(k, pullOf(k)); $("#oZoom").textContent = k < .08 ? "fight close-up" : k < .3 ? "default" : k < .8 ? "pulled back" : "whole level"; };
+addEventListener("pointerdown", () => { if (!S.ctx) { S.unlock(); S.place(where(), 1.5); S.view(+$("#zoom").value, pullOf(+$("#zoom").value)); } }, { capture: true, once: true });
+// the lamp's flicker, as world3d drives it each frame
+const vn = (t) => Math.sin(t * 7.1) * .5 + Math.sin(t * 19.3 + 1.7) * .3 + Math.sin(t * 3.3) * .2;
+let lv = 0;
+(function tick() { requestAnimationFrame(tick); if (!S.ctx) return; const t = performance.now() / 1000; lv += ((lampOn() ? 1 : 0) - lv) * .08; S.frame(lv, .86 + .1 * vn(t)); })();
+
+// ------------------------------------------------------------ measuring (for checking the mix by numbers)
+function fftPow(x) {   // power spectrum of a real block, radix-2
+  const n = x.length, re = Float64Array.from(x), im = new Float64Array(n);
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len; for (let i = 0; i < n; i += len) for (let k = 0; k < len / 2; k++) { const c = Math.cos(a * k), s = Math.sin(a * k), ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * c - im[i + k + len / 2] * s, vi = re[i + k + len / 2] * s + im[i + k + len / 2] * c; re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi; } }
+  const p = new Float64Array(n / 2); for (let i = 0; i < n / 2; i++) p[i] = re[i] * re[i] + im[i] * im[i]; return p;
+}
+const dB = (v) => v > 0 ? (10 * Math.log10(v)).toFixed(1) : "-inf";
+/* render offline: the style, the moment (or none), how long; noBed silences the room and the lamp */
+async function render(mode, fn, len, noBed) {
+  const sr = 48000, ctx = new OfflineAudioContext(2, sr * len, sr);
+  const s = new Sound(); s.mode = mode; s.vol = 1; s.where = where(); s.build(ctx); await s.ready; s.applyMode(); s.master.gain.value = 1; s.space(+$("#room").value);
+  s.place(where(), .01); s.lampK = 1; s.frame(1, .9);
+  if (noBed) { s.amb.gain.value = 0; s.lampB.gain.value = 0; }
+  if (fn) { const T = s.T; s.T = (dt) => .5 + Math.max(0, dt || 0); fn(s); s.T = T; }
+  const b = await ctx.startRendering(), L = b.getChannelData(0), R = b.getChannelData(1);
+  let pk = 0, e = 0; for (let i = 0; i < L.length; i++) { pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); e += L[i] * L[i] + R[i] * R[i]; }
+  let st = 0; const win = sr * .4; for (let i = 0; i + win < L.length; i += sr * .1) { let q = 0; for (let k = i; k < i + win; k++) q += L[k] * L[k] + R[k] * R[k]; st = Math.max(st, q / (2 * win)); }
+  const N = 8192, bands = [[20, 80], [80, 250], [250, 2000], [2000, 8000], [8000, 20000]], acc = bands.map(() => 0);
+  for (let i = 0; i + N <= L.length; i += N) { const p = fftPow(Array.from(L.subarray(i, i + N), (v, k) => (v + R[i + k]) * .5 * (.5 - .5 * Math.cos(2 * Math.PI * k / N)))); bands.forEach(([a, z], j) => { for (let k = Math.floor(a * N / sr); k < Math.min(N / 2, z * N / sr); k++) acc[j] += p[k]; }); }
+  const tot = acc.reduce((a, b) => a + b, 0);
+  return { peak: 20 * Math.log10(pk || 1e-9), rms: dB(e / (2 * L.length)), st: dB(st), bands: acc.map((v) => (tot ? (10 * Math.log10(v / tot)).toFixed(0) : "-")) };
+}
+globalThis.render = render; globalThis.MOMENTS = M;
+$("#measure").onclick = async () => {
+  const out = $("#meas"); out.textContent = "rendering…";
+  const pad = (s, n) => (s + " ".repeat(n)).slice(0, n), rows = ["moment                    style    peak dBFS  loudest 0.4s  sub<80 low  mid  high air (dB of total)"];
+  const row = (name, mode, r) => rows.push(pad(name, 26) + pad(mode, 9) + pad(r.peak.toFixed(1), 11) + pad(r.st, 14) + r.bands.map((v) => pad(v, 5)).join(""));
+  for (const mode of Object.keys(STYLES)) row("room + lamp alone", mode, await render(mode, null, 6));
+  for (const [name, , fn] of M) { if (/lamp|scene/i.test(name)) continue; for (const mode of Object.keys(STYLES)) row(name, mode, await render(mode, fn, /stairs/i.test(name) ? 5 : 4, true)); }
+  out.textContent = rows.join("\n"); globalThis.measured = rows;
+};
+</script>
+</body>
+</html>

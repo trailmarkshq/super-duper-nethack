@@ -1,0 +1,4 @@
+[submodule "game/nethack"]
+	path = game/nethack
+	url = https://github.com/NetHack/NetHack.git
+	ignore = dirty

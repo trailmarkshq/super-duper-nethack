@@ -1,0 +1,82 @@
+diff --git a/include/extern.h b/include/extern.h
+index bbd1f88d1..7e8f55640 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4056,6 +4056,7 @@ extern void sdnethack_attack(int, struct monst *, struct monst *,
+                           const struct attack *, struct obj *);
+ #define SDNETHACK_EVENT(t, a, d) sdnethack_event((t), (a), (d))
+ #define SDNETHACK_ATTACK(t, a, d, k, w) sdnethack_attack((t), (a), (d), (k), (w))
++extern int sdnethack_worm_links(int *, int);
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+diff --git a/src/worm.c b/src/worm.c
+index c5a12fd12..c7d4ca1d7 100644
+--- a/src/worm.c
++++ b/src/worm.c
+@@ -998,4 +998,45 @@ redraw_worm(struct monst *worm)
+ }
+ #endif /* !SFCTOOL */
+ 
++#ifdef __EMSCRIPTEN__
++/*
++ * sdnethack, the long worm's links (patch 0014).
++ *
++ * The map shows a long worm as its head and a row of '~' tail squares; the
++ * 3D view joins them into one body.  Each link is two neighbouring segments,
++ * tail toward head, as x1, y1, x2, y2; a link is only given when the map
++ * shows a monster on both of its squares, so the view learns nothing the map
++ * doesn't show.  Nothing here changes game state.
++ */
++int
++sdnethack_worm_links(int *buf, int max)
++{
++    struct monst *mtmp;
++    struct wseg *s;
++    int n = 0;
++
++    for (mtmp = fmon; mtmp; mtmp = mtmp->nmon) {
++        if (DEADMONSTER(mtmp) || !mtmp->wormno)
++            continue;
++        for (s = wtails[mtmp->wormno]; s && s->nseg; s = s->nseg) {
++            coordxy x1 = s->wx, y1 = s->wy, x2 = s->nseg->wx, y2 = s->nseg->wy;
++
++            if (n >= max)
++                return n;
++            if (!isok(x1, y1) || !isok(x2, y2) || (x1 == x2 && y1 == y2))
++                continue;
++            if (!glyph_is_monster(glyph_at(x1, y1))
++                || !glyph_is_monster(glyph_at(x2, y2)))
++                continue;
++            buf[4 * n] = x1;
++            buf[4 * n + 1] = y1;
++            buf[4 * n + 2] = x2;
++            buf[4 * n + 3] = y2;
++            n++;
++        }
++    }
++    return n;
++}
++#endif
++
+ /*worm.c*/
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 79eb22cd7..8b44c638d 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1047,6 +1047,15 @@ sdnethack_cmdmenu(int x, int y)
+     return sdnethack_cmdmenu_text(x, y);
+ }
+ 
++/* the long worm's links, for joining its tail into one body (patch 0014) */
++EMSCRIPTEN_KEEPALIVE int sdnethack_worms(int *buf, int max);
++
++int
++sdnethack_worms(int *buf, int max)
++{
++    return sdnethack_worm_links(buf, max);
++}
++
+ /* what the game is reading input for: 3 while getdir() asks "In what direction?"
+    (it sets this before its yn_function), so the page can offer the eight
+    directions on the map; 1 for a command, 2 for a position, 0 otherwise */

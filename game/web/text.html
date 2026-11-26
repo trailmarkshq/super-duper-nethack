@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super-duper NetHack, plain text mode</title>
+<style>
+  :root {
+    --bg: #0b0b0c; --fg: #c8c8c8; --dim: #6c6c70; --panel: #141416; --line: #2a2a2e;
+    /* NetHack's 16 colours (index = CLR_*); black is drawn dark grey, as with use_darkgray */
+    --c0: #5a5a60; --c1: #c23b3b; --c2: #3fa34d; --c3: #a66a2c; --c4: #3b5fd1; --c5: #a63ba6;
+    --c6: #2fa3a3; --c7: #c8c8c8; --c9: #ff8a1f; --c10: #6bf07b; --c11: #f2e14a; --c12: #6d8cff;
+    --c13: #ff6dff; --c14: #6df0f0; --c15: #ffffff;
+    --cell: min(16px, calc((100vw - 32px) / 48));
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body { font: var(--cell)/1.25 "SF Mono", Menlo, "DejaVu Sans Mono", Consolas, monospace; padding: 16px; }
+  header { color: var(--dim); font-size: 12px; margin: 0 0 10px; display: flex; gap: 16px; flex-wrap: wrap; }
+  header b { color: var(--fg); font-weight: 600; }
+  .term { position: relative; width: calc(80ch + 2px); max-width: 100%; }
+  .term.bell { animation: bell .15s; }
+  @keyframes bell { 50% { outline: 1px solid var(--c1); } }
+  /* always three lines tall, the newest against the map, so the map never moves; older lines are in the history */
+  .msg { height: 3.75em; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; white-space: pre-wrap; max-width: 80ch; }
+  .msg .hint { color: var(--dim); }
+  .msg .prompt { color: var(--c15); }
+  .msg .input { color: var(--c11); }
+  .msg .caret { background: var(--fg); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { background: transparent; } }
+  .map { position: relative; white-space: pre; }
+  .row { height: 1.25em; }
+  .status { margin-top: 2px; min-height: 2.5em; white-space: pre; }
+  .cur { outline: 1px solid var(--dim); outline-offset: -1px; }
+  .overlay {
+    position: absolute; top: 3.75em; right: 0; max-width: 100%; min-width: 30ch;
+    max-height: calc(21 * 1.25em); display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 30px #000a;
+    white-space: pre;
+  }
+  .overlay .head { padding: 4px 10px; color: var(--c15); border-bottom: 1px solid var(--line); white-space: pre-wrap; }
+  .overlay .body { overflow: auto; padding: 4px 10px; }
+  .overlay .foot { padding: 2px 10px; color: var(--dim); border-top: 1px solid var(--line); text-align: right; }
+  .overlay .heading span { color: var(--c15); }
+  .overlay .item .acc { color: var(--c11); }
+  .overlay .item.sel { background: #ffffff10; }
+  .play { display: flex; gap: 2ch; align-items: flex-start; flex-wrap: wrap; }
+  .invpanel { flex: 0 1 34ch; min-width: 0; font-size: .85em; white-space: pre-wrap; border-left: 1px solid var(--line); padding-left: 1.5ch; }
+  .invpanel .head { color: var(--dim); margin-bottom: 4px; }
+  .invpanel .heading { color: var(--c15); margin-top: 4px; }
+  .invpanel .acc { color: var(--c11); }
+  .history { margin-top: 14px; max-width: calc(80ch + 2px); max-height: 9em; overflow: auto; color: var(--dim);
+             border-top: 1px solid var(--line); padding-top: 6px; white-space: pre-wrap; font-size: .85em; }
+  .loading { color: var(--dim); }
+  .errors { color: var(--c1); white-space: pre-wrap; font-size: 12px; }
+  .bold { font-weight: 700; } .dim { opacity: .6; } .ital { font-style: italic; }
+  .ul { text-decoration: underline; } .inv { background: var(--fg); color: var(--bg) !important; }
+  .c0{color:var(--c0)} .c1{color:var(--c1)} .c2{color:var(--c2)} .c3{color:var(--c3)} .c4{color:var(--c4)}
+  .c5{color:var(--c5)} .c6{color:var(--c6)} .c7{color:var(--c7)} .c9{color:var(--c9)} .c10{color:var(--c10)}
+  .c11{color:var(--c11)} .c12{color:var(--c12)} .c13{color:var(--c13)} .c14{color:var(--c14)} .c15{color:var(--c15)}
+  footer { margin-top: 12px; color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body data-view="text">
+  <header><b>Super-duper NetHack · plain text mode</b><span><a class="leave" href="index.html" style="color:inherit">Switch to 3D mode</a></span></header>
+  <div class="loading">Loading NetHack…</div>
+  <div class="play">
+    <div class="term">
+      <div class="msg">&nbsp;</div>
+      <div class="map"></div>
+      <div class="status"></div>
+      <div class="overlay" hidden></div>
+    </div>
+    <aside class="invpanel" hidden></aside>
+  </div>
+  <div class="history"></div>
+  <pre class="errors" hidden></pre>
+  <footer>Keys as in tty NetHack with number_pad on: digits or arrows move (two arrows at once for diagonals), Shift+arrow runs, letters are commands (k kick, l loot), Ctrl/Option for ^ and M- commands. <code>?</code> for help.<br>Super-duper NetHack by Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam, under the NetHack General Public License.</footer>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

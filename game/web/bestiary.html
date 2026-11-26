@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super-duper NetHack bestiary</title>
+<style>
+  :root { --bg: #0b0a09; --fg: #cfc8ba; --dim: #7d776c; --line: #2a2723; --hi: #efd54e; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; background: linear-gradient(#0b0a09ee, #0b0a0900); z-index: 2; }
+  #bar button { background: none; border: 1px solid var(--line); color: var(--dim); font: inherit; min-width: 26px; padding: 2px 6px; cursor: pointer; border-radius: 3px; }
+  #bar button.on { color: var(--hi); border-color: var(--hi); }
+  #bar label { color: var(--dim); margin-left: 10px; cursor: pointer; user-select: none; }
+  #title { color: var(--fg); margin-right: 10px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+  .lab { position: absolute; transform: translate(-50%, 0); white-space: nowrap; font-size: 11px; color: var(--dim); text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .lab b { font-weight: normal; }
+  #foot { position: fixed; left: 12px; bottom: 8px; color: var(--dim); z-index: 2; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="title">bestiary</span></div>
+<div id="labels"></div>
+<div id="foot">the lamp follows the pointer · wheel to zoom, drag to move · each body is what the 3D view builds for that species</div>
+<script src="vendor/three.min.js"></script>
+<script type="module">
+import { MONS } from "./symnames.js";
+import { mkFigure, planOf, idleBody } from "./bodies.js";
+import { monMotion, poseAt, durOf, impactOf, accentBody, MOTIONS } from "./motions.js";
+
+// NetHack's 16 colours, as the game draws them
+const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d",
+  "#a8a69d", "#e8862e", "#82dd6f", "#efd54e", "#7b95ff", "#e07ce8", "#7fe0e2", "#f1efe6"];
+const PIX = 3, GAP = 1.7;
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
+const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
+const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+const ctx = { C, dissolve: (m) => m };
+
+// a worn stone floor, a lamp, and the pale sourceless light of a lit room (toggle)
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); scene.add(lamp);
+const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
+const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
+
+const classes = [...new Set(MONS.map((m) => m[1]))];
+const bar = document.getElementById("bar"), labels = document.getElementById("labels");
+let ents = [], cur = null, walk = false, lit = false, strike = false, turn = .35;
+for (const ch of classes) {
+  const b = document.createElement("button"); b.textContent = ch === " " ? "␣" : ch; b.title = MONS.filter((m) => m[1] === ch).map((m) => m[0]).join(", ");
+  b.onclick = () => show(ch); bar.appendChild(b); b.dataset.ch = ch;
+}
+const opt = (text, fn) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.onchange = () => fn(c.checked); l.append(c, " " + text); bar.appendChild(l); };
+opt("walking", (v) => { walk = v; });
+opt("lit room", (v) => { lit = v; });
+opt("attacking", (v) => { strike = v; });
+
+function show(ch) {
+  for (const e of ents) { scene.remove(e.group); e.lab.remove(); }
+  ents = []; cur = ch;
+  for (const b of bar.querySelectorAll("button")) b.classList.toggle("on", b.dataset.ch === ch);
+  const list = MONS.map((m, i) => [m, i]).filter(([m]) => m[1] === ch);
+  const cols = Math.min(list.length, Math.max(4, Math.ceil(Math.sqrt(list.length * 1.8))));
+  list.forEach(([m, i], q) => {
+    const pl = planOf(i, ch), col = NHC[m[4]] || NHC[7];
+    const f = mkFigure(ctx, pl.type, col, pl.o);
+    f.inner.scale.multiplyScalar(pl.scale);
+    const x = (q % cols - (cols - 1) / 2) * GAP, z = Math.floor(q / cols) * GAP;
+    f.group.position.set(x, 0, z); f.group.rotation.y = .35; f.group.rotation.order = "YXZ";
+    scene.add(f.group);
+    f.group.traverse((o) => { if (o.isMesh && o.castShadow !== false) o.castShadow = !o.material.transparent; });
+    const lab = document.createElement("div"); lab.className = "lab"; lab.innerHTML = `<b style="color:${col}">${ch === " " ? "␣" : ch.replace("<", "&lt;")}</b> ${m[0]}`; labels.appendChild(lab);
+    // its attacks, one motion each, as the game plays them (motions.js): the same attacker's next blow follows on
+    const seq = []; let at0 = 0;
+    for (const a of m[5] || []) { const mo = monMotion(a); seq.push({ mo, t0: at0 }); at0 += durOf(mo) * .62; }
+    if (seq.length) lab.title = seq.map((q) => q.mo).join(", ");
+    ents.push(Object.assign(f, { type: pl.type, phase: Math.random() * 10, anim: null, lab, x, z, baseScale: pl.scale, seq, name: m[0] }));
+  });
+  const rows = Math.ceil(list.length / cols), w = cols * GAP, d = rows * GAP;
+  view.span = Math.max(w * .62, d * 1.05, 4.5); view.zoom = 1; view.tx = 0; view.tz = (rows - 1) * GAP / 2;
+  lamp.position.set(0, 1.1, view.tz + .5);
+}
+// the camera looks down at the game's angle; the wheel brings it closer, dragging slides it
+const view = { span: 5, zoom: 1, tx: 0, tz: 0 };
+window.bestiary = { view, show, lamp, get ents() { return ents; }, set lit(v) { lit = v; }, set walk(v) { walk = v; }, set strike(v) { strike = v; }, turn: (a) => { turn = a; }, imp: null, MOTIONS };   // for poking at from the console; turn(Math.PI / 2) is side on, imp = 1 freezes each first blow at its impact (.62 at the top of its wind-up)
+function placeCam() { const s = view.span * view.zoom; cam.position.set(view.tx, s * 1.45, view.tz + s * 1.05); cam.lookAt(view.tx, 0, view.tz - .3); }
+addEventListener("wheel", (ev) => { ev.preventDefault();
+  const before = hit.clone(); view.zoom = Math.min(1.6, Math.max(.12, view.zoom * Math.exp(ev.deltaY * .0015)));
+  if (ev.deltaY < 0) { view.tx += (before.x - view.tx) * .15; view.tz += (before.z - view.tz) * .15; } }, { passive: false });
+let drag = null;
+addEventListener("pointerdown", (ev) => { if (ev.target.closest("#bar")) return; drag = { x: ev.clientX, y: ev.clientY, tx: view.tx, tz: view.tz }; });
+addEventListener("pointerup", () => { drag = null; });
+addEventListener("pointermove", (ev) => { if (!drag) return; const k = view.span * view.zoom * 2.6 / innerHeight; view.tx = drag.tx - (ev.clientX - drag.x) * k; view.tz = drag.tz - (ev.clientY - drag.y) * k; });
+
+// the lamp goes where the pointer points, at the height the hero carries it
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+addEventListener("pointermove", (ev) => {
+  ndc.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, cam);
+  if (ray.ray.intersectPlane(plane, hit)) lamp.position.set(hit.x, 1.1, hit.z + .5);
+});
+
+let rt;
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ toneMapped: false }));
+const post = new THREE.Scene(); post.add(quad); const pcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function resize() {
+  renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+  const w = Math.ceil(innerWidth / PIX), h = Math.ceil(innerHeight / PIX);
+  rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, encoding: THREE.sRGBEncoding });
+  quad.material.map = rt.texture; quad.material.needsUpdate = true;
+  cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const v = new THREE.Vector3(), t0 = performance.now();
+function frame() {
+  requestAnimationFrame(frame);
+  try { draw(); } catch (err) { if (!frame.err) console.error(frame.err = err); }
+}
+function draw() {
+  const t = (performance.now() - t0) / 1000, tt = Math.floor(t * 9) / 9;
+  placeCam();
+  room.intensity = lit ? .55 : 0; amb.intensity = lit ? .05 : .12;
+  for (const e of ents) {
+    e.anim = walk ? {} : null;
+    idleBody(e, e.type === "kitten" || e.type === "jackal" ? t : tt, t);
+    // attacking: its blows in turn, every couple of seconds, in the hostiles' stop-motion
+    let fwd = 0, up = 0, lean = 0, roll = 0, sq = 0, side = 0;
+    e.pose = null; e.lunge = null;
+    if (strike && e.seq.length) {
+      const per = 2, k = ents.indexOf(e), fz = window.bestiary.imp, u0 = fz != null ? impactOf(e.seq[0].mo) * fz : ((t - k * .07) % per + per) % per;
+      e.seq.forEach((q, n) => {
+        let u = u0 - q.t0; if (u < 0 || u >= durOf(q.mo)) return;
+        if (e.type !== "kitten" && fz == null) u = Math.floor(u * 12) / 12;
+        const p = e.pose = poseAt(q.mo, u); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
+        e.lunge = { motion: q.mo, side: n };
+      });
+      if (e.lab.dataset.mo !== "1") { e.lab.dataset.mo = "1"; e.lab.innerHTML += `<br><span style="opacity:.7">${e.seq.map((q) => q.mo).join(" · ")}</span>`; }
+    }
+    const ry = turn; e.group.rotation.y = turn;
+    e.group.position.set(e.x + Math.sin(ry) * fwd + Math.cos(ry) * side, up, e.z + Math.cos(ry) * fwd - Math.sin(ry) * side);
+    e.group.rotation.x = lean; e.group.rotation.z = roll; e.group.scale.set(1 + sq * .5, 1 - sq, 1 + sq * .5);
+    if (e.pose || e.accents) accentBody(e);   // the limb the blow belongs to
+    v.set(e.x, 0, e.z + .28).project(cam);
+    e.lab.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.lab.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
+  }
+  renderer.setRenderTarget(rt); renderer.render(scene, cam);
+  renderer.setRenderTarget(null); renderer.render(post, pcam);
+}
+show(new URLSearchParams(location.search).get("c") || "@");
+frame();
+</script>
+</body>
+</html>

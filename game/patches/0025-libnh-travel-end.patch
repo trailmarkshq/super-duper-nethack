@@ -1,0 +1,59 @@
+diff --git a/include/extern.h b/include/extern.h
+index 52fe28c21..1786497dd 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4076,6 +4076,7 @@ extern void sdnethack_wand(struct monst *, struct monst *, int, int, int);
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
++extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+diff --git a/src/hack.c b/src/hack.c
+index 4dfca4006..a5299d966 100644
+--- a/src/hack.c
++++ b/src/hack.c
+@@ -1518,6 +1518,7 @@ findtravelpath(int mode)
+  found:
+     u.dx = 0;
+     u.dy = 0;
++    sdnethack_travel_ends++; /* sdnethack: travel ran out of way (patch 0025) */
+     nomul(0);
+     return FALSE;
+ }
+@@ -2842,6 +2843,8 @@ domove_core(void)
+ 
+         if (!test_move(u.ux, u.uy, x - u.ux, y - u.uy, DO_MOVE)) {
+             if (!svc.context.door_opened) {
++                if (svc.context.travel) /* sdnethack: the way is shut (patch 0025) */
++                    sdnethack_travel_ends++;
+                 svc.context.move = 0;
+                 nomul(0);
+             }
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 5a05347f3..9c0537245 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1295,6 +1295,21 @@ sdnethack_getpos(void)
+     return gg.getposx ? 1 : 0;
+ }
+ 
++/* how many travels have ended on their own: findtravelpath() found no step
++   further, because the hero is there or as close as the way allows, or the
++   next step wasn't possible (a closed door: travel doesn't open them). A travel
++   that stops without this going up was stopped by something else (a monster
++   coming up, a trap, a blow, anything that calls nomul() or stops running),
++   which the view frames the way it does a fight. */
++unsigned sdnethack_travel_ends = 0;
++EMSCRIPTEN_KEEPALIVE unsigned sdnethack_travel_end(void);
++
++unsigned
++sdnethack_travel_end(void)
++{
++    return sdnethack_travel_ends;
++}
++
+ /* how the game ended (end.c really_done sets it), and the words for it as the
+    tombstone has them: "killed by a minotaur", "drowned in a moat", "quit".
+    Empty until the game is over. */

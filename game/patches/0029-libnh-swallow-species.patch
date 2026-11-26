@@ -1,0 +1,13 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 198dfac71..077f6f5cf 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1126,6 +1126,8 @@ sdnethack_glyph_mon(int glyph)
+         return glyph_to_statue_corpsenm(glyph);
+     if (glyph_is_body(glyph))
+         return glyph_to_body_corpsenm(glyph);
++    if (glyph_is_swallow(glyph)) /* its insides, seen from inside (0029) */
++        return (glyph - GLYPH_SWALLOW_OFF) >> 3;
+     return -1;
+ }
+ 

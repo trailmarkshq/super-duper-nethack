@@ -1,0 +1,62 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 410844fc8..fe3941b55 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1093,8 +1093,9 @@ sdnethack_events(int *buf, int max)
+     return n;
+ }
+ 
+-/* the species a monster or statue glyph shows (an index into mons[]), else -1;
+-   the glyph is already on the map, so this tells the 3D view nothing new */
++/* the species a monster, statue or corpse glyph shows (an index into mons[]),
++   else -1; the glyph is already on the map, so this tells the 3D view nothing
++   new (corpses: patch 0027, farlook says "newt corpse" too) */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_glyph_mon(int glyph);
+ EMSCRIPTEN_KEEPALIVE int sdnethack_nummons(void);
+ 
+@@ -1105,6 +1106,8 @@ sdnethack_glyph_mon(int glyph)
+         return glyph_to_mon(glyph);
+     if (glyph_is_statue(glyph))
+         return glyph_to_statue_corpsenm(glyph);
++    if (glyph_is_body(glyph))
++        return glyph_to_body_corpsenm(glyph);
+     return -1;
+ }
+ 
+@@ -1114,6 +1117,36 @@ sdnethack_nummons(void)
+     return NUMMONS;
+ }
+ 
++/*
++ * sdnethack, what an object glyph looks like (patch 0027).
++ *
++ * The glyph holds the object's true type, so the view must not read it for
++ * itself: this gives only the type's appearance, the name it goes by while
++ * unidentified ("runed dagger", "bag", "lamp"), or its own name if it has no
++ * other ("long sword").  That is what farlook calls a weapon or tool seen
++ * from afar, and identifying it changes nothing: two things that look alike
++ * always give the same text.  "" for a generic object (its appearance not
++ * made out yet) and for anything that isn't an object.
++ */
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_glyph_obj(int glyph);
++
++const char *
++sdnethack_glyph_obj(int glyph)
++{
++    const char *s;
++    int otyp;
++
++    if (!glyph_is_object(glyph) || glyph_is_generic_object(glyph))
++        return "";
++    otyp = glyph_to_obj(glyph);
++    if (otyp <= STRANGE_OBJECT || otyp >= NUM_OBJECTS)
++        return "";
++    s = OBJ_DESCR(objects[otyp]);
++    if (!s)
++        s = OBJ_NAME(objects[otyp]);
++    return s ? s : "";
++}
++
+ /* where the hero is, for a title card on arrival: dungeon number, level in that
+    dungeon, depth, and the dungeon's name. All of it is on the status line or in
+    the #overview the hero already has. */

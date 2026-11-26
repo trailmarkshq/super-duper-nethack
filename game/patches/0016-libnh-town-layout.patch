@@ -1,0 +1,111 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 74da3af5f..afb4ad8a9 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1056,6 +1056,106 @@ sdnethack_known(void)
+     return program_state.in_moveloop ? sdnethack_level_known() : 0;
+ }
+ 
++/*
++ * A town's layout, for dressing it (patch 0016): one byte per square
++ * (y * COLNO + x), worked out from the level as it is, not from what the hero
++ * has seen, so nothing changes as the town is explored; the view only uses
++ * it for squares it already shows.  On a town level (Minetown), a building
++ * is a rectangle of floor closed in by walls and doors (cave pockets are
++ * never that regular, and a ransacked town's broken houses aren't closed),
++ * and a street is open floor within three squares of one.
++ *   0 none   1 street   2 inside a building   3 its wall   4 its door
++ * Returns the number of buildings, negated for Orcish Town (the town the orcs
++ * sacked; NetHack itself knows it only as minetn-1), whose houses that still
++ * stand have had their shutters torn off.  Reads only.
++ */
++EMSCRIPTEN_KEEPALIVE int sdnethack_town(unsigned char *buf);
++
++int
++sdnethack_town(unsigned char *buf)
++{
++    static short stk[COLNO * ROWNO];
++    static unsigned char seen[COLNO * ROWNO];
++    int x, y, nb = 0;
++    s_level *sp;
++
++    memset(buf, 0, COLNO * ROWNO);
++    if (!program_state.in_moveloop || !svl.level.flags.has_town)
++        return 0;
++    memset(seen, 0, sizeof seen);
++    for (y = 0; y < ROWNO; y++)
++        for (x = 1; x < COLNO; x++) {
++            int sp = 0, n = 0, lx = x, hx = x, ly = y, hy = y, open = 0, i;
++
++            if (seen[y * COLNO + x] || !ACCESSIBLE(levl[x][y].typ)
++                || IS_DOOR(levl[x][y].typ))
++                continue;
++            /* flood the pocket of floor, stopping at walls and doors */
++            seen[y * COLNO + x] = 1;
++            stk[sp++] = (short) (y * COLNO + x);
++            while (sp) {
++                int c = stk[--sp], cx = c % COLNO, cy = c / COLNO, d;
++                static const int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
++
++                n++;
++                if (cx < lx) lx = cx;
++                if (cx > hx) hx = cx;
++                if (cy < ly) ly = cy;
++                if (cy > hy) hy = cy;
++                for (d = 0; d < 4; d++) {
++                    int nx = cx + dx[d], ny = cy + dy[d], t;
++
++                    if (!isok(nx, ny)) { open = 1; continue; }
++                    t = levl[nx][ny].typ;
++                    if (IS_WALL(t) || IS_DOOR(t) || t == SDOOR)
++                        continue;
++                    if (!ACCESSIBLE(t) && t != STONE) continue; /* water, trees... */
++                    if (t == STONE) { open = 1; continue; }
++                    if (!seen[ny * COLNO + nx]) {
++                        seen[ny * COLNO + nx] = 1;
++                        stk[sp++] = (short) (ny * COLNO + nx);
++                    }
++                }
++            }
++            if (open || n > 80 || n != (hx - lx + 1) * (hy - ly + 1))
++                continue;
++            /* a rectangle: its walls all round, with at least one door */
++            {
++                int doors = 0, ok = 1;
++
++                for (i = lx - 1; i <= hx + 1 && ok; i++)
++                    for (int j = ly - 1; j <= hy + 1; j++) {
++                        int t;
++
++                        if (i >= lx && i <= hx && j >= ly && j <= hy) continue;
++                        if (!isok(i, j)) { ok = 0; break; }
++                        t = levl[i][j].typ;
++                        if (IS_DOOR(t)) doors++;
++                        else if (!IS_WALL(t) && t != SDOOR) { ok = 0; break; }
++                    }
++                if (!ok || !doors) continue;
++                nb++;
++                for (i = lx - 1; i <= hx + 1; i++)
++                    for (int j = ly - 1; j <= hy + 1; j++)
++                        buf[j * COLNO + i] = (i >= lx && i <= hx && j >= ly && j <= hy) ? 2
++                                             : IS_DOOR(levl[i][j].typ) ? 4 : 3;
++            }
++        }
++    /* streets: open floor near a building */
++    for (y = 0; y < ROWNO; y++)
++        for (x = 1; x < COLNO; x++) {
++            int i, j, t = levl[x][y].typ, near = 0;
++
++            if (buf[y * COLNO + x] || !ACCESSIBLE(t) || IS_DOOR(t)) continue;
++            for (j = y - 3; j <= y + 3 && !near; j++)
++                for (i = x - 3; i <= x + 3; i++)
++                    if (isok(i, j) && (buf[j * COLNO + i] == 3 || buf[j * COLNO + i] == 4)) { near = 1; break; }
++            if (near) buf[y * COLNO + x] = 1;
++        }
++    sp = Is_special(&u.uz);
++    return (sp && !strcmp(sp->proto, "minetn-1")) ? -nb : nb;
++}
++
+ /* the long worm's links, for joining its tail into one body (patch 0014) */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_worms(int *buf, int max);
+ 

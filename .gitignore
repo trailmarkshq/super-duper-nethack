@@ -1,0 +1,15 @@
+.DS_Store
+node_modules/
+# build output (game/scripts/build.sh)
+game/web/nethack.js
+game/web/nethack.wasm
+# sound recordings and the page they were picked on (kept locally)
+game/web/sounds/
+game/web/cc0.html
+game/web/cc0-candidates.json
+game/cc0-picks.json
+# third-party files copied from node_modules (scripts/vendor.mjs)
+game/web/vendor/
+game/dist/
+# design studies from before the engine (kept locally, not published)
+prototype/

@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Super-duper NetHack</title>
+<link rel="stylesheet" href="vendor/fonts.css">
+<style>
+/* The lamplight HUD from prototype/lamplight.html, carrying NetHack's own message line,
+   status lines, menus and inventory.  The world is the canvas underneath. */
+:root{
+  color-scheme: dark;
+  --void:#060608; --bone:#d8d2c3; --bone-dim:#8d877b; --bone-faint:#58544c;
+  --ember:#e9a15b; --cold:#93a3b8; --blood:#d0574a;
+  --rule:rgba(216,210,195,.13); --panel:rgba(9,9,12,.84);
+  --display:"IM Fell English","Iowan Old Style",Georgia,serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  /* NetHack's colours (CLR_*), as the prototype's palette */
+  --c0:#5a5852; --c1:#d44a3d; --c2:#4ea84a; --c3:#b47a2e; --c4:#4a6be0; --c5:#b24cba; --c6:#3fb3b6; --c7:#a8a69d;
+  --c9:#e8862e; --c10:#82dd6f; --c11:#efd54e; --c12:#7b95ff; --c13:#e07ce8; --c14:#7fe0e2; --c15:#f1efe6;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--void);color:var(--bone)}
+[hidden]{display:none!important}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none;background:var(--void)}
+#hud{
+  position:fixed;inset:0;pointer-events:none;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;gap:10px 28px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:calc(env(safe-area-inset-top,0px) + 14px) calc(env(safe-area-inset-bottom,0px) + 12px);
+}
+.msg{grid-column:1;grid-row:1;min-width:0;max-width:66ch;font-family:var(--display);font-size:clamp(15px,0.9vw + 9px,20px);line-height:1.32;text-shadow:0 1px 0 #000,0 0 14px #000;white-space:pre-wrap}
+.msg p{margin:0 0 2px;transition:opacity .4s}
+.msg p.bad{color:#e6a596}
+.msg p.prompt{font-family:var(--mono);font-size:.78em;color:var(--bone);margin-top:4px}
+.msg p.hint{font-family:var(--mono);font-size:12px;color:var(--bone-faint)}
+.msg .input{color:var(--ember)}
+.msg .caret{background:var(--bone);animation:blink 1s steps(1) infinite}
+.msg.bell{animation:bell .25s}
+@keyframes blink{50%{background:transparent}}
+@keyframes bell{40%{color:var(--blood)}}
+#tag{grid-column:2;grid-row:1;text-align:right;font-family:var(--mono)}
+.mark{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--bone-dim)}
+.mark .ver{color:var(--bone-faint)}
+.mark .ver::before{content:"\00b7  "}
+.mark .ver span + span::before{content:"\00b7  "}
+/* the title screen: NetHack large, in the hand the game writes your name in, "super-duper" above it */
+body.film:not(.playing) .mark{text-transform:none;letter-spacing:0}
+/* the big words (the title, the end): the display face's italic capitals, whose K, R, Q and J sweep; tilted
+   up to the right and a little sheared, the small line above it set to the same width (fitAbove, view3d.js) */
+.fancy{display:inline-block;--big:clamp(58px,6.5vw + 18px,132px);transform:rotate(-5deg) skewX(-6deg);transform-origin:50% 60%}
+.fancy .super,.fancy .big{display:block;font-family:var(--display);font-style:italic;text-transform:uppercase;letter-spacing:0;white-space:nowrap}
+.fancy .super{font-size:calc(var(--big) * .676);line-height:.9;margin-bottom:.06em;color:var(--ember);transform:translateX(3%);text-shadow:0 0 22px #000,0 2px 0 #000}
+.fancy .big{font-size:var(--big);line-height:.88;color:var(--bone);transform:translateX(3%);text-shadow:0 0 28px #000,0 2px 0 #000}
+/* on the title, "super-duper" is lowercase and spaced out, sized so it spans exactly NETHACK's width (both lines carry
+   the same 3% shift, here and on the end screen, so they make a block) (.8 of the big size at .2em spacing measures the same as NETHACK in IM Fell's
+   italic; the padding-left matches the spacing the last letter carries, so the line sits centred) */
+body.film:not(.playing) .mark .fancy .super{text-transform:lowercase;font-size:calc(var(--big) * .8);letter-spacing:.2em;padding-left:.2em;margin-bottom:.2em}
+body.film:not(.playing) .mark .fancy{display:inline-block}
+body:not(.film) .mark .fancy,body.film.playing .mark .fancy{transform:none}
+body:not(.film) .mark .fancy *,body.film.playing .mark .fancy *{display:inline;font:inherit;font-size:inherit;color:inherit;transform:none;text-shadow:none;text-transform:uppercase}
+#fin{position:fixed;left:0;right:0;top:36%;transform:translateY(-50%) scale(1.12);text-align:center;pointer-events:none;z-index:6;opacity:0;transition:opacity 1.4s ease,transform 2.2s cubic-bezier(.2,.7,.2,1)}
+#fin.show{opacity:1;transform:translateY(-50%)}
+#fin.die .big{color:var(--blood)}
+body:has(.overlay:not([hidden])) #fin{opacity:.12}
+@media (prefers-reduced-motion: reduce){#fin{transition:opacity .3s;transform:translateY(-50%)}}
+/* the death card opens the postcard (postcard.js) */
+#fin.card .fancy{pointer-events:auto;cursor:pointer;display:inline-block}
+#postcard{position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:rgba(4,4,6,.72);padding:16px;opacity:0;transition:opacity .6s ease}
+#postcard.on{opacity:1}
+#postcard .pc{display:flex;gap:28px;align-items:center;max-width:min(1100px,100%);max-height:100%;overflow:auto;background:var(--void);border:1px solid var(--rule);padding:22px}
+#postcard .still{width:min(520px,48vw);aspect-ratio:4/3;object-fit:cover;display:block;filter:brightness(1.35) contrast(1.06)}
+#postcard .side{text-align:center;min-width:0}
+#postcard .stone{font-family:var(--mono);font-size:clamp(9px,1.05vw,14px);line-height:1.18;color:var(--bone);text-align:left;display:inline-block;margin:0;text-shadow:0 0 6px rgba(216,210,195,.35)}
+#postcard .why{font-family:var(--display);font-style:italic;font-size:18px;color:var(--bone-dim);margin:16px 0 0;text-wrap:balance}
+#postcard .acts{margin:18px 0 0;display:flex;gap:10px;justify-content:center}
+#postcard button{font-family:var(--mono);font-size:12px;background:none;color:var(--bone-dim);border:1px solid var(--rule);padding:6px 12px;cursor:pointer}
+#postcard button:hover{color:var(--ember);border-color:var(--ember)}
+#postcard kbd{font-family:var(--mono);color:var(--bone);margin-right:8px}
+@media (max-width:760px){#postcard .pc{flex-direction:column;gap:16px;padding:14px}#postcard .still{width:100%}}
+body.film:not(.playing) .mark .ver::before,body.film:not(.playing) .mark .ver span + span::before{content:none}
+body.film:not(.playing) .mark .ver{display:block;font-size:11px;letter-spacing:.32em;text-transform:uppercase;margin-top:16px;line-height:1.9}
+body.film:not(.playing) .mark .ver span{display:block}
+.thesis{font-family:var(--display);font-style:italic;font-size:15px;color:var(--bone-faint);margin-top:5px}
+#card{position:fixed;left:0;right:0;top:30%;text-align:center;pointer-events:none;opacity:0;transform:translateY(6px);transition:opacity 1.2s ease,transform 2.4s ease;z-index:5;text-shadow:0 0 18px #000,0 0 4px #000}
+#card.show{opacity:1;transform:none;transition:opacity .9s ease .35s,transform 3s ease .35s}
+#card .where{font-family:var(--mono);font-size:12px;letter-spacing:.42em;text-transform:uppercase;color:var(--bone-dim)}
+#card .deep{font-family:var(--display);font-style:italic;font-size:clamp(26px,2.4vw + 12px,44px);color:var(--bone);margin-top:6px}
+@media (prefers-reduced-motion: reduce){#card,#card.show{transition:opacity .3s}}
+.loading{font-family:var(--display);font-style:italic;color:var(--bone-dim);margin-top:6px}
+/* the pack: NetHack's permanent inventory window */
+.invpanel{grid-column:2;grid-row:2;align-self:start;justify-self:end;pointer-events:auto;background:var(--panel);border:1px solid var(--rule);padding:10px 14px 12px;font-family:var(--mono);font-size:12px;width:min(340px,calc(100vw - 32px));overflow:auto;max-height:100%;white-space:pre-wrap;color:var(--bone-dim)}
+.invpanel .head{font-family:var(--display);font-size:18px;color:var(--bone);margin:0 0 4px}
+.invpanel .heading{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--bone-faint);margin:9px 0 3px}
+.invpanel .acc{color:var(--bone)}
+.invpanel.folded > :not(.head){display:none}
+.invpanel .head{cursor:pointer}
+.invpanel .it{cursor:pointer}
+.invpanel .it:hover .acc,.invpanel .it:hover{color:var(--ember)}
+/* film framing: the pack as a quiet strip down the picture's right edge, letters and symbols only;
+   the names open out under the pointer, and a click opens NetHack's own menu for that item */
+#pack{display:none}
+body.film.playing #pack:not([hidden]){display:flex;flex-direction:column;position:fixed;z-index:3;right:max(10px,env(safe-area-inset-right,0px));top:calc(var(--bar) + var(--breath) + 10px);max-height:calc(100% - 2 * (var(--bar) + var(--breath)) - 20px);overflow:hidden;
+  font-family:var(--mono);font-size:12px;line-height:1.55;padding:6px 8px;border:1px solid transparent;opacity:.5;transition:opacity .25s,background .25s;pointer-events:auto}
+body.film.playing #pack:hover{opacity:1;background:var(--panel);border-color:var(--rule);overflow:auto}
+body.film.playing:has(.overlay:not([hidden])) #pack{display:none}
+#pack .it{display:flex;gap:8px;align-items:baseline;cursor:pointer;white-space:nowrap}
+#pack .it kbd{font-family:inherit;color:var(--bone-dim);width:1ch}
+#pack .it .sym{width:1.2ch;text-align:center}
+#pack .it .t{display:none;color:var(--bone-dim)}
+#pack:hover .it .t{display:inline}
+#pack .it:hover kbd,#pack .it:hover .t{color:var(--ember)}
+#pack .gap{height:6px}
+/* film framing: what you're standing on, in NetHack's words, while you stand there */
+#here{display:none}
+body.film.playing #here:not([hidden]){display:flex;gap:8px;align-items:baseline;position:fixed;z-index:3;left:max(16px,env(safe-area-inset-left,0px));bottom:calc(var(--bar) / 2 - 9px);max-width:26vw;
+  font-family:var(--mono);font-size:12px;color:var(--bone-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#here .g{font-weight:700}
+#here small{color:var(--bone-faint);font-size:11px}
+#bottom{grid-column:1 / -1;grid-row:3;display:flex;justify-content:space-between;align-items:flex-end;gap:12px 20px;flex-wrap:wrap}
+#statusWrap{min-width:0;flex:1 1 420px}
+.status{font-family:var(--mono);font-size:12.5px;line-height:1.55;color:var(--bone-dim);white-space:pre-wrap;text-shadow:0 0 10px #000;font-variant-numeric:tabular-nums}
+.status .hp-low{color:var(--blood)!important}
+.status .hpbar{height:2px;margin-top:3px;max-width:22em;background:rgba(216,210,195,.1)}
+.status .hpbar span{display:block;height:100%;background:currentColor;opacity:.75;transition:width .3s}
+.status .hpbar span.plain{color:var(--bone)}
+.status .hpbar span.low{color:var(--blood)}
+#look{pointer-events:auto;font-family:var(--mono);font-size:12px;color:var(--bone-dim);background:var(--panel);border:1px solid var(--rule);padding:8px 12px;max-height:calc(100vh - 40px);overflow:auto}
+#look summary{cursor:pointer;letter-spacing:.18em;text-transform:uppercase;font-size:11px;list-style:none;color:var(--bone-dim)}
+#look summary::-webkit-details-marker{display:none}
+#look summary::before{content:"+ ";color:var(--ember)}
+#look[open] summary::before{content:"\2013  "}
+/* the keys, behind a ? at the end of the corner: the list opens above it, so the ? stays under the pointer */
+#help{position:relative;pointer-events:auto;font-family:var(--mono);font-size:12px;color:var(--bone-dim)}
+#help summary{cursor:pointer;list-style:none;font-size:13px;line-height:15px;padding:9px 12px}
+#help summary::-webkit-details-marker{display:none}
+#help summary:hover,#help[open] summary{color:var(--ember)}
+#help .list{position:absolute;right:0;bottom:calc(100% + 6px);width:max-content;max-width:calc(100vw - 32px);max-height:calc(100vh - 90px);overflow:auto;background:var(--panel);border:1px solid var(--rule);padding:12px 16px}
+#help dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 18px;margin:0;font-size:11.5px;line-height:1.45}
+#help dt{color:var(--bone)}
+#help dd{margin:0}
+#help p{margin:10px 0 0;font-size:11.5px}
+#help a{color:inherit}
+#help .credit{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule);font-size:10.5px;line-height:1.6;color:var(--bone-faint)}
+.ctl{display:grid;grid-template-columns:auto minmax(110px,170px) 4ch;gap:9px 12px;align-items:center;margin-top:11px}
+.ctl label{white-space:nowrap}
+.ctl output{color:var(--bone);text-align:right;font-variant-numeric:tabular-nums}
+.ctl .chk{grid-column:1 / -1;display:flex;gap:8px;align-items:center}
+.ctl select{font:inherit;color:inherit;background:transparent;border:1px solid var(--bone-faint);padding:2px 4px;min-width:0}
+.ctl p{grid-column:1 / -1;margin:4px 0 0;max-width:36ch;font-size:11px;line-height:1.5;color:var(--bone-faint)}
+input[type=range]{accent-color:var(--ember);width:100%;margin:0}
+input[type=checkbox]{accent-color:var(--ember);margin:0}
+/* menus and text windows: NetHack's, in the house style */
+.overlay{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:auto;display:flex;flex-direction:column;
+  max-width:min(88ch,calc(100vw - 32px));min-width:min(34ch,calc(100vw - 32px));max-height:calc(100vh - 120px);
+  background:var(--panel);border:1px solid var(--rule);box-shadow:0 18px 60px #000c;font-family:var(--mono);font-size:13px;color:var(--bone-dim);white-space:pre}
+.overlay .head{padding:10px 16px 8px;font-family:var(--display);font-size:18px;color:var(--bone);white-space:pre-wrap;border-bottom:1px solid var(--rule)}
+.overlay .body{overflow:auto;padding:8px 16px}
+.overlay .body .line{line-height:1.5}
+.overlay .foot{padding:4px 16px 6px;border-top:1px solid var(--rule);color:var(--bone-faint);text-align:right;font-size:11px;letter-spacing:.08em}
+.overlay .heading span{color:var(--bone-faint);letter-spacing:.2em;text-transform:uppercase;font-size:10.5px}
+.overlay .item .acc{color:var(--bone)}
+.overlay .item.sel{color:var(--bone)}
+.overlay .item.sel .acc{color:var(--ember)}
+/* a question's answers, as keys to click */
+.overlay.side.pile .item.pick{display:flex;gap:10px;align-items:baseline;cursor:pointer}
+.overlay.side.pile .item.pick .act{margin-left:auto;color:var(--bone-faint);font-size:11px;opacity:0;transition:opacity .15s}
+.overlay.side.pile .item.pick:hover .act{opacity:1;color:var(--ember)}
+.overlay.side.pile .item.pick:hover .t{color:var(--ember)}
+.choices{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 14px;margin:6px 0 0;font-family:var(--mono);font-size:12px;pointer-events:auto}
+.msg .choices{justify-content:flex-start}
+.choices button{all:unset;cursor:pointer;display:inline-flex;gap:6px;align-items:baseline;color:var(--bone-dim);padding:2px 4px}
+.choices button kbd{font-family:inherit;color:var(--bone)}
+.choices button.def kbd{color:var(--ember)}
+.choices button:hover,.choices button:hover kbd{color:var(--ember)}
+.choices.dir .pad{display:inline-grid;grid-template-columns:repeat(3,1.7em);gap:1px;margin-right:6px}
+.choices.dir .pad button{justify-content:center;padding:0;line-height:1.25;border:1px solid var(--rule)}
+.choices.dir .pad button.self kbd{color:var(--bone-faint)}
+#subs .choices{pointer-events:auto}
+/* menus on the right: the hero and the room stay in view */
+.overlay.side{top:calc(14px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));left:auto;transform:none;
+  width:max-content;min-width:min(38ch,calc(100vw - 32px));max-width:min(64ch,46vw,calc(100vw - 32px));max-height:calc(100vh - 28px);white-space:normal}
+.overlay.side.text{max-width:min(84ch,calc(100vw - 32px))}
+.overlay.side .head{font-size:17px;line-height:1.3;padding:12px 16px 9px}
+.overlay.side .body{padding:6px 0 8px}
+.overlay.side .body.text{padding:8px 16px}
+.overlay.side .body.text .line{white-space:pre-wrap;padding-left:calc(var(--i,0) * 1ch + 2ch);text-indent:-2ch}
+.overlay.side .heading{padding:10px 16px 3px;color:var(--bone-faint);letter-spacing:.2em;text-transform:uppercase;font-size:10.5px}
+.overlay.side .line{padding:1px 16px;white-space:pre-wrap;line-height:1.5}
+.overlay.side .item{display:flex;gap:10px;align-items:baseline;padding:3px 16px;line-height:1.4;cursor:pointer}
+.overlay.side .item kbd{flex:0 0 2ch}
+.overlay.side .item .sym{flex:0 0 1.6ch}
+.overlay.side .item .mk{flex:0 0 1.5ch}
+.overlay.side .item .t{flex:1 1 auto;min-width:0}
+.overlay.side.ro .item,.overlay.side .item.ro{cursor:default}
+.overlay.side .item:not(.ro):hover{background:rgba(216,210,195,.06);color:var(--bone)}
+.overlay.side .item kbd{font-family:inherit;color:var(--bone);text-align:right}
+.overlay.side .item:not(.ro):hover kbd{color:var(--ember)}
+.overlay.side .item .mk{min-width:1.5ch;color:var(--ember);text-align:center}
+.overlay.side .item .sym{font-weight:700;text-align:center}
+.overlay.side .item .t{white-space:normal}
+.overlay.side .item.sel{color:var(--bone)}
+.overlay.side .item.sel kbd{color:var(--ember)}
+.overlay.side .foot{display:flex;gap:14px;align-items:baseline;padding:7px 16px 8px;text-align:left;letter-spacing:0}
+.overlay.side .foot .info{color:var(--ember)}
+.overlay.side .foot .where{margin-right:auto;color:var(--bone-faint)}
+.overlay.side .foot button{all:unset;cursor:pointer;color:var(--bone-dim);display:flex;gap:6px;align-items:baseline;font-size:11.5px}
+.overlay.side .foot button kbd{font-family:inherit;color:var(--bone)}
+.overlay.side .foot button:hover{color:var(--bone)}
+.overlay.side .foot button:hover kbd{color:var(--ember)}
+/* the debug text map */
+.debugmap{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);pointer-events:none;background:rgba(6,6,8,.82);border:1px solid var(--rule);padding:8px 10px;
+  font:clamp(8px,1.05vw,13px)/1.2 var(--mono);white-space:pre;color:var(--c7)}
+.debugmap .row{height:1.2em}
+.debugmap .cur{outline:1px solid var(--bone-faint);outline-offset:-1px}
+.errors{position:fixed;left:16px;bottom:80px;max-width:60ch;color:var(--blood);font:12px var(--mono);white-space:pre-wrap;background:var(--panel);padding:8px;pointer-events:auto}
+.bold{font-weight:700} .dim{opacity:.6} .ital{font-style:italic} .ul{text-decoration:underline} .inv{background:var(--bone);color:var(--void)!important}
+/* inverse in a colour (a status rule's red&inverse) is that colour behind dark text, as on a terminal */
+.inv.c0{background:var(--c0)} .inv.c1{background:var(--c1)} .inv.c2{background:var(--c2)} .inv.c3{background:var(--c3)} .inv.c4{background:var(--c4)} .inv.c5{background:var(--c5)} .inv.c6{background:var(--c6)} .inv.c7{background:var(--c7)} .inv.c9{background:var(--c9)} .inv.c10{background:var(--c10)} .inv.c11{background:var(--c11)} .inv.c12{background:var(--c12)} .inv.c13{background:var(--c13)} .inv.c14{background:var(--c14)} .inv.c15{background:var(--c15)}
+.c0{color:var(--c0)} .c1{color:var(--c1)} .c2{color:var(--c2)} .c3{color:var(--c3)} .c4{color:var(--c4)} .c5{color:var(--c5)} .c6{color:var(--c6)} .c7{color:var(--c7)}
+.c9{color:var(--c9)} .c10{color:var(--c10)} .c11{color:var(--c11)} .c12{color:var(--c12)} .c13{color:var(--c13)} .c14{color:var(--c14)} .c15{color:var(--c15)}
+#tip{position:fixed;left:0;top:0;pointer-events:none;font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--rule);padding:5px 10px;color:var(--bone);display:flex;gap:10px;align-items:baseline;white-space:nowrap}
+#tip .g{font-weight:700;font-size:15px;min-width:1ch;text-align:center}
+#acts{position:fixed;left:0;top:0;z-index:4;font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--rule);padding:3px 0 4px;display:flex;flex-direction:column;user-select:none}
+#acts .hd{display:flex;gap:9px;align-items:baseline;padding:3px 12px 5px;color:var(--bone-faint);font-size:11px;white-space:nowrap}
+#acts .hd .g{font-weight:700;font-size:14px;min-width:1ch;text-align:center}
+#acts button{all:unset;cursor:pointer;display:flex;gap:10px;align-items:baseline;padding:3px 12px;color:var(--bone-dim);white-space:nowrap}
+#acts button:hover{color:var(--bone);background:rgba(216,210,195,.06)}
+#acts kbd{font-family:inherit;color:var(--bone);min-width:var(--kw,1ch)}
+#acts button:hover kbd{color:var(--ember)}
+#acts button.gen{color:var(--bone-faint)}
+#acts button.gen.first{margin-top:4px;border-top:1px solid var(--rule);padding-top:6px}
+#tip small{color:var(--bone-faint);font-size:11px}
+#view{cursor:crosshair}
+#nogl{position:fixed;inset:0;display:grid;place-items:center;padding:16px;font-family:var(--display);font-size:20px;color:var(--bone-dim);text-align:center}
+/* ---------------- film framing ----------------
+   The picture is a wide frame between black bars. The top bar is a slate (the status lines, and
+   what the pointer is on); the bottom bar carries NetHack's messages as subtitles. */
+:root{--bar:0px;--breath:0px}
+.bar{display:none;position:fixed;left:0;right:0;background:#000;z-index:1;pointer-events:none}
+.bar.top{top:0;height:calc(var(--bar) + var(--breath))}
+.bar.bot{bottom:0;height:calc(var(--bar) + var(--breath))}
+#subs{display:none}
+body.film{background:#000}
+body.film .bar{display:block}
+body.film #view{inset:auto;left:0;top:var(--bar);width:100%;height:calc(100% - 2 * var(--bar))}
+body.film #hud{z-index:2}
+body.film .msg{display:none}
+body.film .invpanel{display:none!important}
+body.film #tag{position:fixed;left:0;right:0;top:36%;transform:translateY(-50%);text-align:center;transition:opacity 1.6s ease}
+body.film.playing #tag{opacity:0}
+/* before the game: a title screen, with NetHack's questions (name, role) centred under the mark */
+body.film:not(.playing) #subs{top:57%;bottom:auto;height:22vh;font-size:clamp(20px,1.2vw + 12px,30px)}
+body.film:not(.playing) #subs p.prompt{font-family:var(--display);font-style:italic;font-size:1em;letter-spacing:0}
+body.film:not(.playing) #subs p:not(.prompt){color:var(--bone-faint);font-size:.62em;margin-bottom:6px}
+body.film:not(.playing):has(.overlay:not([hidden])) #subs{opacity:0}
+/* the first key (or click) puts the title away, and the questions come up to the middle */
+body.film:not(.playing) #subs{transition:top .7s cubic-bezier(.2,.7,.2,1)}
+body.film.untitled:not(.playing) #tag{opacity:0;transition:opacity .5s ease}
+body.film.untitled:not(.playing) #subs{top:40%}
+body.film #bottom{display:block}
+body.film #statusWrap{position:fixed;left:max(20px,env(safe-area-inset-left,0px));right:min(38vw,460px);top:0;height:var(--bar);display:flex;align-items:center}
+body.film .status{font-size:11.5px;line-height:1.5;color:var(--bone-faint);text-shadow:none;letter-spacing:.02em}
+body.film .status > div:first-child{color:var(--bone-faint)}
+body.film .status > div + div{color:var(--bone-dim)}
+body.film #help{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(var(--bar) / 2 - 16px)}
+body.film #look{position:fixed;right:max(54px,calc(env(safe-area-inset-right,0px) + 38px));bottom:calc(var(--bar) / 2 - 16px);background:transparent;border-color:transparent}
+body.film #look[open]{background:var(--panel);border-color:var(--rule)}
+body.film #subs{display:flex;position:fixed;left:50%;transform:translateX(-50%);bottom:0;height:var(--bar);width:min(76ch,64vw);z-index:3;pointer-events:none;
+  align-items:center;justify-content:center;text-align:center;font-family:var(--display);font-size:clamp(16px,0.7vw + 10px,21px);line-height:1.28;color:var(--bone)}
+#subs .now,#subs .was{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+#subs p{margin:0}
+#subs p.older{color:var(--bone-dim);font-size:.86em}
+#subs p.bad{color:#e6a596}
+#subs p.prompt{font-family:var(--mono);font-size:.68em;letter-spacing:.03em;color:var(--bone);margin-top:3px}
+#subs .input{color:var(--ember)}
+#subs .caret{background:var(--bone);animation:blink 1s steps(1) infinite}
+#subs .now p{animation:subIn .35s ease both}
+#subs .was{opacity:0}
+#subs .was.go{animation:subOut 1.4s ease both}
+#subs .now.bell{animation:bell .25s}
+@keyframes subIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes subOut{0%{opacity:.85}100%{opacity:0}}
+body.film #tip{z-index:3;left:auto!important;right:max(20px,env(safe-area-inset-right,0px));top:calc(var(--bar) / 2);transform:translateY(-50%)!important;background:#000;border:0;padding:6px 0 6px 18px;color:var(--bone-dim)}
+body.film .overlay{box-shadow:0 0 0 100vmax rgba(0,0,0,.42),0 18px 60px #000c;max-height:calc(100vh - 2 * var(--bar) - 24px)}
+body.film .overlay.side{top:calc(var(--bar) + var(--breath,0px) + 12px);box-shadow:0 18px 60px #000c;max-height:calc(100vh - 2 * var(--bar) - 24px)}
+/* before the game (role, race, tutorial) there's no scene to keep in view: those stay centred */
+body:not(.playing) .overlay.side{top:50%;left:50%;right:auto;transform:translate(-50%,-50%)}
+@media (prefers-reduced-motion:reduce){ #subs .now p,#subs .was.go{animation-duration:.01s} }
+/* recording mode (?rec, see rec.html): no help; at rest, no pointer and nothing it brings up */
+body.rec #help{display:none}
+body.rec.idle, body.rec.idle *{cursor:none!important}
+body.rec.idle #tip, body.rec.idle #acts, body.rec.idle #look:not([open]){visibility:hidden}
+/* photo mode (photo.js): the interface goes, the picture is a print between its panel and its contact sheet */
+#photoBtn{pointer-events:auto;font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--bone-dim);background:none;border:0;padding:8px 12px;cursor:pointer}
+#photoBtn:hover{color:var(--ember)}
+body:not(.playing) #photoBtn,body.rec #photoBtn{display:none}
+body.film #photoBtn{position:fixed;right:max(142px,calc(env(safe-area-inset-right,0px) + 126px));bottom:calc(var(--bar) / 2 - 16px)}
+body.photo{background:#000}
+body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #here,body.photo #tip,body.photo #acts,body.photo #card,body.photo #fin,body.photo #photoBtn{display:none!important}
+#photo{position:fixed;inset:0;z-index:8;font-family:var(--mono);font-size:12px;color:var(--bone-dim)}
+#photo .stage{position:absolute;inset:0;cursor:grab;touch-action:none}
+#photo .stage:active{cursor:grabbing}
+#photo .frame{position:absolute;pointer-events:none}
+#photo .frame.white,#photo .frame.caption{box-shadow:0 0 0 12px #efece4}
+#photo .frame.black{box-shadow:0 0 0 1px var(--rule)}
+#photo .frame .line{position:absolute;left:0;right:0;top:100%;font:italic 13px/20px var(--display);color:#4a463f;text-align:center;white-space:nowrap;overflow:hidden;padding-top:2px}
+#photo .frame .stamp{position:absolute;right:0;top:calc(100% + 3px);font:500 6.5px/6px var(--mono);letter-spacing:.14em;color:#a29d92;white-space:nowrap}
+#photo .frame.black .stamp{color:#5a5650}
+#photo .frame.caption .stamp{top:calc(100% + 25px)}
+#photo .frame.caption .line{background:#efece4;left:-12px;right:-12px;padding:2px 12px 12px;margin-top:0}   /* over the frame's border, so the line isn't cut */
+#photo .frame.thirds{background:
+  linear-gradient(90deg,transparent calc(33.333% - .5px),rgba(216,210,195,.3) 0 calc(33.333% + .5px),transparent 0 calc(66.666% - .5px),rgba(216,210,195,.3) 0 calc(66.666% + .5px),transparent 0),
+  linear-gradient(transparent calc(33.333% - .5px),rgba(216,210,195,.3) 0 calc(33.333% + .5px),transparent 0 calc(66.666% - .5px),rgba(216,210,195,.3) 0 calc(66.666% + .5px),transparent 0)}
+#photo .frame.snap{animation:snap .3s}
+@keyframes snap{0%{background:#000}100%{background:transparent}}
+#photo .panel{position:absolute;right:0;top:0;bottom:92px;width:268px;overflow:auto;padding:14px 16px;background:#060608;border-left:1px solid var(--rule);scrollbar-width:thin}
+#photo .hd{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#photo .ttl{font-family:var(--display);font-style:italic;font-size:20px;color:var(--bone)}
+#photo .ttl small{font:11px var(--mono);color:var(--bone-faint)}
+#photo .subj{color:var(--bone-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#photo .hd.sub{margin:2px 0 8px}
+#photo button{all:unset;cursor:pointer;color:var(--bone-dim);font-size:11.5px;white-space:nowrap}
+#photo button:hover,#photo button:hover kbd{color:var(--ember)}
+#photo button:focus-visible{outline:1px solid var(--ember);outline-offset:2px}
+#photo kbd{font-family:inherit;color:var(--bone);margin-right:6px}
+#photo details{border-top:1px solid var(--rule);padding:8px 0}
+#photo summary{cursor:pointer;letter-spacing:.18em;text-transform:uppercase;font-size:10.5px;list-style:none}
+#photo summary::-webkit-details-marker{display:none}
+#photo summary::before{content:"+ ";color:var(--ember)}
+#photo details[open] summary::before{content:"\2013  "}
+#photo .ctl{grid-template-columns:auto minmax(0,1fr) 5.5ch;gap:6px 10px;margin-top:8px;font-size:11.5px}
+#photo .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;border-top:1px solid var(--rule);padding:10px 0 8px}
+#photo .help{margin:0;font-size:10.5px;line-height:1.6;color:var(--bone-faint)}
+#photo .help kbd{color:var(--bone-dim);margin:0}
+#photo .strip{position:absolute;left:0;right:0;bottom:0;height:92px;display:flex;gap:10px;align-items:center;overflow-x:auto;padding:0 14px;background:#060608;border-top:1px solid var(--rule);scrollbar-width:none}
+#photo .strip button{flex:none;text-align:center;font-size:10.5px;color:var(--bone-faint)}
+#photo .strip canvas{display:block;background:#000;outline:1px solid var(--rule);margin-bottom:5px}
+#photo .strip button.on{color:var(--bone)}
+#photo .strip button.on canvas{outline-color:var(--ember)}
+#photo .note{position:absolute;left:16px;top:14px;color:var(--bone);text-shadow:0 0 8px #000,0 0 2px #000;opacity:0;transition:opacity .3s;pointer-events:none}
+#photo .note.on{opacity:1}
+#photo.bare .panel,#photo.bare .strip{display:none}
+@media (max-width:899px){#photo .panel{width:100%;top:auto;height:38vh}}
+@media (max-width:700px){ .thesis{display:none} .msg{font-size:15px} .status{font-size:11px} .ctl{grid-template-columns:auto minmax(90px,1fr) 4ch} .invpanel{display:none} }
+@media (max-width:1100px){ .invpanel:not(.pinned){display:none} }
+@media (prefers-reduced-motion:reduce){ .msg p{transition:none} }
+</style>
+</head>
+<body data-view="3d">
+<canvas id="view" aria-label="The dungeon, lit where you can see it. NetHack's keys play the game."></canvas>
+<div class="bar top" aria-hidden="true"></div><div class="bar bot" aria-hidden="true"></div>
+<div id="subs" aria-live="polite"><div class="was"></div><div class="now"></div></div>
+<div id="hud" class="term">
+  <div class="msg" aria-live="polite"></div>
+  <div id="tag">
+    <div class="mark"><span class="fancy"><span class="super">Super-duper</span> <span class="big">NetHack</span></span> <span class="ver"><span>NetHack version 5.0.0</span> <span>Super-duper version 0.0.1 by Trailmarks HQ</span></span></div>
+    <div class="loading">Lighting the lamp&hellip;</div>
+  </div>
+  <aside class="invpanel" hidden aria-label="Inventory"></aside>
+  <div id="bottom">
+    <div id="statusWrap">
+      <div class="status"></div>
+    </div>
+    <button id="photoBtn" title="F9">Photo</button>
+    <details id="look" name="corner">
+      <summary>Look</summary>
+      <div class="ctl">
+        <label for="cPx">Pixel size</label><input id="cPx" type="range" min="1" max="8" step="1"><output id="oPx"></output>
+        <label for="cGrain">Grain</label><input id="cGrain" type="range" min="0" max="1" step="0.05"><output id="oGrain"></output>
+        <label for="cTilt">Camera tilt</label><input id="cTilt" type="range" min="38" max="86" step="1"><output id="oTilt"></output>
+        <label for="cYaw">Camera turn</label><input id="cYaw" type="range" min="-180" max="180" step="5"><output id="oYaw"></output>
+        <label for="cLens">Lens</label><input id="cLens" type="range" min="18" max="135" step="1"><output id="oLens"></output>
+        <label for="cRun">Run speed</label><input id="cRun" type="range" min="4" max="40" step="1"><output id="oRun"></output>
+        <label for="cFlora">Plants (test)</label><input id="cFlora" type="range" min="0" max="12" step="1"><output id="oFlora"></output>
+        <label for="cHal">Halation</label><input id="cHal" type="range" min="0" max="1" step="0.05"><output id="oHal"></output>
+        <label for="cMark">Zoomed out</label><select id="cMark"><option value="letter">Letters</option><option value="ring">Rings</option><option value="none">Figures only</option></select><output></output>
+        <label for="cMemo">Memory</label><select id="cMemo"><option value="letters">Letters</option><option value="built">Built</option><option value="none">Nothing</option></select><output></output>
+        <label for="cSnd">Sound</label><select id="cSnd"><option value="film">Cinematic</option><option value="dry">Close and dry</option><option value="lofi">Lo-fi</option><option value="sparse">Sparse</option><option value="off">Off</option></select><output></output>
+        <label for="cVol">Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05"><output id="oVol"></output>
+        <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
+        <label class="chk" for="cMem3"><input id="cMem3" type="checkbox"> Sokoban: memory built</label>
+        <label class="chk" for="cFilm"><input id="cFilm" type="checkbox"> Film framing (wide frame, subtitles, status on top)</label>
+        <label class="chk" for="cBreathe"><input id="cBreathe" type="checkbox"> The frame closes in when it's bad</label>
+        <label class="chk" for="cActs"><input id="cActs" type="checkbox"> What you can do, beside the square under the pointer</label>
+        <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
+        <label class="chk" for="cCineC"><input id="cCineC" type="checkbox"> Cinematic camera (fights, arrivals, big kills)</label>
+        <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
+        <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>
+        <label class="chk" for="cAO"><input id="cAO" type="checkbox"> Ambient occlusion</label>
+        <label class="chk" for="cRelief"><input id="cRelief" type="checkbox"> Surface relief</label>
+        <label class="chk" for="cFog"><input id="cFog" type="checkbox"> Low fog</label>
+        <label class="chk" for="cFogDark"><input id="cFogDark" type="checkbox"> Black fog</label>
+        <label class="chk" for="cNudge"><input id="cNudge" type="checkbox"> Camera closes in when it's bad</label>
+        <label class="chk" for="cText"><input id="cText" type="checkbox"> Text map (debug, F2)</label>
+        <p>The real NetHack engine. The picture shows only what the map shows: what you see is built and lit, what you remember is letters, or built too (Memory).</p>
+      </div>
+    </details>
+    <details id="help" name="corner">
+      <summary title="Keys" aria-label="Keys">?</summary>
+      <div class="list">
+        <dl>
+          <dt>arrows</dt><dd>move, two at once for diagonals (or the number pad)</dd>
+          <dt>Shift+arrow</dt><dd>run</dd>
+          <dt>click</dt><dd>go to a square</dd>
+          <dt>right-click</dt><dd>look at it</dd>
+          <dt>scroll</dt><dd>zoom</dd>
+          <dt>?</dt><dd>NetHack's help; its keys do everything else</dd>
+          <dt>F2</dt><dd>text map</dd>
+          <dt>F8</dt><dd>sound style</dd>
+          <dt>F9</dt><dd>photo mode</dd>
+        </dl>
+        <p><a class="leave" href="text.html">Switch to plain text mode</a></p>
+        <p class="credit">Super-duper NetHack by Trailmarks HQ<br>on NetHack 5.0.0 by the NetHack DevTeam<br>under the NetHack General Public License</p>
+      </div>
+    </details>
+  </div>
+  <div class="overlay" hidden></div>
+  <div class="debugmap" hidden><div class="map"></div></div>
+</div>
+<div id="tip" hidden></div>
+<aside id="pack" hidden aria-label="Pack"></aside>
+<div id="here" hidden></div>
+<div id="acts" hidden></div>
+<pre class="errors" hidden></pre>
+<div id="nogl" hidden>This needs WebGL, and this browser didn't provide it. The <a href="text.html" style="color:inherit">plain text mode</a> works without it.</div>
+<script src="vendor/three.min.js"></script>
+<script type="module" src="main.js"></script>
+<script>
+  // the title stays until you start: the first key or click takes it away
+  for (const ev of ["keydown", "pointerdown"]) addEventListener(ev, () => document.body.classList.add("untitled"), { once: true, capture: true });
+  // Look and ? give the keyboard straight back, or the next key you play draws a focus ring on them
+  for (const el of document.querySelectorAll("#look > summary, #help > summary")) el.addEventListener("click", () => el.blur());
+</script>
+</body>
+</html>

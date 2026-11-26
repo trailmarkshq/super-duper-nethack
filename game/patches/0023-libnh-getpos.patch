@@ -1,0 +1,22 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 972d10289..49b2dc519 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1280,6 +1280,17 @@ sdnethack_you(void)
+            | (Blind && Blind_telepat ? 4 : 0);
+ }
+ 
++/* whether NetHack is asking for a position (getpos: farlook, travel, a blessed
++   scroll of fire, a jump, a teleport...). gg.getposx is set only while it asks
++   (column 0 is never on the map); the cursor itself comes through curs(). */
++EMSCRIPTEN_KEEPALIVE int sdnethack_getpos(void);
++
++int
++sdnethack_getpos(void)
++{
++    return gg.getposx ? 1 : 0;
++}
++
+ /* how the game ended (end.c really_done sets it), and the words for it as the
+    tombstone has them: "killed by a minotaur", "drowned in a moat", "quit".
+    Empty until the game is over. */

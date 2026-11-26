@@ -1,0 +1,282 @@
+diff --git a/include/extern.h b/include/extern.h
+index 7fc458039..b596dc0ae 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -1,5 +1,7 @@
+ /* NetHack 5.0	extern.h	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.1523 $ */
+ /* Copyright (c) Steve Creps, 1988.                               */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #ifndef EXTERN_H
+diff --git a/src/cmd.c b/src/cmd.c
+index 1bec99515..612754ab9 100644
+--- a/src/cmd.c
++++ b/src/cmd.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	cmd.c	$NHDT-Date: 1762680996 2025/11/09 01:36:36 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.755 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2013. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/detect.c b/src/detect.c
+index 65b938373..f7571f625 100644
+--- a/src/detect.c
++++ b/src/detect.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	detect.c	$NHDT-Date: 1763708572 2025/11/20 23:02:52 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.191 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2018. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ /*
+diff --git a/src/display.c b/src/display.c
+index a4b009145..aabc024d1 100644
+--- a/src/display.c
++++ b/src/display.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	display.c	$NHDT-Date: 1777000050 2026/04/23 19:07:30 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.263 $ */
+ /* Copyright (c) Dean Luick, with acknowledgements to Kevin Darcy */
+ /* and Dave Cohrs, 1990.                                          */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ /*
+diff --git a/src/dothrow.c b/src/dothrow.c
+index 5e865a83f..ad88d28b6 100644
+--- a/src/dothrow.c
++++ b/src/dothrow.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	dothrow.c	$NHDT-Date: 1737343372 2025/01/19 19:22:52 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.300 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2013. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ /* Contains code for 't' (throw) */
+diff --git a/src/dungeon.c b/src/dungeon.c
+index 757dbbfff..e509bbac7 100644
+--- a/src/dungeon.c
++++ b/src/dungeon.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	dungeon.c	$NHDT-Date: 1737343478 2025/01/19 19:24:38 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.228 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2012. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/end.c b/src/end.c
+index dbe999199..06089006e 100644
+--- a/src/end.c
++++ b/src/end.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	end.c	$NHDT-Date: 1720397752 2024/07/08 00:15:52 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.315 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2012. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #define NEED_VARARGS /* comment line for pre-compiled headers */
+diff --git a/src/hack.c b/src/hack.c
+index ac94bdde8..8cc1c660f 100644
+--- a/src/hack.c
++++ b/src/hack.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	hack.c	$NHDT-Date: 1763708572 2025/11/20 23:02:52 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.494 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Derek S. Ray, 2015. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/mcastu.c b/src/mcastu.c
+index 2878118e0..04952e9c5 100644
+--- a/src/mcastu.c
++++ b/src/mcastu.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	mcastu.c	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.111 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2011. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/mhitm.c b/src/mhitm.c
+index 06d39eb38..1b1396a20 100644
+--- a/src/mhitm.c
++++ b/src/mhitm.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	mhitm.c	$NHDT-Date: 1732979463 2024/11/30 07:11:03 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.253 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2011. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/mhitu.c b/src/mhitu.c
+index a2133a085..e90502071 100644
+--- a/src/mhitu.c
++++ b/src/mhitu.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	mhitu.c	$NHDT-Date: 1775259433 2026/04/03 15:37:13 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.341 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2012. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/mon.c b/src/mon.c
+index 87d87e542..85712869b 100644
+--- a/src/mon.c
++++ b/src/mon.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	mon.c	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.621 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Derek S. Ray, 2015. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/mthrowu.c b/src/mthrowu.c
+index c573b686a..4891ce405 100644
+--- a/src/mthrowu.c
++++ b/src/mthrowu.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	mthrowu.c	$NHDT-Date: 1737392015 2025/01/20 08:53:35 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.173 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Pasi Kallinen, 2016. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/muse.c b/src/muse.c
+index 68fd76391..e70db027c 100644
+--- a/src/muse.c
++++ b/src/muse.c
+@@ -1,5 +1,7 @@
+ /* NetHack 5.0	muse.c	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.241 $ */
+ /*      Copyright (C) 1990 by Ken Arromdee                         */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details.  */
+ 
+ /*
+diff --git a/src/potion.c b/src/potion.c
+index c4bffaaab..7ae1b6f0c 100644
+--- a/src/potion.c
++++ b/src/potion.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	potion.c	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.279 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2013. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/spell.c b/src/spell.c
+index c59000957..c7e17e92b 100644
+--- a/src/spell.c
++++ b/src/spell.c
+@@ -1,5 +1,7 @@
+ /* NetHack 5.0	spell.c	$NHDT-Date: 1769498874 2026/01/26 23:27:54 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.185 $ */
+ /*      Copyright (c) M. Stephenson 1988                          */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/trap.c b/src/trap.c
+index fa79df3ad..6d41efde7 100644
+--- a/src/trap.c
++++ b/src/trap.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	trap.c	$NHDT-Date: 1741926700 2025/03/13 20:31:40 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.621 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2013. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/uhitm.c b/src/uhitm.c
+index c4a57cb80..42a21d441 100644
+--- a/src/uhitm.c
++++ b/src/uhitm.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	uhitm.c	$NHDT-Date: 1752823766 2025/07/17 23:29:26 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.477 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2012. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/worm.c b/src/worm.c
+index 6bf71046e..d0845b10e 100644
+--- a/src/worm.c
++++ b/src/worm.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	worm.c	$NHDT-Date: 1652689653 2022/05/16 08:27:33 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.56 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2009. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/src/zap.c b/src/zap.c
+index b05c76938..01cea7128 100644
+--- a/src/zap.c
++++ b/src/zap.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0	zap.c	$NHDT-Date: 1770949988 2026/02/12 18:33:08 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.584 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2013. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ #include "hack.h"
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index f7bc1f466..327254947 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1,6 +1,8 @@
+ /* NetHack 5.0  libnhmain.c $NHDT-Date: 1693359589 2023/08/30 01:39:49 $  $NHDT-Branch: keni-crashweb2 $:$NHDT-Revision: 1.106 $ */
+ /* Copyright (c) Stichting Mathematisch Centrum, Amsterdam, 1985. */
+ /*-Copyright (c) Robert Patrick Rankin, 2011. */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ /* main.c - Unix NetHack */
+diff --git a/win/shim/winshim.c b/win/shim/winshim.c
+index 558064b76..f905dee45 100644
+--- a/win/shim/winshim.c
++++ b/win/shim/winshim.c
+@@ -1,5 +1,7 @@
+ /* NetHack 5.0 winshim.c    $NHDT-Date: 1596498345 2020/08/03 23:45:45 $  $NHDT-Branch: NetHack-3.7 $:$NHDT-Revision: 1.259 $ */
+ /* Copyright (c) Adam Powers, 2020                                */
++/* Changed by Trailmarks HQ for Super-duper NetHack, November 2026;     */
++/* every change is listed in game/patches in its source.               */
+ /* NetHack may be freely redistributed.  See license for details. */
+ 
+ /* not an actual windowing port, but a fake win port for libnethack */

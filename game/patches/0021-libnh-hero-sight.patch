@@ -1,0 +1,25 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index ed220394d..f1d3c4c50 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1237,6 +1237,20 @@ sdnethack_input_state(void)
+     return (int) program_state.input_state;
+ }
+ 
++/* how the hero is to look at, beyond the status line: 1 invisible, 2 able to see
++   invisible things (so you see yourself, transparent), 4 blind but sensing minds
++   by telepathy. What NetHack has told you ("You can't see yourself", ^X). */
++EMSCRIPTEN_KEEPALIVE int sdnethack_you(void);
++
++int
++sdnethack_you(void)
++{
++    if (!program_state.in_moveloop)
++        return 0;
++    return (Invis ? 1 : 0) | (See_invisible ? 2 : 0)
++           | (Blind && Blind_telepat ? 4 : 0);
++}
++
+ /* how the game ended (end.c really_done sets it), and the words for it as the
+    tombstone has them: "killed by a minotaur", "drowned in a moat", "quit".
+    Empty until the game is over. */

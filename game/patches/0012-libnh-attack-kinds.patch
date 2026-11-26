@@ -1,0 +1,135 @@
+diff --git a/include/extern.h b/include/extern.h
+index 3f3492d7a..bbd1f88d1 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4052,10 +4052,14 @@ extern void free_nhuuid(void);
+ #ifdef __EMSCRIPTEN__
+ extern void sdnethack_event(int, struct monst *, struct monst *);
+ extern void sdnethack_fly(int, coordxy, coordxy, int, int);
++extern void sdnethack_attack(int, struct monst *, struct monst *,
++                          const struct attack *, struct obj *);
+ #define SDNETHACK_EVENT(t, a, d) sdnethack_event((t), (a), (d))
++#define SDNETHACK_ATTACK(t, a, d, k, w) sdnethack_attack((t), (a), (d), (k), (w))
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
++#define SDNETHACK_ATTACK(t, a, d, k, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+ #endif
+ 
+diff --git a/src/mhitm.c b/src/mhitm.c
+index 0dde2cac7..18873ded2 100644
+--- a/src/mhitm.c
++++ b/src/mhitm.c
+@@ -81,7 +81,7 @@ missmm(
+     pre_mm_attack(magr, mdef);
+ 
+     if (gv.vis) {
+-        SDNETHACK_EVENT(RH_EV_MISS, magr, mdef);
++        SDNETHACK_ATTACK(RH_EV_MISS, magr, mdef, mattk, (struct obj *) 0);
+         pline("%s %s %s.", Monnam(magr),
+               (magr->mcan || !could_seduce(magr, mdef, mattk)) ? "misses"
+                   : "pretends to be friendly to",
+@@ -662,7 +662,7 @@ hitmm(
+         return M_ATTK_MISS; /* bypass mdamagem() */
+ 
+     if (gv.vis)
+-        SDNETHACK_EVENT(RH_EV_HIT, magr, mdef);
++        SDNETHACK_ATTACK(RH_EV_HIT, magr, mdef, mattk, mwep);
+     if (gv.vis) {
+         char buf[BUFSZ], magr_name[BUFSZ];
+ 
+diff --git a/src/mhitu.c b/src/mhitu.c
+index d0b49521f..ed6e1ae9a 100644
+--- a/src/mhitu.c
++++ b/src/mhitu.c
+@@ -89,7 +89,7 @@ missmu(struct monst *mtmp, boolean nearmiss, struct attack *mattk)
+ 
+     if (!canspotmon(mtmp))
+         map_invisible(mtmp->mx, mtmp->my);
+-    SDNETHACK_EVENT(RH_EV_MISS, mtmp, &gy.youmonst);
++    SDNETHACK_ATTACK(RH_EV_MISS, mtmp, &gy.youmonst, mattk, (struct obj *) 0);
+ 
+     if (could_seduce(mtmp, &gy.youmonst, mattk) && !mtmp->mcan)
+         pline_mon(mtmp, "%s pretends to be friendly.", Monnam(mtmp));
+@@ -1184,7 +1184,7 @@ hitmu(struct monst *mtmp, struct attack *mattk)
+         }
+     }
+ 
+-    SDNETHACK_EVENT(RH_EV_HIT, mtmp, &gy.youmonst);
++    SDNETHACK_ATTACK(RH_EV_HIT, mtmp, &gy.youmonst, mattk, (struct obj *) 0);
+     /*  First determine the base damage done */
+     mhm.damage = d((int) mattk->damn, (int) mattk->damd);
+     if ((is_undead(mdat) || is_vampshifter(mtmp)) && midnight())
+diff --git a/src/uhitm.c b/src/uhitm.c
+index 2d6b96fc7..72ccc2e5b 100644
+--- a/src/uhitm.c
++++ b/src/uhitm.c
+@@ -607,7 +607,7 @@ known_hitum(
+     }
+ 
+     if (!*mhit) {
+-        SDNETHACK_EVENT(RH_EV_MISS, &gy.youmonst, mon);
++        SDNETHACK_ATTACK(RH_EV_MISS, &gy.youmonst, mon, uattk, weapon);
+         missum(mon, uattk, (rollneeded + armorpenalty > dieroll));
+     } else {
+         int oldhp = mon->mhp;
+@@ -620,7 +620,7 @@ known_hitum(
+         /* we hit the monster; be careful: it might die or
+            be knocked into a different location */
+         gn.notonhead = (mon->mx != gb.bhitpos.x || mon->my != gb.bhitpos.y);
+-        SDNETHACK_EVENT(RH_EV_HIT, &gy.youmonst, mon);
++        SDNETHACK_ATTACK(RH_EV_HIT, &gy.youmonst, mon, uattk, weapon);
+         malive = hmon(mon, weapon, HMON_MELEE, dieroll);
+         if (malive) {
+             /* monster still alive */
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index c4cca91b6..79eb22cd7 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -906,6 +906,45 @@ sdnethack_event(int type, struct monst *agr, struct monst *def)
+     e[7] = 0;
+ }
+ 
++/*
++ * sdnethack, how a blow is struck (patch 0012).
++ *
++ * A melee hit or miss, recorded as above, plus what kind of attack it was,
++ * so the view can play a bite as a bite and a sword as a sword.  Packed into
++ * the record's last int:
++ *   bits 0-7   the attack type (AT_CLAW, AT_BITE, ... AT_WEAP)
++ *   bits 8-15  the weapon's skill (P_DAGGER ... P_UNICORN_HORN), 0 if none
++ *   bit 16     something wielded that isn't a weapon (a tin opener, a corpse)
++ *   bit 17     the hero fights with martial arts
++ *   bit 18     the weapon takes both hands
++ * The weapon is the one already shown: the hero's in the inventory, a
++ * monster's in the "wields" message.  Nothing here changes game state.
++ */
++void
++sdnethack_attack(int type, struct monst *agr, struct monst *def,
++              const struct attack *mattk, struct obj *wep)
++{
++    int n = rh_ev_n, style = 0;
++
++    sdnethack_event(type, agr, def);
++    if (rh_ev_n == n)
++        return; /* not recorded */
++    if (mattk)
++        style = mattk->aatyp & 0xff;
++    if (!wep && agr && agr != &gy.youmonst && mattk && mattk->aatyp == AT_WEAP)
++        wep = MON_WEP(agr);
++    if (wep) {
++        if (wep->oclass == WEAPON_CLASS || is_weptool(wep)) {
++            style |= (abs(objects[wep->otyp].oc_skill) & 0xff) << 8;
++            if (bimanual(wep))
++                style |= 1 << 18;
++        } else
++            style |= 1 << 16;
++    } else if (agr == &gy.youmonst && martial_bonus())
++        style |= 1 << 17;
++    rh_ev[n][7] = style;
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,

@@ -1,0 +1,34 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index d9ea790ea..dce7b2386 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -974,6 +974,29 @@ sdnethack_nummons(void)
+     return NUMMONS;
+ }
+ 
++/* where the hero is, for a title card on arrival: dungeon number, level in that
++   dungeon, depth, and the dungeon's name. All of it is on the status line or in
++   the #overview the hero already has. */
++EMSCRIPTEN_KEEPALIVE int sdnethack_where(int *buf);
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_dname(void);
++
++int
++sdnethack_where(int *buf)
++{
++    if (!program_state.in_moveloop)
++        return 0;
++    buf[0] = (int) u.uz.dnum;
++    buf[1] = (int) u.uz.dlevel;
++    buf[2] = (int) depth(&u.uz);
++    return 1;
++}
++
++const char *
++sdnethack_dname(void)
++{
++    return svd.dungeons[u.uz.dnum].dname;
++}
++
+ /* the monsters the map is showing, as (x | y << 8, m_id) pairs */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_mons(int *buf, int max);
+ 

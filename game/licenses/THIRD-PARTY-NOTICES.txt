@@ -1,0 +1,48 @@
+Super-duper NetHack — licenses and notices
+==========================================
+
+Super-duper NetHack is NetHack 5.0.0 by the NetHack DevTeam, with a 3D window port and
+engine changes by Trailmarks HQ (November 2026). Every change to NetHack's own source is
+listed, as a patch, in game/patches/ in the source.
+
+The whole game is distributed under the NetHack General Public License (NGPL), in
+LICENSE.txt in this folder. NetHack: Copyright (c) Stichting Mathematisch Centrum,
+Amsterdam, 1985. NetHack may be freely redistributed. See license for details.
+
+The complete source of this build is in source/ next to this folder (and at the
+project's public repository). Under the NGPL you may copy, change and share it.
+THERE IS NO WARRANTY; see section 6 of the license.
+
+
+Third-party components
+----------------------
+
+Lua 5.4.8 (compiled into nethack.wasm; NetHack uses it for levels and data)
+  Copyright (C) 1994-2025 Lua.org, PUC-Rio. MIT license: LICENSE-Lua.txt
+
+three.js r128 (the 3D renderer's library; web/vendor/three.min.js)
+  Copyright 2010-2021 three.js authors. MIT license: LICENSE-three.js.txt
+
+IBM Plex Mono (web/vendor/fonts/)
+  Copyright 2017 IBM Corp. SIL Open Font License 1.1: OFL-IBM-Plex-Mono.txt
+  Packaged from the @fontsource/ibm-plex-mono distribution (woff2 subsets).
+
+IM Fell English (web/vendor/fonts/)
+  Copyright (c) 2010, Igino Marini (www.iginomarini.com). The Fell Types are
+  digitally reproduced by Igino Marini. SIL Open Font License 1.1: OFL-IM-Fell-English.txt
+  Packaged from the @fontsource/im-fell-english distribution (woff2 subsets).
+
+Emscripten runtime (the JavaScript glue in web/nethack.js)
+  Copyright (c) 2010-2014 Emscripten authors. MIT / University of Illinois NCSA
+  Open Source License: LICENSE-Emscripten.txt
+
+Desktop builds only:
+
+Electron (the application shell)
+  Copyright (c) Electron contributors, Copyright (c) 2013-2020 GitHub Inc.
+  MIT license: LICENSE (in the application folder, shipped by Electron).
+
+Chromium, Node.js and their components (inside Electron)
+  Their licenses are listed in LICENSES.chromium.html in the application folder.
+
+The fonts may be used, changed and shared under the OFL, but not sold by themselves.

@@ -1,0 +1,32 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 738572596..d9ea790ea 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -953,6 +953,27 @@ sdnethack_events(int *buf, int max)
+     return n;
+ }
+ 
++/* the species a monster or statue glyph shows (an index into mons[]), else -1;
++   the glyph is already on the map, so this tells the 3D view nothing new */
++EMSCRIPTEN_KEEPALIVE int sdnethack_glyph_mon(int glyph);
++EMSCRIPTEN_KEEPALIVE int sdnethack_nummons(void);
++
++int
++sdnethack_glyph_mon(int glyph)
++{
++    if (glyph_is_monster(glyph))
++        return glyph_to_mon(glyph);
++    if (glyph_is_statue(glyph))
++        return glyph_to_statue_corpsenm(glyph);
++    return -1;
++}
++
++int
++sdnethack_nummons(void)
++{
++    return NUMMONS;
++}
++
+ /* the monsters the map is showing, as (x | y << 8, m_id) pairs */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_mons(int *buf, int max);
+ 

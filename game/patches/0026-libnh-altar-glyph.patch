@@ -1,0 +1,25 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 9c0537245..410844fc8 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -841,6 +841,10 @@ sdnethack_extcmd_flags(int i)
+          (patch 0024).  NetHack's #terrain view shows the same: a staircase
+          remembered under the things lying on it keeps its direction there
+          as long as the remembered terrain is still the real one.
++         For a remembered altar, which of the five altar glyphs it has:
++         1 unaligned, 2 chaotic, 3 neutral, 4 lawful, 5 high altar (patch
++         0026).  ';' names the alignment at any distance; the high altars
++         all share a glyph, so the Astral Plane's keep their secret.
+    Returns ux | uy << 8 | ledger_no(&u.uz) << 16, or 0 when no level is
+    loaded.  Writes nothing in the engine. */
+ EMSCRIPTEN_KEEPALIVE unsigned sdnethack_view(unsigned char *buf);
+@@ -873,6 +877,9 @@ sdnethack_view(unsigned char *buf)
+             c[2] = (v & IN_SIGHT) ? levl[x][y].lit : levl[x][y].waslit;
+             c[3] = ((t == STAIRS || t == LADDER) && t == levl[x][y].typ)
+                        ? ((levl[x][y].ladder & LA_DOWN) ? 2 : 1) : 0;
++            if (t == ALTAR && t == levl[x][y].typ)
++                c[3] = (unsigned char) (1 + altar_to_glyph(levl[x][y].altarmask)
++                                        - GLYPH_ALTAR_OFF);
+         }
+     return (unsigned) u.ux | ((unsigned) u.uy << 8)
+            | ((unsigned) ledger_no(&u.uz) << 16);

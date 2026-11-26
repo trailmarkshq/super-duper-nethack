@@ -1,0 +1,291 @@
+diff --git a/include/extern.h b/include/extern.h
+index 5f32f1730..3f3492d7a 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -419,6 +419,9 @@ extern int domonability(void);
+ extern const struct ext_func_tab *ext_func_tab_from_func(int(*)(void));
+ extern char cmd_from_func(int(*)(void));
+ extern char cmd_from_dir(int, int);
++#ifdef __EMSCRIPTEN__
++extern const char *sdnethack_cmdmenu_text(int, int);
++#endif
+ extern char *cmd_from_ecname(const char *);
+ extern const char *cmdname_from_func(int(*)(void), char *, boolean);
+ extern boolean redraw_cmd(char);
+diff --git a/src/cmd.c b/src/cmd.c
+index 73b6c4c63..6561c67ce 100644
+--- a/src/cmd.c
++++ b/src/cmd.c
+@@ -4417,12 +4417,24 @@ enum menucmd {
+     MCMD_TRAVEL,
+ };
+ 
++#ifdef __EMSCRIPTEN__
++static boolean rh_collecting = FALSE;
++staticfn void rh_entry(int, const char *);
++#endif
++
+ staticfn void
+ mcmd_addmenu(winid win, int act, const char *txt)
+ {
+     anything any;
+     int clr = NO_COLOR;
+ 
++#ifdef __EMSCRIPTEN__
++    if (rh_collecting) { /* sdnethack is asking what's on offer, not showing a menu */
++        rh_entry(act, txt);
++        return;
++    }
++#endif
++
+     /* TODO: fixed letters for the menu entries? */
+     any = cg.zeroany;
+     any.a_int = act;
+@@ -4895,6 +4907,214 @@ there_cmd_menu(coordxy x, coordxy y, int mod)
+     return ch;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++/* sdnethack (patch 0011): what #therecmdmenu would offer at <x,y>, without showing
++   a menu, for the page to show beside the square when the pointer is over it.
++   Each entry comes with the keys that do it, the same commands act_on_act()
++   queues, typed as a player would type them: so a click on it is exactly that
++   keystroke, and the page can show the key to learn. Only for the hero's own
++   square and the squares next to it, and only while the game is waiting for a
++   command. Entries that need the player's own answer in the middle (throw) or
++   that the page does by other means (travel, look) are left out.
++   Records: act \x1f label \x1f keys \x1e */
++static char *rh_out;
++static int rh_len, rh_cap;
++static coordxy rh_dx, rh_dy;
++
++staticfn void
++rh_ch(char *k, char c)
++{
++    size_t n = strlen(k);
++
++    if (n + 2 < BUFSZ)
++        k[n] = c, k[n + 1] = '\0';
++}
++
++/* the key bound to a command; an extended command by name if it has none
++   that can be typed plainly (the meta keys) */
++staticfn boolean
++rh_cmd(char *k, int (*fn)(void))
++{
++    char c = cmd_from_func(fn);
++    const struct ext_func_tab *e;
++
++    if (c >= ' ' && c <= '~') {
++        rh_ch(k, c);
++        return TRUE;
++    }
++    if (!(e = ext_func_tab_from_func(fn)))
++        return FALSE;
++    if (strlen(k) + strlen(e->ef_txt) + 3 >= BUFSZ)
++        return FALSE;
++    Strcat(k, "#");
++    Strcat(k, e->ef_txt);
++    Strcat(k, "\n");
++    return TRUE;
++}
++
++staticfn boolean
++rh_dir(char *k, int dx, int dy)
++{
++    char c;
++
++    if (!dx && !dy) {
++        rh_ch(k, gc.Cmd.spkeys[NHKF_GETDIR_SELF]);
++        return TRUE;
++    }
++    if (!(c = cmd_from_dir(xytodir(dx, dy), MV_WALK)))
++        return FALSE;
++    rh_ch(k, c);
++    return TRUE;
++}
++
++staticfn boolean
++rh_keys(int act, int dx, int dy, char *k)
++{
++    struct obj *otmp;
++
++    dx = sgn(dx), dy = sgn(dy);
++    switch (act) {
++    case MCMD_OPEN_DOOR:
++        return rh_cmd(k, doopen) && rh_dir(k, dx, dy);
++    case MCMD_LOCK_DOOR:
++        if (!(otmp = carrying(SKELETON_KEY)) && !(otmp = carrying(LOCK_PICK))
++            && !(otmp = carrying(CREDIT_CARD)))
++            return FALSE;
++        if (!rh_cmd(k, doapply))
++            return FALSE;
++        rh_ch(k, otmp->invlet);
++        if (!rh_dir(k, dx, dy))
++            return FALSE;
++        rh_ch(k, 'y');
++        return TRUE;
++    case MCMD_UNTRAP_DOOR:
++    case MCMD_UNTRAP_TRAP:
++        return rh_cmd(k, dountrap) && rh_dir(k, dx, dy);
++    case MCMD_UNTRAP_HERE:
++        return rh_cmd(k, dountrap) && rh_dir(k, 0, 0);
++    case MCMD_KICK_DOOR:
++        return rh_cmd(k, dokick) && rh_dir(k, dx, dy);
++    case MCMD_CLOSE_DOOR:
++        return rh_cmd(k, doclose) && rh_dir(k, dx, dy);
++    case MCMD_SEARCH:
++        return rh_cmd(k, dosearch);
++    case MCMD_LOOK_TRAP:
++        return rh_cmd(k, doidtrap) && rh_dir(k, dx, dy);
++    case MCMD_MOVE_DIR:
++    case MCMD_ATTACK_NEXT2U:
++        return rh_dir(k, dx, dy);
++    case MCMD_RIDE:
++        return rh_cmd(k, doride) && rh_dir(k, dx, dy);
++    case MCMD_REMOVE_SADDLE:
++        if (!rh_cmd(k, do_reqmenu) || !rh_cmd(k, doloot) || !rh_dir(k, dx, dy))
++            return FALSE;
++        rh_ch(k, 'y');
++        return TRUE;
++    case MCMD_APPLY_SADDLE:
++        if (!(otmp = carrying(SADDLE)) || !rh_cmd(k, doapply))
++            return FALSE;
++        rh_ch(k, otmp->invlet);
++        return rh_dir(k, dx, dy);
++    case MCMD_TALK:
++        return rh_cmd(k, dotalk) && rh_dir(k, dx, dy);
++    case MCMD_NAME: /* name a monster: pick it with the cursor, then type */
++        if (!rh_cmd(k, docallcmd))
++            return FALSE;
++        rh_ch(k, 'm');
++        if (!rh_dir(k, dx, dy))
++            return FALSE;
++        rh_ch(k, '.');
++        return TRUE;
++    case MCMD_QUAFF:
++        if (!rh_cmd(k, dodrink))
++            return FALSE;
++        rh_ch(k, 'y');
++        return TRUE;
++    case MCMD_DIP: /* which item is the player's to say */
++        return rh_cmd(k, dodip);
++    case MCMD_SIT:
++        return rh_cmd(k, dosit);
++    case MCMD_UP:
++        return rh_cmd(k, doup);
++    case MCMD_DOWN:
++        return rh_cmd(k, dodown);
++    case MCMD_DISMOUNT:
++        return rh_cmd(k, doride);
++    case MCMD_PICKUP:
++        return rh_cmd(k, dopickup);
++    case MCMD_LOOT:
++        return rh_cmd(k, doloot);
++    case MCMD_TIP:
++        if (!rh_cmd(k, dotip))
++            return FALSE;
++        rh_ch(k, 'y');
++        return TRUE;
++    case MCMD_EAT:
++        if (!rh_cmd(k, doeat))
++            return FALSE;
++        rh_ch(k, 'y');
++        return TRUE;
++    case MCMD_DROP:
++        return rh_cmd(k, dodrop);
++    case MCMD_INVENTORY:
++        return rh_cmd(k, ddoinv);
++    case MCMD_REST:
++        return rh_cmd(k, donull);
++    case MCMD_LOOK_HERE:
++        return rh_cmd(k, dolook);
++    case MCMD_OFFER:
++        return rh_cmd(k, dosacrifice);
++    case MCMD_CAST_SPELL:
++        return rh_cmd(k, docast);
++    default: /* travel, throw, look at: not here */
++        return FALSE;
++    }
++}
++
++staticfn void
++rh_entry(int act, const char *txt)
++{
++    char keys[BUFSZ], rec[BUFSZ * 2], probe[BUFSZ + 4];
++    int n;
++
++    Snprintf(probe, sizeof probe, "\x1f%s\x1f", txt);
++    if (strstr(rh_out, probe)) /* asked twice (both clicks): once is enough */
++        return;
++    keys[0] = '\0';
++    if (!rh_keys(act, rh_dx, rh_dy, keys) || !*keys)
++        return;
++    Snprintf(rec, sizeof rec, "%d\x1f%s\x1f%s\x1e", act, txt, keys);
++    n = (int) strlen(rec);
++    if (rh_len + n >= rh_cap)
++        return;
++    Strcpy(rh_out + rh_len, rec);
++    rh_len += n;
++}
++
++const char *
++sdnethack_cmdmenu_text(int x, int y)
++{
++    static char out[4096];
++    int act = MCMD_NOTHING;
++
++    out[0] = '\0';
++    if (!program_state.in_moveloop || !iflags.in_parse || gm.multi
++        || !isok(x, y))
++        return out;
++    rh_out = out, rh_len = 0, rh_cap = (int) sizeof out;
++    rh_dx = x - u.ux, rh_dy = y - u.uy;
++    rh_collecting = TRUE;
++    if (u_at(x, y)) {
++        (void) there_cmd_menu_self(WIN_ERR, x, y, &act);
++    } else if (next2u(x, y)) {
++        (void) there_cmd_menu_next2u(WIN_ERR, x, y, CLICK_1, &act);
++        (void) there_cmd_menu_next2u(WIN_ERR, x, y, CLICK_2, &act);
++    }
++    rh_collecting = FALSE;
++    return out;
++}
++#endif /* __EMSCRIPTEN__ */
++
+ staticfn char
+ here_cmd_menu(void)
+ {
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 82d1e3804..c4cca91b6 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -997,6 +997,28 @@ sdnethack_dname(void)
+     return svd.dungeons[u.uz.dnum].dname;
+ }
+ 
++/* what can be done at <x,y> (the hero's square or one next to it), as
++   #therecmdmenu would offer it, with the keys that do each thing: see
++   sdnethack_cmdmenu_text() in cmd.c */
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_cmdmenu(int x, int y);
++
++const char *
++sdnethack_cmdmenu(int x, int y)
++{
++    return sdnethack_cmdmenu_text(x, y);
++}
++
++/* what the game is reading input for: 3 while getdir() asks "In what direction?"
++   (it sets this before its yn_function), so the page can offer the eight
++   directions on the map; 1 for a command, 2 for a position, 0 otherwise */
++EMSCRIPTEN_KEEPALIVE int sdnethack_input_state(void);
++
++int
++sdnethack_input_state(void)
++{
++    return (int) program_state.input_state;
++}
++
+ /* the monsters the map is showing, as (x | y << 8, m_id) pairs */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_mons(int *buf, int max);
+ 

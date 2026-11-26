@@ -1,0 +1,40 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index dce7b2386..82d1e3804 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1504,3 +1504,35 @@ EM_JS(void, create_global, (char *name_str, void *ptr, char *type_str), {
+ #endif
+ 
+ /*libnhmain.c*/
++
++/* sdnethack: what the hero remembers lying under each monster (and under the hero) the map shows.
++   NetHack maps a square "under the monster" before drawing the monster (newsym), so this is the
++   hero's own map memory; a terminal just can't draw two things in one square.  Per entry: x, y,
++   the remembered glyph, its symbol index, colour, glyph flags and terminal character. */
++EMSCRIPTEN_KEEPALIVE int sdnethack_under(int *buf, int max);
++
++int
++sdnethack_under(int *buf, int max)
++{
++    int n = 0;
++    coordxy x, y;
++
++    if (!program_state.in_moveloop)
++        return 0;
++    for (y = 0; y < ROWNO; y++)
++        for (x = 1; x < COLNO && n < max; x++) {
++            int shown = gg.gbuf[y][x].glyphinfo.glyph, mem = levl[x][y].glyph, *b;
++            glyph_info gi;
++
++            if (!glyph_is_monster(shown) && !u_at(x, y))
++                continue;
++            if (!glyph_is_object(mem))
++                continue;
++            map_glyphinfo(x, y, mem, 0, &gi);
++            b = buf + 7 * n++;
++            b[0] = x, b[1] = y, b[2] = mem;
++            b[3] = gi.gm.sym.symidx, b[4] = gi.gm.sym.color, b[5] = (int) gi.gm.glyphflags;
++            b[6] = gi.ttychar;
++        }
++    return n;
++}

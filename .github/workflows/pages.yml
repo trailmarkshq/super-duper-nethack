@@ -1,0 +1,72 @@
+# Build the browser version and publish it on GitHub Pages.
+# Runs on a version tag (v0.0.1, ...) or by hand from the Actions tab.
+name: Pages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  EMSDK_VERSION: "7.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+
+      - name: Emscripten SDK ${{ env.EMSDK_VERSION }}
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Third-party files (three.js, fonts)
+        working-directory: game
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci
+
+      - name: Build NetHack to WebAssembly
+        run: EMSDK_DIR="$RUNNER_TEMP/emsdk" sh game/scripts/build.sh
+
+      - name: Assemble the site
+        run: |
+          mkdir -p site/licenses
+          cp game/web/index.html game/web/text.html game/web/*.js game/web/nethack.wasm site/
+          cp -R game/web/vendor site/vendor
+          cp LICENSE site/licenses/LICENSE.txt
+          cp game/licenses/*.txt site/licenses/
+          cp game/web/vendor/LICENSE-* game/web/vendor/OFL-* site/licenses/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super-duper NetHack line-up</title>
+<style>
+  :root { --bg: #0b0a09; --fg: #cfc8ba; --dim: #7d776c; --line: #2a2723; --hi: #efd54e; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center; background: linear-gradient(#0b0a09ee, #0b0a0900); z-index: 2; }
+  #bar button { background: none; border: 1px solid var(--line); color: var(--dim); font: inherit; padding: 2px 8px; cursor: pointer; border-radius: 3px; }
+  #bar button.on { color: var(--hi); border-color: var(--hi); }
+  #bar label { color: var(--dim); margin-left: 8px; cursor: pointer; user-select: none; }
+  #bar select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; border-radius: 3px; }
+  #bar .sep { width: 1px; height: 16px; background: var(--line); margin: 0 6px; }
+  #title { color: var(--fg); margin-right: 10px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+  .lab { position: absolute; transform: translate(-50%, 0); white-space: nowrap; font-size: 10px; color: var(--dim); text-align: center; text-shadow: 0 0 3px #000, 0 0 3px #000; line-height: 1.25; }
+  .lab b { font-weight: normal; font-size: 12px; }
+  .noname .lab span { display: none; }
+  .sil .lab { color: #2a2723; text-shadow: none; }
+  #foot { position: fixed; left: 12px; right: 12px; bottom: 8px; color: var(--dim); z-index: 2; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="title">line-up</span></div>
+<div id="labels"></div>
+<div id="foot">one square apart, at the game's camera, lens and pixel size · the lamp follows the pointer · wheel to zoom, drag to move · each body is what the 3D view builds</div>
+<script src="vendor/three.min.js"></script>
+<script type="module">
+import { MONS } from "./symnames.js";
+import { mkFigure, planOf, idleBody, BODY } from "./bodies.js";
+import { restBeast } from "./beasts.js";
+import { parseGear, heroIdle, weaponKind } from "./gear.js";
+import { heroStreaks, setAlignment } from "./roles.js";
+const WHO_OF = { Archeologist: ["dwarf", "male", "Bodil"], Barbarian: ["orc", "female", "Grisha"], Caveman: ["gnome", "male", "Ugg"], Healer: ["gnome", "female", "Mira"], Knight: ["human", "male", "Aldric"], Monk: ["human", "female", "Lin"], Priest: ["elf", "female", "Aerin"], Ranger: ["elf", "male", "Tamsin"], Rogue: ["orc", "male", "Snag"], Samurai: ["human", "male", "Kenji"], Tourist: ["human", "female", "Doris"], Valkyrie: ["dwarf", "female", "Sigrid"], Wizard: ["gnome", "male", "Fizzwick"] };   // a mix of races and sexes, to see them side by side
+const ALIGN_OF = { Archeologist: "Lawful", Barbarian: "Chaotic", Caveman: "Lawful", Healer: "Neutral", Knight: "Lawful", Monk: "Lawful", Priest: "Lawful", Ranger: "Chaotic", Rogue: "Chaotic", Samurai: "Lawful", Tourist: "Neutral", Valkyrie: "Lawful", Wizard: "Neutral" };   // a typical alignment each, so all three eye colours show
+import { monMotion, motionForKind, poseAt, durOf, accentBody, poseHero, unposeHero, whipAt } from "./motions.js";
+
+const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d",
+  "#a8a69d", "#e8862e", "#82dd6f", "#efd54e", "#7b95ff", "#e07ce8", "#7fe0e2", "#f1efe6"];
+
+// who stands in the line: [name, class letter] as NetHack has them
+const CASTS = {
+  early: [["newt", ":"], ["jackal", "d"], ["sewer rat", "r"], ["grid bug", "x"], ["kobold", "k"], ["gnome", "G"], ["gnome lord", "G"], ["dwarf", "h"],
+    ["hill orc", "o"], ["giant bat", "B"], ["floating eye", "e"], ["acid blob", "b"], ["lichen", "F"], ["garter snake", "S"], ["homunculus", "i"]],
+  middle: [["giant ant", "a"], ["soldier ant", "a"], ["cave spider", "s"], ["werewolf", "@"], ["soldier", "@"], ["leprechaun", "l"], ["water nymph", "n"],
+    ["gnome king", "G"], ["wolf", "d"], ["rothe", "q"], ["cockatrice", "c"], ["owlbear", "Y"], ["dwarf zombie", "Z"], ["giant beetle", "a"], ["pony", "u"]],
+  humanoids: [["gnome", "G"], ["gnome lord", "G"], ["dwarf", "h"], ["kobold", "k"], ["hill orc", "o"], ["hobbit", "h"], ["soldier", "@"], ["leprechaun", "l"],
+    ["mind flayer", "h"], ["lich", "L"], ["troll", "T"], ["ogre", "O"], ["wraith", "W"], ["owlbear", "Y"], ["skeleton", "Z"], ["gnome zombie", "Z"]],
+  beasts: [["pony", "u"], ["horse", "u"], ["warhorse", "u"], ["white unicorn", "u"], ["forest centaur", "C"], ["ki-rin", "A"], ["jackal", "d"], ["coyote", "d"],
+    ["little dog", "d"], ["dog", "d"], ["large dog", "d"], ["fox", "d"], ["dingo", "d"], ["wolf", "d"], ["winter wolf", "d"], ["warg", "d"], ["hell hound", "d"], ["rothe", "q"], ["mastodon", "q"]],
+  hulks: [["troll", "T"], ["rock troll", "T"], ["ape", "Y"], ["yeti", "Y"], ["owlbear", "Y"], ["ogre", "O"], ["hill giant", "H"], ["umber hulk", "U"],
+    ["human mummy", "M"], ["gnome mummy", "M"], ["human zombie", "Z"], ["ghoul", "Z"], ["gargoyle", "g"], ["winged gargoyle", "g"], ["gremlin", "g"], ["iron golem", "'"]],
+  shop: [["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"],
+    ["watchman", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["Croesus", "@"]],
+  late: [["troll", "T"], ["forest centaur", "C"], ["hill giant", "H"], ["minotaur", "H"], ["red dragon", "D"], ["lich", "L"], ["vampire lord", "V"],
+    ["mind flayer", "h"], ["xorn", "X"], ["umber hulk", "U"], ["black pudding", "P"], ["skeleton", "Z"], ["purple worm", "w"], ["ettin", "H"]],
+};
+const W = (s) => s + " (weapon in right hand)", W2 = (s) => s + " (weapon in hands)", A = (s) => s + " (being worn)", Q = (s) => s + " (in quiver)";
+const HEROES = {
+  Valkyrie: [W("a +1 long sword"), A("an uncursed +3 small shield")],
+  Wizard: [W2("a blessed +1 quarterstaff"), A("an uncursed +0 cloak of magic resistance")],
+  Samurai: [W("a +0 katana"), A("an uncursed +0 splint mail"), Q("40 +0 ya")],
+  Priest: [W("a blessed +1 mace"), A("a blessed +0 robe")],
+  Monk: [A("an uncursed +2 pair of leather gloves"), A("an uncursed +1 robe")],
+  Knight: [W("a blessed +1 long sword"), A("an uncursed +1 ring mail"), A("an uncursed +0 helmet"), A("an uncursed +0 small shield")],
+  Archeologist: [W("a +2 bullwhip"), A("an uncursed +0 leather jacket"), A("an uncursed +0 fedora"), "a +2 pick-axe (alternate weapon; not wielded)"],
+  Barbarian: [W2("a +0 two-handed sword"), A("an uncursed +0 ring mail")],
+  "Barbarian (axe)": [W2("a +0 battle-axe"), A("an uncursed +0 ring mail")],
+  "Hero with an axe": [W("a +0 axe"), A("an uncursed +0 leather armor")],
+  Rogue: [W("a +0 short sword"), A("an uncursed +1 leather armor"), Q("8 +0 daggers")],
+  Tourist: [A("an uncursed +2 Hawaiian shirt"), Q("21 +2 darts"), "an uncursed expensive camera (0:42)"],
+  Caveman: [W("a +1 club"), A("an uncursed +0 leather armor")],
+  Healer: [W("a +0 scalpel"), A("an uncursed +1 pair of leather gloves"), "an uncursed stethoscope"],
+  Ranger: [W("a +1 dagger"), A("a +2 cloak of displacement"), Q("50 +2 arrows"), "a +1 bow (alternate weapon; not wielded)"],
+};
+const PETS = { kitten: ["kitten", "f"], "little dog": ["little dog", "d"], pony: ["pony", "u"] };
+const monIndex = (name, ch) => MONS.findIndex((m) => m[0] === name && m[1] === ch);
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
+// the game's camera: a 50 mm lens, looking down at 54°
+const cam = new THREE.PerspectiveCamera(2 * Math.atan(12 / 50) * 180 / Math.PI, 1, .5, 200);
+const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+const ctx = { C, dissolve: (m) => m };
+
+const floorMat = new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }), floorSil = new THREE.MeshBasicMaterial({ color: C("#a39d92") });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), floorMat);
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(60, 60); grid.position.set(.5, .002, .5);   // the squares: one per figure, figures in their middles
+grid.material.color.copy(C("#000000")); grid.material.vertexColors = false; grid.material.transparent = true; grid.material.opacity = .28; scene.add(grid);
+const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); scene.add(lamp);
+const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
+const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
+const black = new THREE.MeshBasicMaterial({ color: 0x000000 });
+
+const bar = document.getElementById("bar"), labels = document.getElementById("labels");
+const S = { cast: "early", hero: "Valkyrie", pet: "kitten", style: "dark", quad: "beast", shade: true, turn: 0, timing: "smooth", walk: false, strike: false, rest: "0", lit: true, sil: false, names: true };
+const btn = (text, on) => { const b = document.createElement("button"); b.textContent = text; b.onclick = on; bar.appendChild(b); return b; };
+const sel = (label, opts, key) => { const l = document.createElement("label"); const s = document.createElement("select");
+  for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; s.appendChild(o); }
+  s.value = String(S[key]); s.onchange = () => { S[key] = key === "turn" ? +s.value : s.value; if (key !== "timing" && key !== "turn") build(); }; l.append(label + " ", s); bar.appendChild(l); };
+const chk = (text, key, fn) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = S[key];
+  c.onchange = () => { S[key] = c.checked; fn && fn(); }; l.append(c, " " + text); bar.appendChild(l); };
+const zoomBtns = [["game zoom", 1], ["closer", .66], ["close", .3]].map(([t, z]) => { const b = btn(t, () => { view.zoom = z; zoomBtns.forEach((o) => o.classList.toggle("on", o === b)); }); b.dataset.z = z; return b; });
+bar.appendChild(Object.assign(document.createElement("span"), { className: "sep" }));
+const castBtns = Object.keys(CASTS).map((k) => { const b = btn(k, () => { S.cast = k; build(); }); b.dataset.k = k; return b; });
+bar.appendChild(Object.assign(document.createElement("span"), { className: "sep" }));
+sel("hero", Object.keys(HEROES).map((k) => [k, k]), "hero");
+sel("pet", Object.keys(PETS).map((k) => [k, k]), "pet");
+sel("humanoids", [["dark", "dark"], ["current", "earlier"]], "style");
+sel("four legs", [["beast", "jointed"], ["old", "earlier"]], "quad");
+chk("ground shade", "shade", () => build());
+sel("timing", [["smooth", "all smooth"], ["game", "hostiles stop-motion"], ["stop", "all stop-motion"]], "timing");
+sel("resting", [["0", "no"], ["1", "sitting"], ["2", "lying"]], "rest");
+sel("facing", [["0", "toward you"], ["1.5708", "side on"], ["0.7854", "three-quarter"]], "turn");
+chk("walking", "walk"); chk("attacking", "strike"); chk("lit room", "lit");
+chk("silhouettes", "sil", () => applySil()); chk("names", "names", () => document.body.classList.toggle("noname", !S.names));
+
+let ents = [];
+function addFig(type, eyeCol, o, scale, x, z, label, kind) {
+  const f = mkFigure(ctx, type, eyeCol, o);
+  if (scale !== 1) f.inner.scale.multiplyScalar(scale);
+  f.group.rotation.order = "YXZ"; f.group.position.set(x, 0, z); scene.add(f.group);
+  f.group.traverse((m) => { if (m.isMesh) { m.userData.orig = m.material; if (m.castShadow !== false) m.castShadow = !m.material.transparent; } });
+  const lab = document.createElement("div"); lab.className = "lab"; lab.innerHTML = label; labels.appendChild(lab);
+  const e = Object.assign(f, { type, kind, phase: Math.random() * 10, anim: null, lab, x, z, dx: x, dz: z, face: 0, baseScale: scale, seq: [] });
+  ents.push(e); return e;
+}
+function build() {
+  BODY.style = S.style; BODY.quad = S.quad; BODY.shade = S.shade;
+  for (const e of ents) { scene.remove(e.group); e.lab.remove(); }
+  ents = [];
+  castBtns.forEach((b) => b.classList.toggle("on", b.dataset.k === S.cast));
+  // two rows, each starting with the hero (as the game dresses them) and the pet, then the cast in the order you'd meet them
+  const cast = CASTS[S.cast], per = Math.ceil(cast.length / 2), n = per + 2, x0 = -(n - 1) / 2;
+  const gear = parseGear(HEROES[S.hero].map((text) => ({ text }))); gear.role = S.hero.replace(/ \(.*\)$/, ""); if (WHO_OF[gear.role]) [gear.race, gear.gender, gear.name] = WHO_OF[gear.role];
+  const [pn, pc] = PETS[S.pet], pi = monIndex(pn, pc), pm = MONS[pi], pp = planOf(pi, pc);
+  for (let r = 0; r < 2; r++) {
+    const z = r * 3;
+    const h = addFig("player", null, { gear, lamp: true }, 1, x0, z, `<b style="color:${NHC[15]}">@</b><br><span>${S.hero.toLowerCase()}</span>`, "hero");
+    h.parts.bulbMat?.color.copy(C("#ffd08a")); if (ALIGN_OF[S.hero]) setAlignment(h.parts, ALIGN_OF[S.hero]);
+    h.wkind = gear.wep ? weaponKind(gear.wep.n) : null; h.martial = S.hero === "Monk";
+    addFig(pp.type, NHC[pm[4]], pp.o, pp.scale, x0 + 1, z, `<b style="color:${NHC[pm[4]]}">${pc}</b><br><span>${pn} (pet)</span>`, "pet");
+    cast.slice(r * per, r * per + per).forEach(([name, ch], q) => {
+      const i = monIndex(name, ch), m = MONS[i], pl = planOf(i, ch), col = NHC[m[4]] || NHC[7];
+      const e = addFig(pl.type, col, pl.o?.shop ? Object.assign({}, pl.o, { seed: r * per + q + 1, fem: q % 2 === 1 }) : pl.o, pl.scale, x0 + 2 + q, z, `<b style="color:${col}">${ch.replace("<", "&lt;")}</b><br><span>${name}</span>`, "hostile");
+      let at0 = 0; for (const a of m[5] || []) { const mo = monMotion(a); e.seq.push({ mo, t0: at0 }); at0 += durOf(mo) * .62; }
+    });
+  }
+  view.tx = 0; view.tz = 1.5; lamp.position.set(0, 1.1, 2.3);
+  applySil();
+}
+function applySil() {
+  document.body.classList.toggle("sil", S.sil);
+  for (const e of ents) e.group.traverse((m) => { if (m.isMesh) { m.material = S.sil ? black : m.userData.orig; m.castShadow = !S.sil && m.userData.orig.transparent !== true; } });
+  floor.material = S.sil ? floorSil : floorMat; grid.visible = !S.sil;
+}
+
+// the camera, as the game places it at its default zoom (about 17 squares across)
+const view = { zoom: .66, tx: 0, tz: 1.5 };
+const TILT = 54 * Math.PI / 180;
+function placeCam() {
+  const tanh = Math.tan(cam.fov * Math.PI / 360), asp = cam.aspect;
+  const base = Math.max(10 * Math.sin(TILT) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
+  const d = base * view.zoom;
+  cam.position.set(view.tx, d * Math.sin(TILT), view.tz + d * Math.cos(TILT)); cam.lookAt(view.tx, .25, view.tz);
+}
+addEventListener("wheel", (ev) => { ev.preventDefault(); view.zoom = Math.min(1.6, Math.max(.15, view.zoom * Math.exp(ev.deltaY * .0015))); }, { passive: false });
+let drag = null;
+addEventListener("pointerdown", (ev) => { if (ev.target.closest("#bar")) return; drag = { x: ev.clientX, y: ev.clientY, tx: view.tx, tz: view.tz }; });
+addEventListener("pointerup", () => { drag = null; });
+addEventListener("pointermove", (ev) => { if (!drag) return; const k = 17 * view.zoom / innerWidth; view.tx = drag.tx - (ev.clientX - drag.x) * k; view.tz = drag.tz - (ev.clientY - drag.y) * k; });
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+addEventListener("pointermove", (ev) => {
+  ndc.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, cam);
+  if (ray.ray.intersectPlane(plane, hit)) lamp.position.set(hit.x, 1.1, hit.z + .5);
+});
+
+// the game's pixel size (look.px) and its upscale
+let rt;
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ toneMapped: false }));
+const post = new THREE.Scene(); post.add(quad); const pcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function resize() {
+  const PIX = Math.max(2, Math.min(6, Math.round(innerHeight / 270)));
+  renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+  rt?.dispose(); rt = new THREE.WebGLRenderTarget(Math.ceil(innerWidth / PIX), Math.ceil(innerHeight / PIX), { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, encoding: THREE.sRGBEncoding });
+  quad.material.map = rt.texture; quad.material.needsUpdate = true;
+  cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const sm = (k) => k * k * (3 - 2 * k), hq = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+const v = new THREE.Vector3(), t0 = performance.now();
+function frame() { requestAnimationFrame(frame); try { draw(); } catch (err) { if (!frame.err) console.error(frame.err = err); } }
+function draw() {
+  const t = (performance.now() - t0) / 1000;
+  placeCam();
+  room.intensity = S.lit && !S.sil ? 1.3 : 0; amb.intensity = S.lit ? .05 : .12;
+  ents.forEach((e, q) => {
+    const stop = S.timing === "stop" || (S.timing === "game" && e.kind === "hostile");
+    const tq = stop ? Math.floor(t * 9) / 9 : t;
+    // walking: a square towards you, a pause, a square back, a pause; with the game's step times
+    if (S.walk === "spot") { e.anim = {}; e.dz = e.z; e.dx = e.x; e.hop = 0; e.face += (S.turn - e.face) * .2; }   // walking on the spot, to study a gait (lineup.S.walk = "spot")
+    else if (S.walk) {
+      const per = 2.4, u = ((t - q * .09) % per + per) % per, out = u < per / 2, dur = e.kind === "hero" ? .13 : e.kind === "pet" ? .17 : .3;
+      const k0 = (out ? u : u - per / 2) / dur;
+      e.anim = k0 < 1 ? {} : null;
+      let k = Math.min(1, k0), jx = 0, jz = 0;
+      if (stop && k < 1) { const st = Math.floor(k * 4); k = st / 4; jx = (hq(e.phase * 31 + st + q) - .5) * .05; jz = (hq(e.phase * 17 + st + q) - .5) * .05; }
+      const s = sm(k), from = out ? 0 : 1, to = out ? 1 : 0;
+      e.dz = e.z + from + (to - from) * s + jz; e.dx = e.x + jx; e.hop = k < 1 ? Math.sin(Math.PI * k) * .07 : 0;
+      const ft = out ? 0 : Math.PI; e.face += (Math.atan2(Math.sin(ft - e.face), Math.cos(ft - e.face))) * (stop ? (Math.floor(t * 9) !== e.lastTick ? .5 : 0) : .2);
+      e.lastTick = Math.floor(t * 9);
+    } else { e.anim = null; e.dz = e.z; e.dx = e.x; e.hop = 0; e.face += (S.turn - e.face) * .2; }
+    if (e.kind === "hero") heroIdle(e, t); else idleBody(e, tq, t);
+    if (e.kind !== "hero" && e.parts.kind === "quad" && +S.rest) { e.restK = (e.restK || 0) + (+S.rest - (e.restK || 0)) * .06; restBeast(e, Math.min(1, e.restK), Math.max(0, e.restK - 1)); }
+    // attacking: its blows in turn, every couple of seconds
+    let fwd = 0, up = 0, lean = 0, roll = 0, sq = 0, side = 0;
+    e.pose = null; e.lunge = null;
+    if (S.strike) {
+      const per = 2, u0 = ((t - q * .07) % per + per) % per;
+      if (e.kind === "hero") {
+        const n = Math.floor((t - q * .07) / per);
+        if (!e.swing || e.swing.n !== n) { const mo = motionForKind(e.wkind, e.martial); e.swing = { n, mo, side: mo === "punch" && e.parts.hangs?.[1] ? n % 2 : 0 }; }
+        let u = u0; if (stop) u = Math.floor(u * 12) / 12;
+        if (u < durOf(e.swing.mo)) { const p = poseAt(e.swing.mo, u); poseHero(e, p, e.swing.side); e.posed = true; fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; }
+        else if (e.posed) { unposeHero(e); e.posed = false; }
+      } else e.seq.forEach((s, n) => {
+        let u = u0 - s.t0; if (u < 0 || u >= durOf(s.mo)) return;
+        if (stop) u = Math.floor(u * 12) / 12;
+        const p = e.pose = poseAt(s.mo, u); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
+        e.lunge = { motion: s.mo, side: n };
+      });
+    } else if (e.posed) { unposeHero(e); e.posed = false; }
+    const ry = e.face;
+    e.group.rotation.y = ry;
+    e.group.position.set(e.dx + Math.sin(ry) * fwd + Math.cos(ry) * side, e.hop + up, e.dz + Math.cos(ry) * fwd - Math.sin(ry) * side);
+    e.group.rotation.x = lean; e.group.rotation.z = roll;
+    const b = e.kind === "hero" ? 1 : 1; e.group.scale.set(b * (1 + sq * .5), b * (1 - sq), b * (1 + sq * .5));
+    if (e.parts.lash) { const f = new THREE.Vector3(Math.sin(e.face), 0, Math.cos(e.face)), su = S.strike && e.swing ? ((t - q * .07) % 2 + 2) % 2 : -1;
+      e.parts.lash.update(t, S.strike && e.swing ? whipAt(e.swing.mo, su, f) : null, 0, f); }
+    if (e.kind === "hero") heroStreaks(e, t);
+    if (e.kind !== "hero" && (e.pose || e.accents)) accentBody(e);
+    v.set(e.x, 0, e.z + .55).project(cam);
+    e.lab.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.lab.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
+  });
+  renderer.setRenderTarget(rt); renderer.render(scene, cam);
+  renderer.setRenderTarget(null); renderer.render(post, pcam);
+}
+window.lineup = { S, view, build, ents: () => ents };
+const qs = new URLSearchParams(location.search); if (CASTS[qs.get("c")]) S.cast = qs.get("c");
+build();
+zoomBtns[1].classList.add("on");
+frame();
+</script>
+</body>
+</html>

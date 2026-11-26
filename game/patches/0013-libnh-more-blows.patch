@@ -1,0 +1,94 @@
+diff --git a/src/muse.c b/src/muse.c
+index 1a8e6ea0c..f8d6aef25 100644
+--- a/src/muse.c
++++ b/src/muse.c
+@@ -1613,11 +1613,13 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
+                 monstseesu(M_SEEN_MAGR); /* monsters notice hero resisting */
+                 shieldeff(u.ux, u.uy);
+                 Soundeffect(se_boing, 40);
++                SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, &gy.youmonst);
+                 pline("Boing!");
+                 learnit = TRUE;
+             } else if (rnd(20) < 10 + u.uac &&
+                        !(gb.buzzer && !gb.buzzer->mwandexp)) {
+                 monstunseesu(M_SEEN_MAGR); /* mons see hero not resisting */
++                SDNETHACK_EVENT(RH_EV_SHOT, (struct monst *) 0, &gy.youmonst);
+                 pline_The("wand hits you!");
+                 tmp = d(2, 12);
+                 if (Half_spell_damage)
+@@ -1625,6 +1627,7 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
+                 losehp(tmp, "wand", KILLED_BY_AN);
+                 learnit = TRUE;
+             } else {
++                SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, &gy.youmonst);
+                 pline_The("wand misses you.");
+             }
+             stop_occupation();
+@@ -1632,14 +1635,17 @@ mbhitm(struct monst *mtmp, struct obj *otmp)
+         } else if (resists_magm(mtmp)) {
+             shieldeff(mtmp->mx, mtmp->my);
+             Soundeffect(se_boing, 40);
++            SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, mtmp);
+             pline("Boing!");
+             learnit = TRUE;
+         } else if (rnd(20) < 10 + find_mac(mtmp)) {
+             tmp = d(2, 12);
++            SDNETHACK_EVENT(RH_EV_SHOT, (struct monst *) 0, mtmp);
+             hit("wand", mtmp, exclam(tmp));
+             (void) resist(mtmp, otmp->oclass, tmp, TELL);
+             learnit = TRUE;
+         } else {
++            SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, mtmp);
+             miss("wand", mtmp);
+         }
+         /* need to see the wand being zapped and also the spot where the
+diff --git a/src/uhitm.c b/src/uhitm.c
+index 72ccc2e5b..870b5956d 100644
+--- a/src/uhitm.c
++++ b/src/uhitm.c
+@@ -5574,6 +5574,8 @@ hmonas(struct monst *mon)
+             mon_maybe_unparalyze(mon);
+             dieroll = rnd(20);
+             dhit = (tmp > dieroll || u.uswallow);
++            SDNETHACK_ATTACK(dhit ? RH_EV_HIT : RH_EV_MISS, &gy.youmonst, mon,
++                          mattk, (struct obj *) 0);
+             if (dhit) {
+                 int compat, specialdmg;
+                 long silverhit = 0L;
+@@ -5695,6 +5697,8 @@ hmonas(struct monst *mon)
+             /* automatic if prev two attacks succeed, or if
+                already grabbed in a previous attack */
+             dhit = 1;
++            SDNETHACK_ATTACK(RH_EV_HIT, &gy.youmonst, mon, mattk,
++                          (struct obj *) 0);
+             wakeup(mon, TRUE);
+             /* choking hug/throttling grab uses hands (gloves or rings);
+                normal hug uses outermost of cloak/suit/shirt */
+diff --git a/src/zap.c b/src/zap.c
+index 28687a2c6..1b8da316e 100644
+--- a/src/zap.c
++++ b/src/zap.c
+@@ -197,6 +197,7 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+             if (disguised_mimic && !disguised_as_mon(mtmp))
+                 seemimic(mtmp);
+             shieldeff(mtmp->mx, mtmp->my);
++            SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, mtmp);
+             pline("Boing!");
+             /* 5.0: used to 'break' to avoid setting learn_it here */
+         } else if (u.uswallow || rnd(20) < 10 + find_mac(mtmp)) {
+@@ -207,11 +208,14 @@ bhitm(struct monst *mtmp, struct obj *otmp)
+                 dmg *= 2;
+             if (otyp == SPE_FORCE_BOLT)
+                 dmg = spell_damage_bonus(dmg);
++            SDNETHACK_EVENT(RH_EV_SHOT, (struct monst *) 0, mtmp);
+             hit(zap_type_text, mtmp, exclam(dmg));
+             (void) resist(mtmp, otmp->oclass, dmg, TELL);
+         } else {
+-            if (!disguised_mimic)
++            if (!disguised_mimic) {
++                SDNETHACK_EVENT(RH_EV_SHOT_MISS, (struct monst *) 0, mtmp);
+                 miss(zap_type_text, mtmp);
++            }
+             learn_it = FALSE;
+         }
+         break;

@@ -1,0 +1,193 @@
+diff --git a/include/extern.h b/include/extern.h
+index bef79e73f..97046e0ed 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4049,6 +4049,13 @@ extern void free_nhuuid(void);
+ #define RH_EV_FLY_STEP 7
+ #define RH_EV_FLY_CHANGE 8
+ #define RH_EV_FLY_END 9
++#define RH_EV_CAST 10     /* a spell is cast: by a monster, or the hero (patch 0017) */
++#define RH_EV_MAGIC 11    /* a magical trap goes off under someone (patch 0017) */
++#define RH_CAST_FIZZLE 0  /* "the air crackles": a fumbled spell */
++#define RH_CAST_CURSE 1   /* points and curses: no magic at all */
++#define RH_CAST_ASTRAY 2  /* cast at thin air or a displaced image */
++#define RH_CAST_SELF 3    /* an undirected spell: on itself, or around it */
++#define RH_CAST_AT 4      /* cast at its target */
+ #ifdef __EMSCRIPTEN__
+ extern void sdnethack_event(int, struct monst *, struct monst *);
+ extern void sdnethack_fly(int, coordxy, coordxy, int, int);
+@@ -4056,12 +4063,18 @@ extern void sdnethack_attack(int, struct monst *, struct monst *,
+                           const struct attack *, struct obj *);
+ #define SDNETHACK_EVENT(t, a, d) sdnethack_event((t), (a), (d))
+ #define SDNETHACK_ATTACK(t, a, d, k, w) sdnethack_attack((t), (a), (d), (k), (w))
++extern void sdnethack_cast(struct monst *, int);
++extern void sdnethack_magic(struct monst *, struct trap *);
++#define SDNETHACK_CAST(m, o) sdnethack_cast((m), (o))
++#define SDNETHACK_MAGIC(m, t) sdnethack_magic((m), (t))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ #define SDNETHACK_FLY(t, x, y, g, s) sdnethack_fly((t), (x), (y), (g), (s))
+ #else
+ #define SDNETHACK_EVENT(t, a, d) do { } while (0)
+ #define SDNETHACK_ATTACK(t, a, d, k, w) do { } while (0)
++#define SDNETHACK_CAST(m, o) do { } while (0)
++#define SDNETHACK_MAGIC(m, t) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+ #endif
+ 
+diff --git a/src/mcastu.c b/src/mcastu.c
+index 655a3826e..b3ad27983 100644
+--- a/src/mcastu.c
++++ b/src/mcastu.c
+@@ -174,6 +174,7 @@ castmu(
+     /* monster unable to cast spells? */
+     if (mtmp->mcan || mtmp->mspec_used || !ml
+         || m_seenres(mtmp, cvt_adtyp_to_mseenres(mattk->adtyp))) {
++        SDNETHACK_CAST(mtmp, RH_CAST_CURSE);
+         cursetxt(mtmp, is_undirected_spell(spellnum));
+         return M_ATTK_MISS;
+     }
+@@ -197,6 +198,7 @@ castmu(
+      */
+     if (!foundyou && thinks_it_foundyou
+         && !is_undirected_spell(spellnum)) {
++        SDNETHACK_CAST(mtmp, RH_CAST_ASTRAY);
+         pline_mon(mtmp, "%s casts a spell at %s!",
+                  canseemon(mtmp) ? Monnam(mtmp) : "Something",
+                  is_waterwall(mtmp->mux, mtmp->muy) ? "empty water"
+@@ -206,6 +208,7 @@ castmu(
+ 
+     nomul(0);
+     if (rn2(ml * 10) < (mtmp->mconf ? 100 : 20)) { /* fumbled attack */
++        SDNETHACK_CAST(mtmp, RH_CAST_FIZZLE);
+         Soundeffect(se_air_crackles, 60);
+         if (canseemon(mtmp) && !Deaf) {
+             set_msg_xy(mtmp->mx, mtmp->my);
+@@ -213,6 +216,8 @@ castmu(
+         }
+         return M_ATTK_MISS;
+     }
++    SDNETHACK_CAST(mtmp, is_undirected_spell(spellnum) ? RH_CAST_SELF
++                      : foundyou ? RH_CAST_AT : RH_CAST_ASTRAY);
+     if (canspotmon(mtmp) || !is_undirected_spell(spellnum)) {
+         pline_mon(mtmp, "%s casts a spell%s!",
+                  canspotmon(mtmp) ? Monnam(mtmp) : "Something",
+diff --git a/src/mhitm.c b/src/mhitm.c
+index 18873ded2..4be4caa2f 100644
+--- a/src/mhitm.c
++++ b/src/mhitm.c
+@@ -977,6 +977,7 @@ explmm(struct monst *magr, struct monst *mdef, struct attack *mattk)
+     if (magr->mcan)
+         return M_ATTK_MISS;
+ 
++    SDNETHACK_ATTACK(RH_EV_HIT, magr, mdef, mattk, (struct obj *) 0); /* 0017 */
+     if (cansee(magr->mx, magr->my))
+         pline_mon(magr, "%s explodes!", Monnam(magr));
+     else
+diff --git a/src/mhitu.c b/src/mhitu.c
+index ed6e1ae9a..dd61dad43 100644
+--- a/src/mhitu.c
++++ b/src/mhitu.c
+@@ -1604,6 +1604,9 @@ explmu(
+ 
+     tmp = d((int) mattk->damn, (int) mattk->damd);
+     not_affected = defended(mtmp, (int) mattk->adtyp);
++    /* sdnethack (0017): the view swells it and bursts it, before it's gone */
++    SDNETHACK_ATTACK(ufound ? RH_EV_HIT : RH_EV_MISS, mtmp, &gy.youmonst, mattk,
++                  (struct obj *) 0);
+ 
+     if (!ufound) {
+         pline("%s explodes at a spot in %s!",
+diff --git a/src/spell.c b/src/spell.c
+index 247997f43..dbb5198b4 100644
+--- a/src/spell.c
++++ b/src/spell.c
+@@ -1370,6 +1370,7 @@ spelleffects_check(int spell, int *res, int *energy)
+ 
+     chance = percent_success(spell);
+     if (confused || (rnd(100) > chance)) {
++        SDNETHACK_CAST(&gy.youmonst, RH_CAST_FIZZLE);
+         You("fail to cast the spell correctly.");
+         u.uen -= *energy / 2;
+         disp.botl = TRUE;
+@@ -1397,6 +1398,7 @@ spelleffects(int spell_otyp, boolean atme, boolean force)
+     u.uen -= energy;
+     disp.botl = TRUE;
+     exercise(A_WIS, TRUE);
++    SDNETHACK_CAST(&gy.youmonst, RH_CAST_SELF);
+     /* pseudo is a temporary "false" object containing the spell stats */
+     pseudo = mksobj(force ? spell : spellid(spell), FALSE, FALSE);
+     pseudo->blessed = pseudo->cursed = 0;
+diff --git a/src/trap.c b/src/trap.c
+index 1804f7fc8..113907807 100644
+--- a/src/trap.c
++++ b/src/trap.c
+@@ -2939,6 +2939,7 @@ trapeffect_selector(
+     struct trap *trap,
+     unsigned int trflags)
+ {
++    SDNETHACK_MAGIC(mtmp, trap);
+     switch (trap->ttyp) {
+     case ARROW_TRAP:
+         return trapeffect_arrow_trap(mtmp, trap, trflags);
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index afb4ad8a9..04245a2d9 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -945,6 +945,56 @@ sdnethack_attack(int type, struct monst *agr, struct monst *def,
+     rh_ev[n][7] = style;
+ }
+ 
++/*
++ * sdnethack, magic (patch 0017).
++ *
++ * A spell being cast, recorded like a blow from the caster at the hero (the
++ * hero's own spells: at itself), with how it went in the last int
++ * (RH_CAST_*): fumbled ("the air crackles"), no magic (points and curses),
++ * astray, undirected, or at its target.  The caster has to be one the hero
++ * can spot, as for blows.
++ *
++ * And a magical trap (magic, anti-magic, polymorph, teleport, level
++ * teleporter, magic portal) going off under the hero or a monster the hero
++ * can see: no attacker, the victim where the trap is, the trap's type last.
++ * Nothing here changes game state.
++ */
++void
++sdnethack_cast(struct monst *caster, int outcome)
++{
++    int n = rh_ev_n;
++
++    if (!caster || (caster != &gy.youmonst && !canspotmon(caster)))
++        return;
++    sdnethack_event(RH_EV_CAST, caster, &gy.youmonst);
++    if (rh_ev_n != n)
++        rh_ev[n][7] = outcome;
++}
++
++void
++sdnethack_magic(struct monst *mtmp, struct trap *trap)
++{
++    int n = rh_ev_n;
++
++    if (!mtmp || !trap)
++        return;
++    switch (trap->ttyp) {
++    case MAGIC_TRAP: case ANTI_MAGIC: case POLY_TRAP: case TELEP_TRAP:
++    case LEVEL_TELEP: case MAGIC_PORTAL:
++        break;
++    default:
++        return;
++    }
++    if (mtmp != &gy.youmonst && !canseemon(mtmp))
++        return;
++    sdnethack_event(RH_EV_MAGIC, (struct monst *) 0, mtmp);
++    if (rh_ev_n != n) {
++        rh_ev[n][4] = trap->tx; /* where the trap is, before anyone's moved */
++        rh_ev[n][5] = trap->ty;
++        rh_ev[n][7] = trap->ttyp;
++    }
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,

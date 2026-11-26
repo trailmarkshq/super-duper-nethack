@@ -1,0 +1,41 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index b9972b637..e63eaff43 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -798,6 +798,36 @@ free_nhuuid(void)
+     (void) memset(svn.nhuuid, 0, sizeof svn.nhuuid);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++/* sdnethack: read-only access to the extended command table, so the JS window
++   port can offer '#' completion and return the index shim_get_ext_cmd()
++   expects.  Returns NULL / 0 past the end of the list. */
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_extcmd_text(int i);
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_extcmd_desc(int i);
++EMSCRIPTEN_KEEPALIVE unsigned sdnethack_extcmd_flags(int i);
++
++const char *
++sdnethack_extcmd_text(int i)
++{
++    struct ext_func_tab *e = extcmds_getentry(i);
++    return e ? e->ef_txt : (const char *) 0;
++}
++
++const char *
++sdnethack_extcmd_desc(int i)
++{
++    struct ext_func_tab *e = extcmds_getentry(i);
++    return e ? e->ef_desc : (const char *) 0;
++}
++
++unsigned
++sdnethack_extcmd_flags(int i)
++{
++    struct ext_func_tab *e = extcmds_getentry(i);
++    return e ? e->flags : 0U;
++}
++#endif /* __EMSCRIPTEN__ */
++
+ #ifdef __EMSCRIPTEN__
+ /***
+  * Helpers

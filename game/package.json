@@ -1,0 +1,22 @@
+{
+  "name": "super-duper-nethack",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "scripts": {
+    "postinstall": "node scripts/vendor.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "build": "sh scripts/build.sh",
+    "serve": "sh scripts/serve.sh",
+    "desktop": "electron electron/main.cjs",
+    "dist": "node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/im-fell-english": "5.3.0",
+    "electron": "45.5.0",
+    "three": "0.128.0"
+  }
+}

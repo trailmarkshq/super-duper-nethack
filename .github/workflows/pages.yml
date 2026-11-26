@@ -46,7 +46,9 @@ jobs:
         run: npm ci
 
       - name: Build NetHack to WebAssembly
-        run: EMSDK_DIR="$RUNNER_TEMP/emsdk" sh game/scripts/build.sh
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash game/scripts/build.sh
 
       - name: Assemble the site
         run: |

@@ -11,8 +11,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NH="$ROOT/nethack"
 EMSDK_DIR=${EMSDK_DIR:-"$HOME/emsdk"}
 
+# use emcc from PATH if it's there (CI sources emsdk_env.sh itself: Ubuntu's sh can't)
 # shellcheck disable=SC1091
-. "$EMSDK_DIR/emsdk_env.sh" >/dev/null 2>&1
+command -v emcc >/dev/null || . "$EMSDK_DIR/emsdk_env.sh" >/dev/null 2>&1
 command -v emcc >/dev/null || { echo "emcc not found (EMSDK_DIR=$EMSDK_DIR)"; exit 1; }
 
 # Bring the pinned NetHack checkout to "5.0.0 + patches/*.patch".

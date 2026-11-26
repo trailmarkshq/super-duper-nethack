@@ -1,0 +1,64 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 327254947..fcdfd9d7d 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1928,3 +1928,59 @@ sdnethack_under(int *buf, int max)
+         }
+     return n;
+ }
++
++/* sdnethack: the page is going (the tab or window closed, the browser quit).
++   Do what a terminal hangup does: with SAFERHANGUP, hangup() marks it and swaps
++   in the no-op window procs, every question still waiting is answered with ESC,
++   and the main loop then saves the game (end_of_input -> dosave0) and exits.
++   Only during play with something worth saving; anywhere else (the name prompt,
++   role selection, a game already over) there is nothing to save, and it would
++   exit at once, inside this call. Returns 1 when a save is under way. */
++EMSCRIPTEN_KEEPALIVE int sdnethack_hangup(void);
++
++int
++sdnethack_hangup(void)
++{
++    if (!program_state.in_moveloop || !program_state.something_worth_saving
++        || program_state.done_hup || program_state.exiting
++        || program_state.gameover || program_state.saving
++        || In_tutorial(&u.uz))
++        return 0;
++    hangup(0);
++    return 1;
++}
++
++/* sdnethack: who a save file holds, as its header has it: "name-role-race-
++   gend-algn", a tab, then the play mode ('-' normal, 'X' explore, 'D' wizard).
++   Empty when the file isn't a save from this version. Quiet: nothing printed,
++   so the page can call it while a prompt waits. 'file' is relative to the
++   playground, like "save/0Spike". */
++EMSCRIPTEN_KEEPALIVE const char *sdnethack_save_who(const char *file);
++
++const char *
++sdnethack_save_who(const char *file)
++{
++    static char out[PL_NSIZ_PLUS + 4];
++    char was[sizeof gs.SAVEF], who[PL_NSIZ_PLUS];
++    NHFILE *nhfp;
++    unsigned long utd = UTD_QUIETLY | UTD_WITHOUT_WAITSYNCH_PERFILE;
++
++    out[0] = '\0';
++    Strcpy(was, gs.SAVEF);
++    Snprintf(gs.SAVEF, sizeof gs.SAVEF, "%s", file);
++    if ((nhfp = open_savefile()) != 0) {
++        if (nhfp->structlevel)
++            utd |= UTD_CHECKSIZES;
++        if (nhfp->fieldlevel)
++            utd |= UTD_CHECKFIELDCOUNTS | UTD_SKIP_SANITY1;
++        if (uptodate(nhfp, file, utd) == SF_UPTODATE) {
++            (void) memset(who, '\0', sizeof who);
++            get_plname_from_file(nhfp, who, FALSE);
++            Snprintf(out, sizeof out, "%.*s\t%c", PL_NSIZ_PLUS - 1, who,
++                     who[PL_NSIZ_PLUS - 1] ? who[PL_NSIZ_PLUS - 1] : '-');
++        }
++        close_nhfile(nhfp);
++    }
++    Strcpy(gs.SAVEF, was);
++    return out;
++}

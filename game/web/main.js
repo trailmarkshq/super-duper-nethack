@@ -89,19 +89,8 @@ document.querySelector(".invpanel")?.addEventListener("click", (e) => {
   if (e.target.closest(".head")) e.currentTarget.classList.toggle("folded");
 });
 
-// the link to the other view (text.html, or back): another page, so a game in progress that isn't saved is lost.
-// The first click says so; a second within a few seconds goes. Saved (S) or over, it just goes.
-for (const a of document.querySelectorAll("a.leave")) {
-  const label = a.textContent;
-  let armed = 0;
-  a.addEventListener("click", (e) => {
-    a.blur();
-    if (armed || port.ended || !document.body.classList.contains("playing")) return;
-    e.preventDefault();
-    a.textContent = `${label}: this game isn't saved. S saves it; click again to leave without`;
-    armed = setTimeout(() => { armed = 0; a.textContent = label; }, 6000);
-  });
-}
+// the link to the other view (text.html, or back) is another page: leaving saves the game in progress (see
+// "Closing saves the game" below), and the other page offers it at the start.
 
 // The engine looks this name up on globalThis for every window-port call.
 globalThis.sdnethackShim = (name, ...args) => port.call(name, args);
@@ -219,6 +208,15 @@ function persistSaves(M) {
   };
   if (DISK) diskStore(M).then(() => done(), done);
   else M.FS.syncfs(false, done);
+  askToPersist();
+}
+/* Browsers may clear a site's IndexedDB when the disk runs short, unless the site asked to keep it. Asked
+   once there's something worth keeping (a save, a bones file, a score), not on the first visit. */
+let askedPersist = false;
+function askToPersist() {
+  if (askedPersist || DISK || !navigator.storage?.persist) return;
+  askedPersist = true;
+  navigator.storage.persisted().then((yes) => yes || navigator.storage.persist()).catch(() => {});
 }
 
 /* The desktop build (electron/preload.cjs) keeps saves, bones and scores as real files in the app's data
@@ -228,16 +226,85 @@ const SAVE_DIRS = () => ["/save", KEEP];
 function diskLoad(M) {
   for (const dir of SAVE_DIRS()) {
     M.FS.mkdir(dir);
-    for (const [name, bytes] of Object.entries(DISK.load(dir.slice(1)))) M.FS.writeFile(dir + "/" + name, bytes);
+    for (const [name, f] of Object.entries(DISK.load(dir.slice(1)))) {
+      const bytes = f instanceof Uint8Array ? f : f.data;
+      M.FS.writeFile(dir + "/" + name, bytes);
+      if (f.mtime) M.FS.utime(dir + "/" + name, f.mtime, f.mtime);   // the saved-games list says when
+    }
   }
 }
-function diskStore(M) {
-  return Promise.all(SAVE_DIRS().map((dir) => {
-    const files = {};
-    for (const f of M.FS.readdir(dir)) if (M.FS.isFile(M.FS.stat(dir + "/" + f).mode)) files[f] = M.FS.readFile(dir + "/" + f);
-    return DISK.store(dir.slice(1), files);
-  }));
+function diskFiles(M, dir) {
+  const files = {};
+  for (const f of M.FS.readdir(dir)) if (M.FS.isFile(M.FS.stat(dir + "/" + f).mode)) files[f] = M.FS.readFile(dir + "/" + f);
+  return files;
 }
+function diskStore(M) {
+  return Promise.all(SAVE_DIRS().map((dir) => DISK.store(dir.slice(1), diskFiles(M, dir))));
+}
+
+/* Closing saves the game: the tab, the window, the browser, a reload, or the link to the other view. The
+   page asks the engine for what a terminal hangup gets (patch 0031): it answers whatever is waiting with
+   ESC, saves and exits, all before the page is gone (microtasks still run while a page unloads; timers
+   don't). The save then has to be written out at once, while the page still can:
+   - the desktop build writes the files through the preload, synchronously;
+   - a browser starts the IndexedDB write, which may not finish while the page closes, so the new save
+     also goes into localStorage (synchronous), and the next start puts it back if IndexedDB lost it.
+   The desktop window's close button asks first (flush in preload.cjs) and waits for all of it. */
+const STASH = "sdnethack-closing-save";
+let hangup = null;     // once the page has started to go: resolves true when the game was saved
+let hangupAt = 0, hangupDone = null;
+function hangUp(M) {
+  if (hangup) return hangup;
+  let ok = 0;
+  if (M?.ccall && !port.ended && !WIZ)
+    try { ok = M.ccall("sdnethack_hangup", "number", [], []); } catch (e) { console.warn("saving on close failed", e); }
+  if (!ok) return (hangup = Promise.resolve(false));
+  hangupAt = Date.now() - 2000;   // (MEMFS times are whole milliseconds; leave room)
+  hangup = new Promise((res) => { hangupDone = res; });
+  setTimeout(() => hangupDone?.(false), 3000);   // the desktop close waits on this; never forever
+  port.hangUp();
+  return hangup;
+}
+function writeOutNow(M) {   // the game has just saved itself on the way out
+  try { copyKept(M); } catch (e) { console.warn("keeping bones and scores failed", e); }
+  if (DISK) {
+    for (const dir of SAVE_DIRS()) try { DISK.storeSync(dir.slice(1), diskFiles(M, dir)); } catch (e) { console.warn("saving on close failed", e); }
+    return;
+  }
+  try {
+    const fresh = {};
+    for (const f of M.FS.readdir("/save")) {
+      const st = M.FS.stat("/save/" + f);
+      if (M.FS.isFile(st.mode) && +st.mtime >= hangupAt) fresh[f] = { mtime: +st.mtime, data: binToStr(M.FS.readFile("/save/" + f)) };
+    }
+    if (Object.keys(fresh).length) localStorage.setItem(STASH, JSON.stringify(fresh));
+  } catch (e) { console.warn("no room to stash the save; trusting IndexedDB", e); }
+  M.FS.syncfs(false, (err) => {
+    if (err) return console.warn("save sync failed", err);
+    try { localStorage.removeItem(STASH); } catch { /* the next start checks it anyway */ }
+  });
+}
+/* on the next start, after IndexedDB is read: a stashed save that IndexedDB doesn't have (or has older) goes
+   back into /save. Then the stash goes, whatever happens, so a save the game has since used up (restored and
+   deleted) can't come back from it. */
+function unstash(M, done) {
+  let stash = null;
+  try { stash = JSON.parse(localStorage.getItem(STASH) || "null"); } catch { /* unreadable: drop it */ }
+  if (!stash) { try { localStorage.removeItem(STASH); } catch { /* none */ } return done(); }
+  let put = 0;
+  for (const [f, { mtime, data }] of Object.entries(stash)) {
+    if (!/^[\w.+-]+$/.test(f)) continue;
+    const p = "/save/" + f;
+    let have = -1; try { have = +M.FS.stat(p).mtime; } catch { /* not there */ }
+    if (have >= mtime) continue;
+    M.FS.writeFile(p, strToBin(data)); M.FS.utime(p, mtime, mtime); put++;
+  }
+  const finish = (err) => { if (err) console.warn("save sync failed", err); try { localStorage.removeItem(STASH); } catch { /* */ } done(); };
+  if (put) { console.log(`put back ${put} save file(s) kept on closing`); M.FS.syncfs(false, finish); } else finish();
+}
+// bytes <-> a string of char codes 0-255 (one char a byte; localStorage holds strings)
+function binToStr(b) { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return s; }
+function strToBin(s) { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
 
 /* ?wiz on a local server only: NetHack's wizard (debug) mode, for staging scenes while developing
    (^G makes a monster, ^W wishes, ^V level-teleports). The published page never has it. */
@@ -261,23 +328,34 @@ const Module = {
       for (const dir of ["/save", KEEP]) { M.FS.mkdir(dir); M.FS.mount(M.IDBFS, {}, dir); }
       port.savesReady = new Promise((resolve) =>
         M.FS.syncfs(true, (err) => {
-          if (err) console.warn("loading saves failed", err);
-          else try { restoreKept(M); } catch (e) { console.warn("loading bones and scores failed", e); }
-          resolve();
+          if (err) { console.warn("loading saves failed", err); return resolve(); }
+          try { restoreKept(M); } catch (e) { console.warn("loading bones and scores failed", e); }
+          try { unstash(M, resolve); } catch (e) { console.warn("putting back the closing save failed", e); resolve(); }
         }));
     } catch (e) {
       console.warn("no persistent saves:", e);
     }
     setInterval(() => persistSaves(M), 15000);  // e.g. a restored game's save file is deleted
     document.addEventListener("visibilitychange", () => { if (document.hidden) persistSaves(M); });
+    // the page is going: save the game (see "Closing saves the game"). pagehide is the one that always comes;
+    // beforeunload comes earlier, while there's a little more time, when the browser sends it at all
+    addEventListener("beforeunload", () => { hangUp(M); });
+    addEventListener("pagehide", () => { hangUp(M); });
+    // back from the browser's back-forward cache after a save on the way out: that game is over; start afresh
+    addEventListener("pageshow", (e) => { if (e.persisted && hangup) location.reload(); });
   }],
   onRuntimeInitialized() {
     // the wizard check matches the OS account (emscripten's "web_user"), so let anyone be one
     if (WIZ) try { this.FS.writeFile("/sysconf", this.FS.readFile("/sysconf", { encoding: "utf8" }).replace(/^WIZARDS=.*$/m, "WIZARDS=*")); } catch (e) { console.warn("wizard mode:", e); }
     port.attach(this);
     if (world?.ok) world.setModule(this);
-    port.onEnded = () => persistSaves(this);
-    if (DISK) DISK.onFlush(() => { copyKept(this); return diskStore(this); });
+    port.listSaves = !WIZ;   // the saved-games list before the name prompt (wizard mode won't restore them)
+    port.onEnded = () => {
+      if (!hangup) return persistSaves(this);
+      writeOutNow(this);
+      hangupDone?.(true);
+    };
+    if (DISK) DISK.onFlush(() => hangUp(this).then(() => { copyKept(this); return diskStore(this); }));
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);
     loading.hidden = true;
     document.body.classList.add("ready");

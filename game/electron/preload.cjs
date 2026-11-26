@@ -10,5 +10,6 @@ ipcRenderer.on("flush", async () => {
 contextBridge.exposeInMainWorld("sdnethackDisk", {
   load: (dir) => ipcRenderer.sendSync("disk-load", dir),
   store: (dir, files) => ipcRenderer.invoke("disk-store", dir, files),
+  storeSync: (dir, files) => ipcRenderer.sendSync("disk-store-sync", dir, files),
   onFlush: (fn) => { flush = fn; },
 });

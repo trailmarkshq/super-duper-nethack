@@ -17,6 +17,14 @@ protocol.registerSchemesAsPrivileged([
 
 if (!app.requestSingleInstanceLock()) app.quit();   // two copies would write over each other's saves
 
+// Started by Steam on Windows: Steam's overlay (Shift+Tab, F12 screenshots) hooks the process that draws, and
+// Chromium draws in a separate GPU process through DirectComposition; draw in this process, without it, so the
+// overlay finds the frames. No Steamworks SDK involved. (macOS: Steam's overlay doesn't reach Electron apps.)
+if (process.platform === "win32" && (process.env.SteamGameId || process.env.SteamAppId)) {
+  app.commandLine.appendSwitch("in-process-gpu");
+  app.commandLine.appendSwitch("disable-direct-composition");
+}
+
 app.setAboutPanelOptions({
   applicationName: "Super-duper NetHack",
   applicationVersion: app.getVersion(),
@@ -38,8 +46,8 @@ ipcMain.on("disk-load", (ev, name) => {
     const dir = dirOf(name), out = {};
     for (const f of fs.readdirSync(dir)) {
       if (!safeName(f) || f.endsWith(".tmp")) continue;
-      const p = path.join(dir, f);
-      if (fs.statSync(p).isFile()) out[f] = new Uint8Array(fs.readFileSync(p));
+      const p = path.join(dir, f), st = fs.statSync(p);
+      if (st.isFile()) out[f] = { data: new Uint8Array(fs.readFileSync(p)), mtime: st.mtimeMs };   // (the saved-games list shows when)
     }
     ev.returnValue = out;
   } catch (e) {
@@ -48,7 +56,7 @@ ipcMain.on("disk-load", (ev, name) => {
   }
 });
 
-ipcMain.handle("disk-store", (ev, name, files) => {
+function store(name, files) {
   const dir = dirOf(name);
   for (const [f, bytes] of Object.entries(files)) {
     if (!safeName(f)) continue;
@@ -58,6 +66,11 @@ ipcMain.handle("disk-store", (ev, name, files) => {
     fs.renameSync(p + ".tmp", p);   // a crash mid-write leaves the old file, never half of one
   }
   for (const f of fs.readdirSync(dir)) if (safeName(f) && !f.endsWith(".tmp") && !(f in files)) fs.rmSync(path.join(dir, f), { force: true });
+}
+ipcMain.handle("disk-store", (ev, name, files) => store(name, files));
+// the same, answered before the page goes on: for the save the game writes while the page is closing
+ipcMain.on("disk-store-sync", (ev, name, files) => {
+  try { store(name, files); ev.returnValue = true; } catch (e) { console.error("disk-store-sync", e); ev.returnValue = false; }
 });
 
 // ---- window ----------------------------------------------------------------------------------------------
@@ -146,3 +159,16 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => app.quit());
+
+// Asked to stop from outside (Steam's Stop button, the OS logging out or shutting down, a terminal's ^C):
+// close the window the usual way, so the game in progress is saved before the app goes.
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  const w = BrowserWindow.getAllWindows()[0];
+  if (w) { w.once("closed", () => app.quit()); w.close(); } else app.quit();
+  setTimeout(() => app.exit(0), 4000);   // never hang on the way out
+};
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, stop);
+app.on("session-end", stop);   // Windows: logging off or shutting down

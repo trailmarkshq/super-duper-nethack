@@ -60,6 +60,24 @@ const hlAtr = (m) => m & HL.INVERSE ? ATR.INVERSE : m & HL.BOLD ? ATR.BOLD : m &
    (botl.h HL_ATTCLR_NONE = CLR_MAX + 1 ... HL_ATTCLR_INVERSE = CLR_MAX + 7) */
 const CLR_MAX = 16, ATTCLR = [[2, ATR.BOLD], [3, ATR.DIM], [4, ATR.ITALIC], [5, ATR.ULINE], [6, ATR.BOLD], [7, ATR.INVERSE]];
 
+/* "Spike, lawful human Samurai — saved 2 hours ago" for the saved-games list (header abbreviations as in role.c) */
+const ROLE_NAME = { Arc: "Archeologist", Bar: "Barbarian", Cav: ["Caveman", "Cavewoman"], Hea: "Healer", Kni: "Knight", Mon: "Monk",
+  Pri: ["Priest", "Priestess"], Rog: "Rogue", Ran: "Ranger", Sam: "Samurai", Tou: "Tourist", Val: "Valkyrie", Wiz: "Wizard" };
+const RACE_ADJ = { Hum: "human", Elf: "elven", Dwa: "dwarven", Gno: "gnomish", Orc: "orcish" };
+const ALIGN_ADJ = { Law: "lawful", Neu: "neutral", Cha: "chaotic" };
+function savedWhen(ms) {
+  const s = (Date.now() - ms) / 1000, rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (!(s >= 0) || s < 60) return "saved just now";
+  for (const [unit, n] of [["minute", 60], ["hour", 3600], ["day", 86400], ["week", 604800], ["month", 2629800], ["year", 31557600]].reverse())
+    if (s >= n) return "saved " + rtf.format(-Math.floor(s / n), unit);
+  return "saved " + rtf.format(-Math.floor(s / 60), "minute");
+}
+function describeSave(g) {
+  const r = ROLE_NAME[g.role], role = Array.isArray(r) ? r[g.gend === "Fem" ? 1 : 0] : r || g.role;
+  const who = [ALIGN_ADJ[g.algn], RACE_ADJ[g.race], role].filter(Boolean).join(" ");
+  return `${g.name}, ${who}${g.mode === "X" ? " (explore mode)" : ""} \u2014 ${savedWhen(g.mtime)}`;
+}
+
 export class WinPort {
   constructor(view) {
     this.view = view;
@@ -97,9 +115,18 @@ export class WinPort {
     return true;
   }
   nextKey() {
+    if (this.hungUp) return Promise.resolve(KEY.ESC);
     const got = (k) => { if (this.pileUp) { this.pileUp = false; this.view.closePile(); } return k; };
     if (this.keys.length && !this.held) return Promise.resolve(got(this.keys.shift()));
     return new Promise((res) => { this.keyWaiter = (k) => res(got(k)); });
+  }
+  /* The page is going and the engine is saving (main.js closing, patch 0031 sdnethack_hangup): whatever
+     waits now is answered with ESC, as a terminal that hung up would, and so is anything asked after.
+     The engine soon stops asking (it has switched to the no-op window procs), saves and exits. */
+  hangUp() {
+    this.hungUp = true;
+    if (this.keyWaiter) { const w = this.keyWaiter; this.keyWaiter = null; w(KEY.ESC); }
+    if (this.pauseWake) { const w = this.pauseWake; this.pauseWake = null; w(); }
   }
   /* keys wait (queued, in order) while the picture is between levels: taking the stairs */
   hold(on) {
@@ -220,15 +247,55 @@ export class WinPort {
     // a run pauses twice a step (after moving, and again before the next); the step's pause covers both
     const ms = stepped && this.stepMs ? this.stepMs() : this.lastPauseStep ? 5 : 50;
     this.lastPauseStep = stepped;
-    return new Promise((r) => setTimeout(r, ms));
+    if (this.hungUp) return 0;
+    return new Promise((r) => {
+      const wake = () => { clearTimeout(t); if (this.pauseWake === wake) this.pauseWake = null; r(); };
+      const t = setTimeout(wake, ms);
+      this.pauseWake = wake;   // a hangup cuts the pause short (no timer runs while a page unloads)
+    });
   }
 
   async shim_askname() {
-    let name = "";
-    while (!name || name === "\x1b") name = (await this.getline("Who are you?", { max: PL_NSIZ - 1 })).trim();
     // the core looks for a saved game right after this; make sure saves are loaded
     await this.savesReady;
+    let name = this.listSaves ? await this.pickSave() : "";
+    while (!name || name === "\x1b") name = (await this.getline("Who are you?", { max: PL_NSIZ - 1 })).trim();
     this.globals().svp.plname = name;
+  }
+
+  /* the saved games in /save, newest first, as their headers have them (patch 0031 sdnethack_save_who):
+     { file, name, role, race, gend, algn, mode ('-' normal, 'X' explore, 'D' wizard), mtime } */
+  savedGames() {
+    const M = this.M, out = [];
+    let files = [];
+    try { files = M.FS.readdir("/save"); } catch { return out; }
+    for (const file of files) {
+      if (!/^\d+./.test(file)) continue;
+      let who = "";
+      try { who = M.ccall("sdnethack_save_who", "string", ["string"], ["save/" + file]); } catch (e) { console.warn("reading", file, e); }
+      if (!who) continue;
+      const [id, mode] = who.split("\t"), parts = id.split("-");
+      if (parts.length < 5) continue;
+      const [role, race, gend, algn] = parts.slice(-4), name = parts.slice(0, -4).join("-");
+      out.push({ file, name, role, race, gend, algn, mode, mtime: +M.FS.stat("/save/" + file).mtime });
+    }
+    return out.sort((a, b) => b.mtime - a.mtime);
+  }
+
+  /* Before "Who are you?": the saved games, to carry on with one (the newest is picked, so Enter continues
+     it), or a new character. Resolves to the name to play, or "" for a new one (the name prompt follows). */
+  async pickSave() {
+    const saves = this.savedGames().filter((g) => g.mode !== "D");
+    if (!saves.length) return "";
+    const items = saves.map((g, i) => ({
+      ident: i + 1, selectable: true, acc: "", gacc: "", attr: ATR.NONE, color: NO_COLOR, glyph: null, count: -1,
+      selected: i === 0, text: describeSave(g),
+    }));
+    items.push({ ident: -1, selectable: true, acc: "n", gacc: "", attr: ATR.NONE, color: NO_COLOR, glyph: null, count: -1, selected: false, text: "Start a new character" });
+    document.body.classList.add("untitled");   // the title makes way, as it does for the first key
+    const chosen = await this.runMenu({ items, prompt: saves.length > 1 ? "Your saved games" : "Your saved game", behavior: 0 }, PICK.ONE);
+    const it = chosen?.[0] || (chosen && items[0]);   // Enter with the highlight on the newest: that one
+    return it && it.ident > 0 ? saves[it.ident - 1].name : "";
   }
 
   // the last window call of a game (save, quit or death); the engine exits

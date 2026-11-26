@@ -72,6 +72,8 @@ function createWindow() {
     fullscreen: !!prefs.fullscreen,
     backgroundColor: "#000000",
     title: "Super-duper NetHack",
+    // Windows and macOS take the icon from the executable; Linux needs it on the window
+    ...(process.platform === "linux" ? { icon: path.join(__dirname, "icon.png") } : {}),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {

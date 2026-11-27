@@ -14,6 +14,7 @@
 // dwellers.js builds the body with dressBody/dressHead when o.shop; bodies.js idleBody calls shopIdle.
 
 const PI = Math.PI;
+import * as THREE from "./three.js";
 import { lump, loft, knob } from "./forms.js";
 
 const pick = (a, s, k) => a[(s * (k || 1) + (k || 0)) % a.length];

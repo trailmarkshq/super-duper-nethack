@@ -21,7 +21,7 @@ import { groundShade } from "./forms.js";
    "current" (humanoid() below); four legs "beast" (beasts.js) or the earlier "old" (quad() below); and the
    ground shade painted under every monster (forms.js) */
 export const BODY = { style: "dark", quad: "beast", shade: true };
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const UP = new THREE.Vector3(0, 1, 0);
 const PI = Math.PI;
 

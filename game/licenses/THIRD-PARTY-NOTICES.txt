@@ -20,8 +20,8 @@ Third-party components
 Lua 5.4.8 (compiled into nethack.wasm; NetHack uses it for levels and data)
   Copyright (C) 1994-2025 Lua.org, PUC-Rio. MIT license: LICENSE-Lua.txt
 
-three.js r128 (the 3D renderer's library; web/vendor/three.min.js)
-  Copyright 2010-2021 three.js authors. MIT license: LICENSE-three.js.txt
+three.js r187 (the 3D renderer's library; web/vendor/three.module.js, three.core.js, addons/)
+  Copyright 2010-2026 three.js authors. MIT license: LICENSE-three.js.txt
 
 IBM Plex Mono (web/vendor/fonts/)
   Copyright 2017 IBM Corp. SIL Open Font License 1.1: OFL-IBM-Plex-Mono.txt

@@ -13,7 +13,7 @@
 // What doesn't: flat light from the front, close up. So the setups stay with the first lot, and the camera keeps its
 // distance (NEAR_FRAC: how much of the frame's height a body may fill) unless "Keep your distance" is off.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const D = Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const fovOf = (mm) => 2 * Math.atan(12 / mm);   // a 24 mm high negative
 const NEAR_FRAC = .44;

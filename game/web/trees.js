@@ -19,7 +19,7 @@
 // Its crown never hides what's behind it: with you, a monster or an item on the square beyond it (north, the
 // far side from the camera), the crown thins to a lace you can see through.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const PI = Math.PI;
 const GREEN = "#4ea84a";   // NetHack's green, a tree's colour on the map
 /* leaf greens (linear, as vertex colours are): one per tree, each clump of its crown a shade off it */

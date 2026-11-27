@@ -47,17 +47,8 @@ const TOP_THING = .66, TOP_MON = .76, TOP_FIG = .8;   // the overview's letters:
 const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the eye, so they don't shift on screen): over walls and trees, with their letters between
 import { heroMotion, monMotion, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt } from "./motions.js";
 
-const THREE = globalThis.THREE;
-/* three's light loop does all the lighting sums for every point light on every pixel, even a light at nothing (the
-   pool keeps its lights, so shaders don't recompile as torches come and go) or a pixel out of a light's reach. Its
-   own falloff already says when a light adds nothing there (directLight.visible): skip the rest then. The picture
-   is the same; zoomed in on a lit room at fine pixels, that was most of a frame */
-{
-  const C = THREE.ShaderChunk, a = "getPointDirectLightIrradiance( pointLight, geometry, directLight );", s = C.lights_fragment_begin, i = s.indexOf(a);
-  const b = "RE_Direct( directLight, geometry, material, reflectedLight );", j = i < 0 ? -1 : s.indexOf(b, i);
-  if (j > 0) C.lights_fragment_begin = s.slice(0, i) + a + "\n\t\tif ( directLight.visible ) {" + s.slice(i + a.length, j) + b + "\n\t\t}" + s.slice(j + b.length);
-  else console.warn("[world3d] light loop not patched");
-}
+import * as THREE from "./three.js";
+// (the light loop's skip of lights that add nothing, and r128's light falloff: three.js)
 const N = W * H;
 const idx = (x, y) => y * W + x;
 const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
@@ -308,7 +299,8 @@ export class World3D {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(new THREE.Color(0.0016, 0.0016, 0.0024), 1);
-    const halfOK = renderer.capabilities.isWebGL2 && !!(renderer.extensions.has ? renderer.extensions.has("EXT_color_buffer_float") : renderer.extensions.get("EXT_color_buffer_float"));
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // the post pass grades and gamma-encodes itself (r128's default)
+    const halfOK = renderer.extensions.has("EXT_color_buffer_float");
     const makeRT = (w, h, depth) => {
       const t = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat, type: halfOK ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: !!depth });
       if (depth) { t.depthTexture = new THREE.DepthTexture(w, h); t.depthTexture.type = THREE.UnsignedIntType; }
@@ -613,7 +605,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const r = Math.round(255 * (.9 - .62 * wet)); ri.data[o] = ri.data[o + 1] = ri.data[o + 2] = r; ri.data[o + 3] = 255;
     }
     g.putImageData(im, 0, 0); rg.putImageData(ri, 0, 0);
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
     const rough = new THREE.CanvasTexture(rc); rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
     return { map: t, normal: heightToNormal(hgt, SW, s, 1.6, true), rough };
   }
@@ -642,7 +634,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       hgt[j] += -c_ * .25 + l_ * .12;
       const o = j * 4, k_ = 1 - .3 * c_ + .1 * l_; im.data[o] *= k_; im.data[o + 1] *= k_; im.data[o + 2] *= k_;
     }
-    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
+    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
     return { map: t, normal: heightToNormal(hgt, s, s, 3, true) };
   }
 
@@ -1066,7 +1058,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
     }
     ctx.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     const nTex = heightToNormal(fh, mw, mh, 2.2, false, 1); nTex.anisotropy = 4;
     const rcv = document.createElement("canvas"); rcv.width = cw; rcv.height = ch;
     const rctx = rcv.getContext("2d"), rim = rctx.createImageData(cw, ch);

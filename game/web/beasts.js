@@ -11,6 +11,7 @@
 // head, legs, tail, trunk; legs[i].userData.knee is the knee or hock), so idle, attacks and the pet's
 // sitting work unchanged. legs: front right, front left, hind right, hind left.
 
+import * as THREE from "./three.js";
 import { seeded, tube, lump, knob, loft } from "./forms.js";
 
 const PI = Math.PI;

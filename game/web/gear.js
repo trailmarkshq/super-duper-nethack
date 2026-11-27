@@ -12,7 +12,7 @@ import { Lash } from "./lash.js";
 import { dressRole, roleIdle } from "./roles.js";
 import { heroState, noStep } from "./states.js";
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const PI = Math.PI;
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -117,7 +117,7 @@ function alohaPrint() {
   });
   for (const [x, y, a, L] of [[10, 30, -.6, 46], [70, 100, 2.4, 50], [120, 20, .3, 44], [180, 70, -2.2, 48], [230, 110, -.9, 40], [40, 75, 1.2, 38], [150, 115, -.2, 36], [210, 18, 2.8, 42]]) leaf(x, y, a, L);
   for (const [x, y, r, a] of [[36, 46, 19, .2], [100, 82, 22, 1.1], [158, 36, 20, 2.0], [214, 88, 21, .6], [86, 14, 14, 2.6], [190, 124, 15, 1.7], [12, 108, 15, .9]]) flower(x, y, r * 1.15, a);
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
   return ALOHA = t;
 }
 

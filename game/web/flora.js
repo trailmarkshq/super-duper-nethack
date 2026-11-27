@@ -14,7 +14,7 @@
 
 import { COLNO } from "./winport.js";
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sm = (t) => t * t * (3 - 2 * t);
 

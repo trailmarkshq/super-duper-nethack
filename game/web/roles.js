@@ -19,7 +19,7 @@
 //   Valkyrie      pale braids                                  her breath smokes in the cold (world3d)
 //   Wizard        a tall pointed hood                          motes circle the head of the staff
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const PI = Math.PI;
 
 /* rank titles, as NetHack names them by experience level (both forms where they differ) */

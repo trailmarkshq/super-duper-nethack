@@ -10,7 +10,7 @@
 // The leaf is built in its own frame: hinge at x = 0, the leaf along +x (.92 wide), its faces along z, the room on
 // the side `side` (the ledges' side); world3d hangs it on the pivot, off the jamb, and swings it.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const WIDTH = .89, T = .075;   // (the hinge .07 off one jamb, .04 short of the other)
 
 export function buildDoor(world, leaf, pm, H, side, broken, rnd) {

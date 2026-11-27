@@ -15,7 +15,7 @@
 // Each still reads as a fountain (the glyph names it), works as one, and leaves the square's front free:
 // whoever stands on it stands in the water (or at the well), and is never hidden.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const BLUE = "#4a6be0";
 
 /* where a spring's nymph stone stands (radians in x/z, map +y is +z): its back to a wall when there is one

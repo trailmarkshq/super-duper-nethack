@@ -11,6 +11,7 @@
 //   WLegs                 favouring one leg
 //   Stone, Slime          greying, or greening, from the outside in
 // e.cond comes from world3d (from the status line), or from the test pages.
+import * as THREE from "./three.js";
 
 const PI = Math.PI;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));

@@ -16,7 +16,7 @@
 // walls in front. Laid out from the square's seed, so a level you come back to is the same.
 
 import { rockFace } from "./tunnels.js";
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const sm = (t) => t * t * (3 - 2 * t);
 
 class Buf {

@@ -10,7 +10,7 @@
 // The tunnel's shape (bends worn back, hollows) is the rock mesh's (world3d rockAt). Water and webs: grime.js.
 // Never on the floor of a square, never across it but as a thin line; laid out from the level's seed.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 const MK = 16;   // marks on the rock the shader knows about at a time: the nearest
 

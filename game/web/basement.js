@@ -21,7 +21,7 @@
 import { COLNO, ROWNO } from "./winport.js";
 import { addTube } from "./fixtures.js";
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const sm = (t) => t * t * (3 - 2 * t);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -71,8 +71,8 @@ export function basementMats(world) {
       sh.uniforms.wallMap = { value: wallMap }; sh.uniforms.wallAvg = { value: avg };
       sh.vertexShader = "attribute vec2 wuv;\nattribute float wk;\nvarying vec2 vWuv;\nvarying float vWk;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvWuv = wuv; vWk = wk;");
       sh.fragmentShader = "varying vec2 vWuv;\nvarying float vWk;\nuniform sampler2D wallMap;\nuniform float wallAvg;\n" + sh.fragmentShader
-        .replace("#include <normalmap_pars_fragment>", THREE.ShaderChunk.normalmap_pars_fragment.replace(/vUv/g, "vWuv"))
-        .replace("#include <normal_fragment_maps>", THREE.ShaderChunk.normal_fragment_maps.replace(/vUv/g, "vWuv").replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale * vWk;"))
+        .replace("#include <normalmap_pars_fragment>", THREE.ShaderChunk.normalmap_pars_fragment.replace(/vNormalMapUv/g, "vWuv"))
+        .replace("#include <normal_fragment_maps>", THREE.ShaderChunk.normal_fragment_maps.replace(/vNormalMapUv/g, "vWuv").replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale * vWk;"))
         .replace("#include <alphatest_fragment>", `if(diffuseColor.a<bay8(gl_FragCoord.xy*0.5+7.0)*0.9+0.08) discard;
           { vec3 wl_=texture2D(wallMap,vWuv).rgb; float k_=dot(wl_,vec3(.3,.59,.11))/wallAvg; diffuseColor.rgb*=clamp(mix(1.0,k_,.55*vWk),.35,1.15); }`);
     };
@@ -121,7 +121,7 @@ function graffitiAtlas() {
   cell("rust", .1, .5, (g, R) => rust(g, R));
   // concrete patches where the old wall gave and somebody filled it
   for (let q = 0; q < 2; q++) cell("patch", .7, .42, (g, R) => patch(g, R));
-  const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const by = {}; for (const e of list) (by[e.kind] ||= []).push(e);
   return { tex, list, by };
 }

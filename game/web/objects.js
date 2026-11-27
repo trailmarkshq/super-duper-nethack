@@ -13,7 +13,7 @@
 //   layCorpse(fig, plan, rnd)                   lays a figure from bodies.js out dead
 import { metalOf } from "./gear.js";
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const PI = Math.PI, TAU = PI * 2;
 
 // ------------------------------------------------------------------ the kit

@@ -7,6 +7,7 @@
 //
 // Points are kept in world space (so the lash trails the hero instead of riding along with them) and
 // written into the mesh in its parent's space each frame, so the lash is disposed of with the figure.
+import * as THREE from "./three.js";
 
 const PI = Math.PI;
 const ease = (k) => 1 - (1 - k) * (1 - k);

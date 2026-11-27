@@ -7,7 +7,7 @@
 // Pits and holes are real: the floor's shader leaves out what's inside their outline (PIT_GLSL, the same
 // outline as pitV), and what's built here goes down below it.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const TAU = Math.PI * 2;
 
 /* the symbols (defsym.h) that have a model, and which. Every other found trap on the floor is a sunk piece of it, so

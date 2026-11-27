@@ -23,8 +23,8 @@
 <div id="bar"><span id="title">bestiary</span></div>
 <div id="labels"></div>
 <div id="foot">the lamp follows the pointer · wheel to zoom, drag to move · each body is what the 3D view builds for that species</div>
-<script src="vendor/three.min.js"></script>
 <script type="module">
+import * as THREE from "./three.js";
 import { MONS } from "./symnames.js";
 import { mkFigure, planOf, idleBody } from "./bodies.js";
 import { monMotion, poseAt, durOf, impactOf, accentBody, MOTIONS } from "./motions.js";
@@ -35,7 +35,7 @@ const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "
 const PIX = 3, GAP = 1.7;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false });
-renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
@@ -107,12 +107,12 @@ addEventListener("pointermove", (ev) => {
 });
 
 let rt;
-const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ toneMapped: false }));
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial()   /* tone mapped and sRGB-encoded here, on the way to the screen (r153+) */);
 const post = new THREE.Scene(); post.add(quad); const pcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 function resize() {
   renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
   const w = Math.ceil(innerWidth / PIX), h = Math.ceil(innerHeight / PIX);
-  rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, encoding: THREE.sRGBEncoding });
+  rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, type: THREE.HalfFloatType });
   quad.material.map = rt.texture; quad.material.needsUpdate = true;
   cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
 }

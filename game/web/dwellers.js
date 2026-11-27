@@ -11,6 +11,7 @@
 
 const PI = Math.PI;
 
+import * as THREE from "./three.js";
 import { seeded, loft, lump, tube, knob } from "./forms.js";
 import { shopLook, dressBody, dressHead } from "./shopkeep.js";
 

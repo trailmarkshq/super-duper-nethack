@@ -1,6 +1,7 @@
 // Shapes the creatures are carved from: nothing is a clean primitive. Every piece is lofted through
 // uneven rings, so a body looks hewn rather than assembled. dwellers.js (people) and beasts.js (four legs)
 // both build from these, plus the joints their limbs bend at.
+import * as THREE from "./three.js";
 
 const PI = Math.PI;
 

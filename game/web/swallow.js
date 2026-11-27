@@ -6,7 +6,7 @@
 // two stuffs: flesh (this mesh) for what has a body, vapour (INSIDE_GLSL, in the fog's march) for what whirls.
 // Your blows dent it where you strike, its own squeeze it in. How long you have left isn't shown: NetHack doesn't say.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 
 /* the swallow glyphs' symbols (defsym.h, S_sw_tl to S_sw_br) */
 export const isSwallowSym = (s) => s >= 88 && s <= 95;

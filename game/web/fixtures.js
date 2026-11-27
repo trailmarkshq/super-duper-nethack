@@ -16,7 +16,7 @@
 // Only on the faces the camera sees (back walls facing south, side walls), never on the low walls in front.
 // Look > "Lit rooms lit by torches and strip lights" off: the old light, sourceless with its shadows, no torches.
 
-const THREE = globalThis.THREE;
+import * as THREE from "./three.js";
 const SH = 3, POOL = 8;   // shadowed fixture lights; unshadowed ones
 const TORCH = { col: "#ff9450", I: 4.6, dist: 4.6, decay: 1.55 }, TUBE = { col: "#cfe2db", I: 4, dist: 4.8, decay: 1.4 };
 const FLOOR = new Set([2, 7, 11]);   // K.ROOM, K.FEAT, K.FOUNT

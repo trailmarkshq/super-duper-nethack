@@ -24,6 +24,8 @@ import { buildFountain, FOUNT_STAND, FOUNT_WET, springNotch } from "./fountains.
 import { buildDoor } from "./doors.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
+import { initBounce, updateBounce, bounceU } from "./bounce.js";
+import { potionMaterial } from "./finish.js";
 import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode } from "./fixtures.js";
 import { parseGear, gearKey, heroIdle } from "./gear.js";
 import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
@@ -403,7 +405,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const rim = mode === "uni" && mat.isMeshStandardMaterial, well = mode === "uni" && !!uSelf.well;
       if (mat.isMeshStandardMaterial && !mat.envMap && (mat.metalness > .05 || mat.roughness < .45 || mat.roughnessMap || mode === "world")) { mat.envMap = envTex; mat.envMapIntensity = this.envI; }
       mat.onBeforeCompile = (sh) => {
-        sh.uniforms.tVis = { value: visTex }; sh.uniforms.uGrid = { value: gridV }; sh.uniforms.uMem3 = mem3U; sh.uniforms.uMemL = memLU; sh.uniforms.uCut = cutU;
+        sh.uniforms.uBounce = bounceU; sh.uniforms.tVis = { value: visTex }; sh.uniforms.uGrid = { value: gridV }; sh.uniforms.uMem3 = mem3U; sh.uniforms.uMemL = memLU; sh.uniforms.uCut = cutU;
         if (mat.envMap) {
           Object.assign(sh.uniforms, envU);
           sh.fragmentShader = sh.fragmentShader
@@ -2060,6 +2062,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.zones = [];
     initFixtureLights(this);   // what lights a lit room: torches, strip lights (fixtures.js)
+    initBounce(this);   // light off lit surfaces onto what's round them (bounce.js)
   }
 
   /* lit areas, cut into room-sized zones: one light each */
@@ -3329,7 +3332,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
     }
     if (!size) switch (kind) {
-      case "potion": { const gl = this.dissolve(new THREE.MeshPhysicalMaterial({ color: C(hex).multiplyScalar(.4), roughness: .12, metalness: 0, clearcoat: 1, clearcoatRoughness: .2, emissive: col, emissiveIntensity: .14 }), "uni", uSelf); glow.push([gl, .14]); add(new THREE.SphereGeometry(.085, 10, 8), gl, 0, .085, 0); add(new THREE.CylinderGeometry(.026, .03, .07, 8), gl, 0, .19, 0); add(new THREE.CylinderGeometry(.02, .02, .03, 6), m("#6b5135"), 0, .24, 0); break; }
+      case "potion": { const gl = this.dissolve(potionMaterial(C, hex), "uni", uSelf);   /* an oily film on the glass (finish.js) */ glow.push([gl, .14]); add(new THREE.SphereGeometry(.085, 10, 8), gl, 0, .085, 0); add(new THREE.CylinderGeometry(.026, .03, .07, 8), gl, 0, .19, 0); add(new THREE.CylinderGeometry(.02, .02, .03, 6), m("#6b5135"), 0, .24, 0); break; }
       case "scroll": add(new THREE.CylinderGeometry(.042, .042, .27, 8), m("#d2c6a4", { roughness: .62, emissive: col, emissiveIntensity: .03 }), 0, .042, 0).rotation.z = Math.PI / 2; break;
       case "book": add(new THREE.BoxGeometry(.24, .07, .3), m(hex, { roughness: .7, emissive: col, emissiveIntensity: .04 }), 0, .035, 0); break;
       case "weapon": { const st = m("#dfe5e8", { metalness: .4, roughness: .22, emissive: col, emissiveIntensity: .05 }); add(new THREE.BoxGeometry(.045, .014, .27), st, 0, .012, .06); const hw = m("#3b2a1c"); add(new THREE.BoxGeometry(.12, .02, .025), hw, 0, .015, -.08); add(new THREE.BoxGeometry(.03, .025, .09), hw, 0, .015, -.13); g.rotation.y = .8; break; }
@@ -5734,6 +5737,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     { const e = this.envU;   // where there's light for shiny things to reflect (see ENV_LIT in init)
       e.uEnvLamp.value.copy(this.lampLight.position); e.uEnvLampK.value = this.lampLevel * fl; e.uEnvReach.value = reach;
       e.uEnvNight.value.copy(this.nightLight.position); e.uEnvNightK.value = this.nightLight.intensity / 3.1; }
+    updateBounce(this, t, Math.min(.05, t - (this.bounceT ?? t))); this.bounceT = t;
     const unpiece = this.pieces(ov, t), unhide = this.hideOutside();
     renderer.setRenderTarget(this.rt); renderer.render(this.scene, cam);
     unhide?.(); unpiece?.();
@@ -6020,7 +6024,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
   initLook() {
-    const look = this.look = { px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
+    const look = this.look = { bounce: 16, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -6046,6 +6050,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cCineL", "cineL", () => { if (this.zones) this.assignRoomLights(); });
     bindCheck("cCineC", "cineC", () => {});
     bindCheck("cFix", "fixtures", (v) => setFixtureMode(this, v));
+    bindRange("cBounce", "bounce", (v) => v ? "×" + v : "off", () => {});
     bindRange("cRun", "run", (v) => v + "/s", () => {});
     bindRange("cFlora", "flora", (v) => v ? "as level " + v : "as here", () => { if (!this.chunks) return; this.regrow(); for (const c of this.chunks) c.dirty = true; });
     bindCheck("cFilm", "film", () => { if (this.rt && this.upMat) this.resize(); });

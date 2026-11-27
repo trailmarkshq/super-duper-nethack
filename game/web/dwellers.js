@@ -52,7 +52,7 @@ export function dweller(k, o, help) {
   const sig = (c, kk) => k.C(c).lerp(k.C(k.ec), kk ?? .45);
   const flesh = o.ghost ? k.clear("#9a9a96", .3, { roughness: 1 }) : o.glass ? k.clear(k.tone(o.skin, .2), .45, o.skinOpt) : mat(darkOf(o.skin || "#3d362d"), Object.assign({ roughness: .92 }, o.skinOpt || {}));
   const robed = !!(o.robe || o.float);
-  const cloth = o.ghost ? flesh : o.cloth ? mat(darkOf(o.cloth, .12), { roughness: .95 }) : flesh;
+  const cloth = o.ghost ? flesh : o.cloth ? mat(darkOf(o.cloth, .12), { roughness: .95, sheen: 1 }) : flesh;
   const face = o.ghost || o.glass ? flesh : mat(k.tone(o.skin || "#3d362d").multiplyScalar(.85), Object.assign({ roughness: .8 }, o.skinOpt || {}));
   const feat = (c, kk, mo) => mat(sig(c, kk), Object.assign({ roughness: .55 }, mo || {}));
   const bone = mat(sig("#9a917c", .15), { roughness: .5 });
@@ -83,7 +83,7 @@ export function dweller(k, o, help) {
   if (look) dressBody(cx);
   if (o.wrap) for (let q = 0; q < 4; q++) { const y = rel(.15 + q * .2); mesh(loft([{ y: y - .012, z: fwd * .5 * q / 3, rx: w * 1.06, rz: d * 1.06 }, { y: y + .012, z: fwd * .5 * q / 3, rx: w * 1.07, rz: d * 1.07 }], sides, rnd, .05), mat("#6e6654", { roughness: 1 }), torso); }
   if (o.cloak) { const cp = parts.cloak = grp(torso, 0, rel(1), fwd * .9); const cm = mesh(loft([{ y: y0 + .03, z: -.01, rx: w * 1.3, rz: d * 1.35, jy: .03 }, { y: rel(.7), z: fwd * .5, rx: w * 1.2, rz: d * 1.15 }, { y: rel(1) + .01, z: fwd * .9, rx: w * 1.0, rz: d * .95 }], 8, rnd, .06, [PI * .28, PI * 1.72]),
-    mat(darkOf(o.cloak, .06), { side: THREE.DoubleSide, roughness: .95 }), cp); cm.position.set(0, -rel(1), -fwd * .9); }
+    mat(darkOf(o.cloak, .06), { side: THREE.DoubleSide, roughness: .95, sheen: 1 }), cp); cm.position.set(0, -rel(1), -fwd * .9); }
 
   // ---- the head: big, sunk into the shoulders, pushed forward by the hunch
   const hr = H * .15 * (o.headK || 1), shape = o.head || "round";

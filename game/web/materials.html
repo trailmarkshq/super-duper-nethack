@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super-duper NetHack materials</title>
+<style>
+  :root { --bg: #0b0a09; --fg: #cfc8ba; --dim: #7d776c; --line: #2a2723; --hi: #efd54e; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; background: linear-gradient(#0b0a09ee, #0b0a0900); z-index: 2; }
+  #bar label { color: var(--dim); margin-left: 10px; cursor: pointer; user-select: none; }
+  #bar select { background: #14120f; color: var(--fg); border: 1px solid var(--line); font: inherit; }
+  #title { color: var(--fg); margin-right: 10px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+  .lab { position: absolute; transform: translate(-50%, 0); white-space: nowrap; font-size: 11px; color: var(--dim); text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .lab b { font-weight: normal; color: var(--fg); }
+  .row { position: absolute; transform: translate(0, -50%); font-size: 11px; color: var(--fg); text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  #foot { position: fixed; left: 12px; bottom: 8px; color: var(--dim); z-index: 2; max-width: 92vw; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="title">materials (three r187)</span></div>
+<div id="labels"></div>
+<div id="foot">the lamp follows the pointer · wheel to zoom, drag to move · left of each row: as r128 drew it; right: what r187 adds (finish.js). The corner at the back: a torch by a red hanging, with and without bounce light (bounce.js)</div>
+<script type="module">
+import * as THREE from "./three.js";
+import { gemMaterial, potionMaterial, eyeMaterial, clothMaterial, brushedMaterial } from "./finish.js";
+import { bounceU } from "./bounce.js";
+import { LightProbeGridWebGL } from "./vendor/addons/LightProbeGridWebGL.js";
+
+const PIX = 3;
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
+const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
+const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+// every material here takes bounce light (the game's world materials get the uniform from dissolve)
+const B = (m) => { const prev = m.onBeforeCompile; m.onBeforeCompile = (sh, r) => { prev?.call(m, sh, r); sh.uniforms.uBounce = bounceU; }; return m; };
+const std = (c, o) => B(new THREE.MeshStandardMaterial(Object.assign({ color: C(c), roughness: .85 }, o || {})));
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), std("#3a3631", { roughness: .95 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); scene.add(lamp);
+const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
+const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
+
+{ const es = new THREE.Scene(); es.background = C("#060504");
+  const glow = (c, k, x, y, z, r) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: C(c).multiplyScalar(k) })); m.position.set(x, y, z); es.add(m); };
+  glow("#ffb066", 3, -2, .6, 1.5, .9); glow("#8c9eb5", .8, 2.5, 3, -1, 1.4); glow("#3a3631", .5, 0, -3, 0, 2.5);
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, .02).texture; scene.environmentIntensity = 1; }
+const labels = document.getElementById("labels"), tags = [];
+const tag = (html, x, z, cls) => { const d = document.createElement("div"); d.className = cls || "lab"; d.innerHTML = html; labels.appendChild(d); tags.push({ d, x, z }); };
+const put = (geo, mat, x, y, z, parent) => { const me = new THREE.Mesh(geo, mat); me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; (parent || scene).add(me); return me; };
+const NEW = 0.6;   // the right half of each row: x > NEW
+
+// ---- gems: transmission, refraction, dispersion
+const GEMS = [["ruby", "#d44a3d"], ["sapphire", "#4a6be0"], ["emerald", "#4ea84a"], ["citrine", "#efd54e"], ["amethyst", "#b24cba"], ["diamond", "#f1efe6"]];
+const ROW = { gems: 0, potions: 1.3, cloth: 2.7, steel: 4.0, eyes: 5.2 };
+GEMS.forEach(([n, h], q) => {
+  const geo = new THREE.OctahedronGeometry(.14, 0);
+  put(geo, std(h, { metalness: .1, roughness: .1, emissive: C(h), emissiveIntensity: .15, flatShading: true }), -3.6 + q * .55, .14, ROW.gems).rotation.y = q;
+  { const g = put(geo, B(gemMaterial(C, h, { size: .28 })), NEW + .3 + q * .55, .14, ROW.gems); g.rotation.y = q; g.castShadow = false; }   // clear stones throw little shadow
+});
+// ---- potions: an oily film on the glass
+const POTS = ["#d44a3d", "#4a6be0", "#82dd6f", "#e07ce8", "#efd54e", "#7fe0e2"];
+const bottle = (mat, x, z) => { const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g); g.scale.setScalar(1.9);
+  put(new THREE.SphereGeometry(.085, 16, 12), mat, 0, .085, 0, g); put(new THREE.CylinderGeometry(.026, .03, .07, 12), mat, 0, .19, 0, g);
+  put(new THREE.CylinderGeometry(.03, .03, .02, 10), std("#6a4a2c"), 0, .235, 0, g); };
+POTS.forEach((h, q) => {
+  bottle(B(new THREE.MeshPhysicalMaterial({ color: C(h).multiplyScalar(.4), roughness: .12, metalness: 0, clearcoat: 1, clearcoatRoughness: .2, emissive: C(h), emissiveIntensity: .14 })), -3.6 + q * .55, ROW.potions);
+  bottle(B(potionMaterial(C, h)), NEW + .3 + q * .55, ROW.potions);
+});
+// ---- cloth: a hanging cloak, folds round it
+function drape() {
+  const geo = new THREE.CylinderGeometry(.1, .24, .62, 36, 6, true), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), y = p.getY(i), a = Math.atan2(z, x), k = .5 - y / .62;
+    const f = 1 + (.12 + .1 * k) * Math.sin(a * 7) + .04 * Math.sin(a * 13 + 1); p.setX(i, x * f); p.setZ(i, z * f); }
+  geo.computeVertexNormals(); return geo;
+}
+const CLOTH = ["#7a1f22", "#24346e", "#2f5a2c", "#5a2a66"], dg = drape();
+CLOTH.forEach((h, q) => {
+  put(dg, std(h, { roughness: .95, side: THREE.DoubleSide, flatShading: true }), -3.3 + q * .78, .31, ROW.cloth);
+  put(dg, B(clothMaterial(C, h, { mat: { side: THREE.DoubleSide } })), NEW + .45 + q * .78, .31, ROW.cloth);
+});
+// ---- steel: blades lying along z; the grain runs along them
+const blade = new THREE.BoxGeometry(.09, .016, .95); blade.rotateY(.35);
+for (let q = 0; q < 4; q++) {
+  put(blade, std("#dfe5e8", { metalness: .4, roughness: .22 }), -3.3 + q * .78, .02, ROW.steel);
+  put(blade, B(brushedMaterial(C, "#dfe5e8", { mat: { anisotropyRotation: Math.PI / 2 } })), NEW + .45 + q * .78, .02, ROW.steel);
+}
+// ---- eyes in the dark: heads you can barely see, eyes that glow; the new ones throw your lamp back
+const EYES = ["#d44a3d", "#82dd6f", "#efd54e", "#7fe0e2"], head = new THREE.SphereGeometry(.17, 12, 9), eye = new THREE.SphereGeometry(.03, 8, 6);
+EYES.forEach((h, q) => {
+  for (const side of [0, 1]) {
+    const x = side ? NEW + .45 + q * .78 : -3.3 + q * .78, hd = put(head, std("#1b1714", { roughness: .9 }), x, .17, ROW.eyes);
+    const em = side ? B(eyeMaterial(C, C(h).multiplyScalar(1.6))) : new THREE.MeshBasicMaterial({ color: C(h).multiplyScalar(1.6) });
+    for (const ex of [-.065, .065]) { const e = put(eye, em, ex, .03, .15, hd); e.castShadow = false; }
+  }
+});
+for (const [k, z] of Object.entries(ROW)) tag(k, -4.6, z, "row");
+tag("<b>r128</b>", -2.2, -.8); tag("<b>r187</b>", 2.0, -.8);
+
+// ---- the corner: two walls, a torch, a red hanging; bounce light from a probe grid baked once
+const CZ = -2.5, corner = new THREE.Group(); corner.position.set(0, 0, CZ); scene.add(corner);
+const stone = std("#6b655c", { roughness: .9 }), red = std("#9a1f1a", { roughness: .9 });
+put(new THREE.BoxGeometry(5, 1.8, .2), stone, 0, .9, -1.1, corner);            // back wall
+put(new THREE.BoxGeometry(.2, 1.8, 2.4), stone, -2.5, .9, 0, corner);          // left wall
+put(new THREE.BoxGeometry(1.2, 1.3, .03), red, -1.2, 1.0, -.99, corner);       // the hanging
+put(new THREE.BoxGeometry(.7, .5, .7), std("#c9c2b4", { roughness: .8 }), 1.2, .25, -.3, corner);   // a pale block that catches colour
+const torchL = new THREE.PointLight(C("#ff9450"), 4.6, 4.6, 1.55); torchL.position.set(-1.2, 1.25, -.6); torchL.castShadow = true; corner.add(torchL);
+put(new THREE.SphereGeometry(.05, 8, 6), new THREE.MeshBasicMaterial({ color: C("#ffd08a").multiplyScalar(3) }), -1.2, 1.25, -.75, corner).castShadow = false;
+tag("bounce light: <b id='bk'>on</b>", 0, CZ + .75);
+const grid = new LightProbeGridWebGL(5.4, 1.8, 2.6, 18, 3, 9); grid.position.set(0, .9, CZ - .05);
+let baked = false, bounce = 16;
+function bake() {
+  const li = lamp.intensity, ri = room.intensity, ai = amb.intensity, k = bounceU.value;
+  lamp.intensity = 0; room.intensity = 0; amb.intensity = 0; bounceU.value = 0;
+  scene.updateMatrixWorld(); grid.updateMatrixWorld(); grid.bake(renderer, scene, { cubemapSize: 8, near: .04, far: 12 });
+  lamp.intensity = li; room.intensity = ri; amb.intensity = ai; bounceU.value = k;
+  scene.add(grid); baked = true;
+}
+
+// ---- controls
+const bar = document.getElementById("bar");
+const opt = (text, fn, on) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = !!on; c.onchange = () => fn(c.checked); l.append(c, " " + text); bar.append(l); fn(!!on); };
+const VIEWS = { all: [0, 1.4, 1.15], gems: [0, 0, .62], potions: [0, ROW.potions, .62], cloth: [0, ROW.cloth, .62], steel: [0, ROW.steel, .62], eyes: [0, ROW.eyes, .62], bounce: [0, CZ + .3, .62] };
+const vb = (name) => { const b = document.createElement("button"); b.textContent = name; b.dataset.v = name;
+  b.style.cssText = "background:none;border:1px solid var(--line);color:var(--dim);font:inherit;padding:2px 6px;cursor:pointer;border-radius:3px";
+  b.onclick = () => setView(name); bar.append(b); };
+function setView(name) { const [x, z, k] = VIEWS[name]; view.tx = x; view.tz = z; view.zoom = k; hit.set(name === "bounce" ? x + 5 : x - .4, 0, name === "bounce" ? z + 4 : z - .2);   // the corner is the torch's: your lamp stands back
+  for (const b of bar.querySelectorAll("button")) { const on = b.dataset.v === name; b.style.color = on ? "var(--hi)" : "var(--dim)"; b.style.borderColor = on ? "var(--hi)" : "var(--line)"; } }
+for (const n of Object.keys(VIEWS)) vb(n);
+let lit = false, headlamp = false;
+opt("lit room", (v) => { lit = v; });
+opt("lamp at your eye (eyeshine)", (v) => { headlamp = v; });
+opt("bounce light", (v) => { bounce = v ? 16 : 0; const b = document.getElementById("bk"); if (b) b.textContent = v ? "on (×16)" : "off"; }, true);
+window.materials = { scene, lamp, grid, bake, setView, hit: () => hit, set headlamp(v) { headlamp = v; }, set lit(v) { lit = v; }, set bounce(v) { bounce = v; }, get view() { return view; } };
+
+const view = { span: 6.6, zoom: 1, tx: 0, tz: 1.6 };
+queueMicrotask(() => setView("all"));
+function placeCam() { const s = view.span * view.zoom; cam.position.set(view.tx, s * 1.45, view.tz + s * 1.05); cam.lookAt(view.tx, 0, view.tz - .3); }
+addEventListener("wheel", (ev) => { ev.preventDefault();
+  const before = hit.clone(); view.zoom = Math.min(1.6, Math.max(.12, view.zoom * Math.exp(ev.deltaY * .0015)));
+  if (ev.deltaY < 0) { view.tx += (before.x - view.tx) * .15; view.tz += (before.z - view.tz) * .15; } }, { passive: false });
+let drag = null;
+addEventListener("pointerdown", (ev) => { if (ev.target.closest("#bar")) return; drag = { x: ev.clientX, y: ev.clientY, tx: view.tx, tz: view.tz }; });
+addEventListener("pointerup", () => { drag = null; });
+addEventListener("pointermove", (ev) => { if (!drag) return; const k = view.span * view.zoom * 2.6 / innerHeight; view.tx = drag.tx - (ev.clientX - drag.x) * k; view.tz = drag.tz - (ev.clientY - drag.y) * k; });
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(1.5, 0, 2);
+addEventListener("pointermove", (ev) => {
+  ndc.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, cam);
+  ray.ray.intersectPlane(plane, hit);
+});
+
+let rt;
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());   // tone mapped and sRGB-encoded on the way to the screen
+const post = new THREE.Scene(); post.add(quad); const pcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function resize() {
+  renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight, false);
+  rt?.dispose(); rt = new THREE.WebGLRenderTarget(Math.ceil(innerWidth / PIX), Math.ceil(innerHeight / PIX), { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, type: THREE.HalfFloatType });
+  quad.material.map = rt.texture; quad.material.needsUpdate = true;
+  cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const v = new THREE.Vector3(), t0 = performance.now();
+function frame() { requestAnimationFrame(frame); try { draw(); } catch (err) { if (!frame.err) console.error(frame.err = err); } }
+function draw() {
+  const t = (performance.now() - t0) / 1000;
+  placeCam();
+  room.intensity = lit ? .55 : 0; amb.intensity = lit ? .05 : .12;
+  if (headlamp) { lamp.position.copy(cam.position).lerp(hit, .5); lamp.distance = 30; lamp.intensity = 5; }
+  else { lamp.position.set(hit.x, 1.1, hit.z + .5); lamp.distance = 7; lamp.intensity = 9; }
+  torchL.intensity = 4.6 * (.9 + .06 * Math.sin(t * 9) + .04 * Math.sin(t * 23));
+  if (!baked && t > .3) bake();
+  bounceU.value = bounce;
+  for (const e of tags) { v.set(e.x, 0, e.z + .45).project(cam); e.d.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.d.style.top = ((1 - v.y) / 2 * innerHeight) + "px"; }
+  renderer.setRenderTarget(rt); renderer.render(scene, cam);
+  renderer.setRenderTarget(null); renderer.render(post, pcam);
+}
+frame();
+</script>
+</body>
+</html>

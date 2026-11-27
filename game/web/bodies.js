@@ -22,6 +22,7 @@ import { groundShade } from "./forms.js";
    ground shade painted under every monster (forms.js) */
 export const BODY = { style: "dark", quad: "beast", shade: true };
 import * as THREE from "./three.js";
+import { eyeMaterial, clothMaterial } from "./finish.js";
 const UP = new THREE.Vector3(0, 1, 0);
 const PI = Math.PI;
 
@@ -37,7 +38,11 @@ function makeKit(ctx, type, eyeCol, o) {
     C, inner, parts, ec,
     /* a dull colour, pulled a little toward the monster's NetHack colour */
     tone: (base, amt) => col(base).lerp(C(ec).multiplyScalar(.5), amt === undefined ? (o.tint ?? .09) : amt),
-    mat: (color, mo) => { const m = dissolve(new THREE.MeshStandardMaterial(Object.assign({ color: col(color), roughness: .86, flatShading: true }, mo || {})), "uni", uSelf); bodyMats.push(m); return m; },
+    mat: (color, mo) => {
+      // cloth with a nap (mo.sheen): velvet's soft bright rim where it turns away (r187's sheen, finish.js)
+      const m = dissolve(mo && mo.sheen ? clothMaterial(C, col(color), { sheen: mo.sheen, mat: Object.assign({ roughness: .86, flatShading: true }, mo, { sheen: mo.sheen }) })
+        : new THREE.MeshStandardMaterial(Object.assign({ color: col(color), roughness: .86, flatShading: true }, mo || {})), "uni", uSelf);
+      bodyMats.push(m); return m; },
     /* see-through flesh: jellies, ghosts, glass */
     clear: (color, op, mo) => { const m = dissolve(new THREE.MeshStandardMaterial(Object.assign({ color: col(color), roughness: .25, transparent: true, opacity: op, depthWrite: false, flatShading: false }, mo || {})), "uni", uSelf); bodyMats.push(m); m.userData.clear = true; return m; },
     /* something that gives its own light: it belongs with the eyes, which show in the dark too */
@@ -62,8 +67,11 @@ function makeKit(ctx, type, eyeCol, o) {
       mo.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(d[0], d[1], d[2]).normalize());
       parts.jaw ||= g; return g;
     },
+    /* eyes: they glow as before, and throw your lamp back at you (r187's retroreflection, finish.js) */
+    eye: (color, kk) => { if (self) return k.glow(color, kk);   // not the hero's own: they'd catch the lamp they carry
+      const m = dissolve(eyeMaterial(C, col(color).multiplyScalar(kk || 1)), "uni", eyeSelf); m.userData.base = m.color.clone(); parts.eyeMats.push(m); return m; },
     eyesOn: (parent, color, x, y, z, r, kk) => {
-      const em = k.glow(color, kk), g = new THREE.SphereGeometry(r, 6, 4);
+      const em = k.eye(color, kk), g = new THREE.SphereGeometry(r, 6, 4);
       const pts = x === 0 ? [0] : [-x, x];
       for (const px of pts) { const me = new THREE.Mesh(g, em); me.position.set(px, y, z); parent.add(me); parts.eyes.push(me); }
     },

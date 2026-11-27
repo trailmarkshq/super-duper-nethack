@@ -1,0 +1,18 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index ca43c1abd..ac52dea94 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -889,6 +889,13 @@ sdnethack_view(unsigned char *buf)
+             if (t == ALTAR && t == levl[x][y].typ)
+                 c[3] = (unsigned char) (1 + altar_to_glyph(levl[x][y].altarmask)
+                                         - GLYPH_ALTAR_OFF);
++            /* a doorway remembered as one that is a broken door (patch
++               0033): what farlook says of it, "broken door" or "doorway" */
++            if (t == DOOR && t == levl[x][y].typ
++                && (levl[x][y].doormask & ~D_TRAPPED) == D_BROKEN
++                && glyph_is_cmap(levl[x][y].glyph)
++                && glyph_to_cmap(levl[x][y].glyph) == S_ndoor)
++                c[3] = 3;
+         }
+     return (unsigned) u.ux | ((unsigned) u.uy << 8)
+            | ((unsigned) ledger_no(&u.uz) << 16);

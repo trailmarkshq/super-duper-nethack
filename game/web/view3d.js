@@ -4,7 +4,7 @@
 // as a debug overlay (F2, or the checkbox under Look).
 
 import { TextView } from "./textview.js";
-import { ROWNO, ATR } from "./winport.js";
+import { ROWNO, ATR, SAVE_KEY } from "./winport.js";
 import { Postcard, findRip } from "./postcard.js";
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -32,6 +32,14 @@ function answers(pr) {
   }
   return "";
 }   // the last few retired messages, oldest faintest
+
+/* under the name prompt, your saved characters: a quiet line of names to carry on with (winport getline) */
+function savesLine(pr) {
+  const o = pr.saves; if (!o) return "";
+  const names = o.names.map((g) => `<button data-key="${SAVE_KEY.PICK + g.i}"${g.i === o.at ? ' class="on"' : ""}>${esc(g.name)}</button>`).join('<span class="dot">·</span>');
+  return `<p class="saves"><span class="lead">or carry on as</span>${names}${o.more ? `<span class="more">+${o.more}</span>` : ""}</p>`
+    + `<p class="saves who">${o.who ? esc(o.who) : "\u00a0"}</p>`;
+}
 
 export class View3D extends TextView {
   constructor(root, world) {
@@ -87,7 +95,7 @@ export class View3D extends TextView {
       if (pr.input !== undefined) html += ` <span class="input">${esc(pr.input)}</span><span class="caret"> </span>`;
       html += `</p>`;
       if (pr.hint) html += `<p class="hint">${esc(pr.hint)}</p>`;
-      html += answers(pr);
+      html += answers(pr) + savesLine(pr);
     }
     this.msgEl.innerHTML = html;
     this.syncChoices();
@@ -105,7 +113,7 @@ export class View3D extends TextView {
       const pr = p.prompt;
       html += `<p class="prompt">${esc(pr.text)}`;
       if (pr.input !== undefined) html += ` <span class="input">${esc(pr.input)}</span><span class="caret"> </span>`;
-      html += `</p>` + answers(pr);
+      html += `</p>` + answers(pr) + savesLine(pr);
     }
     if (html === this.subsHtml) return;
     // typing into a question changes only what's typed: set that alone, so the line doesn't fade in again

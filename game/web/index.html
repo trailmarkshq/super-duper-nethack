@@ -178,6 +178,18 @@ input[type=checkbox]{accent-color:var(--ember);margin:0}
 .choices.dir .pad button{justify-content:center;padding:0;line-height:1.25;border:1px solid var(--rule)}
 .choices.dir .pad button.self kbd{color:var(--bone-faint)}
 #subs .choices{pointer-events:auto}
+/* the name prompt's saved characters: a faint line of names under it, the chosen one in ember, who it is below */
+p.saves{font-family:var(--mono);font-size:11px;letter-spacing:.03em;color:var(--bone-faint);margin-top:16px!important;pointer-events:auto;display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;gap:2px 0}
+p.saves.who{margin-top:3px!important;font-size:10px;opacity:.8}
+.msg p.saves{justify-content:flex-start}
+p.saves .lead{margin-right:6px;opacity:.7}
+p.saves .dot{opacity:.4}
+p.saves .more{margin-left:6px;opacity:.55}
+p.saves button{all:unset;cursor:pointer;color:var(--bone-faint);padding:0 5px;transition:color .2s}
+p.saves button:hover{color:var(--bone)}
+p.saves button.on{color:var(--ember)}
+body.film:not(.playing) #subs p.saves{font-size:.42em;margin-bottom:0}
+body.film:not(.playing) #subs p.saves.who{font-size:.38em}
 /* menus on the right: the hero and the room stay in view */
 .overlay.side{top:calc(14px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));left:auto;transform:none;
   width:max-content;min-width:min(38ch,calc(100vw - 32px));max-width:min(64ch,46vw,calc(100vw - 32px));max-height:calc(100vh - 28px);white-space:normal}
@@ -377,7 +389,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label for="cYaw">Camera turn</label><input id="cYaw" type="range" min="-180" max="180" step="5"><output id="oYaw"></output>
         <label for="cLens">Lens</label><input id="cLens" type="range" min="18" max="135" step="1"><output id="oLens"></output>
         <label for="cRun">Run speed</label><input id="cRun" type="range" min="4" max="40" step="1"><output id="oRun"></output>
-        <label for="cFlora">Plants (test)</label><input id="cFlora" type="range" min="0" max="12" step="1"><output id="oFlora"></output>
+        <label for="cFlora">Depth look (test)</label><input id="cFlora" type="range" min="0" max="12" step="1"><output id="oFlora"></output>
         <label for="cHal">Halation</label><input id="cHal" type="range" min="0" max="1" step="0.05"><output id="oHal"></output>
         <label for="cMark">Zoomed out</label><select id="cMark"><option value="letter">Letters</option><option value="ring">Rings</option><option value="none">Figures only</option></select><output></output>
         <label for="cMemo">Memory</label><select id="cMemo"><option value="letters">Letters</option><option value="built">Built</option><option value="none">Nothing</option></select><output></output>
@@ -389,6 +401,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label class="chk" for="cBreathe"><input id="cBreathe" type="checkbox"> The frame closes in when it's bad</label>
         <label class="chk" for="cActs"><input id="cActs" type="checkbox"> What you can do, beside the square under the pointer</label>
         <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
+        <label class="chk" for="cFix"><input id="cFix" type="checkbox"> Lit rooms lit by torches and strip lights (else sourceless)</label>
         <label class="chk" for="cCineC"><input id="cCineC" type="checkbox"> Cinematic camera (fights, arrivals, big kills)</label>
         <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
         <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>

@@ -19,6 +19,12 @@ import { CMAP_NAMES, OBJ_CLASS_NAMES, MON_CLASS_NAMES, MONS } from "./symnames.j
 import { mkFigure, planOf, idleBody } from "./bodies.js";
 import { restBeast } from "./beasts.js";
 import { growthFor, mossTint, buildFloraChunk } from "./flora.js";
+import { basementFor, buildBasementChunk } from "./basement.js";
+import { buildFountain, FOUNT_STAND, FOUNT_WET, springNotch } from "./fountains.js";
+import { buildDoor } from "./doors.js";
+import { buildGrimeChunk } from "./grime.js";
+import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
+import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode } from "./fixtures.js";
 import { parseGear, gearKey, heroIdle } from "./gear.js";
 import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
 import { isSwallowSym, whirls, insideUniforms, buildFlesh, INSIDE_GLSL } from "./swallow.js";
@@ -42,6 +48,16 @@ const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the 
 import { heroMotion, monMotion, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt } from "./motions.js";
 
 const THREE = globalThis.THREE;
+/* three's light loop does all the lighting sums for every point light on every pixel, even a light at nothing (the
+   pool keeps its lights, so shaders don't recompile as torches come and go) or a pixel out of a light's reach. Its
+   own falloff already says when a light adds nothing there (directLight.visible): skip the rest then. The picture
+   is the same; zoomed in on a lit room at fine pixels, that was most of a frame */
+{
+  const C = THREE.ShaderChunk, a = "getPointDirectLightIrradiance( pointLight, geometry, directLight );", s = C.lights_fragment_begin, i = s.indexOf(a);
+  const b = "RE_Direct( directLight, geometry, material, reflectedLight );", j = i < 0 ? -1 : s.indexOf(b, i);
+  if (j > 0) C.lights_fragment_begin = s.slice(0, i) + a + "\n\t\tif ( directLight.visible ) {" + s.slice(i + a.length, j) + b + "\n\t\t}" + s.slice(j + b.length);
+  else console.warn("[world3d] light loop not patched");
+}
 const N = W * H;
 const idx = (x, y) => y * W + x;
 const inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
@@ -51,6 +67,12 @@ const cheb = (ax, ay, bx, by) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 const isUnder = (o, p) => { for (let q = o; q; q = q.parent) if (q === p) return true; return false; };
 const femGlyph = (g) => { const N = MONS.length; return (g >= N && g < 2 * N) || (g >= 3 * N && g < 4 * N) || (g >= 5 * N + 1 && g < 6 * N + 1) || (g >= 8 * N + 1 && g < 9 * N + 1); };
 const ORTHO = [[0, -1], [-1, 0], [1, 0], [0, 1]];
+const D8 = [[0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];   // the four sides, then the corners
+/* how far (px, pz) is from the segment a-b */
+function segDist(px, pz, ax, az, bx, bz) {
+  const ux = bx - ax, uz = bz - az, l2 = ux * ux + uz * uz, t = l2 ? Math.min(1, Math.max(0, ((px - ax) * ux + (pz - az) * uz) / l2)) : 0;
+  return Math.hypot(px - ax - ux * t, pz - az - uz * t);
+}
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const BOOT = performance.now();
 /* the world's clock. A hit-stop freezes it for a few hundredths of a second, so a blow lands with weight. */
@@ -100,6 +122,8 @@ const SYM_BOULDER = SYM_X + 2;   // 5.0 gives boulders their own "other" symbol,
 const isObjSym = (s) => (s >= SYM_O && s < SYM_M) || s === SYM_BOULDER;
 const VIS = { COULD: 1, IN_SIGHT: 2, TEMP_LIT: 4 };
 // level typ (include/rm.h) -> what we build
+/* the masonry's texture runs WALL_U units along a wall before it repeats (brickTex) */
+const WALL_U = 8;
 const K = { STONE: 0, WALL: 1, ROOM: 2, CORR: 3, DOOR: 4, POOL: 5, LAVA: 6, FEAT: 7, TREE: 8, BARS: 9, ICE: 10, FOUNT: 11 };
 const TYP_K = new Uint8Array(128);
 for (let t = 1; t <= 12; t++) TYP_K[t] = K.WALL;
@@ -168,6 +192,8 @@ function vn2(x, y) { const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi
 function fbm2(x, y, o) { let s = 0, a = .5, f = 1, n = 0; for (let i = 0; i < o; i++) { s += a * vn2(x * f, y * f); n += a; a *= .5; f *= 2.03; } return s / n; }
 function vn2p(x, y, p) { const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi), v = sm(y - yi), m = (q) => ((q % p) + p) % p; const a = h3(m(xi), m(yi), 7), b = h3(m(xi + 1), m(yi), 7), c = h3(m(xi), m(yi + 1), 7), d = h3(m(xi + 1), m(yi + 1), 7); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
 function fbmP(x, y, o, p) { let s = 0, a = .5, f = 1, n = 0; for (let i = 0; i < o; i++) { s += a * vn2p(x * f, y * f, p * f); n += a; a *= .5; f *= 2; } return s / n; }
+function vn2q(x, y, px, py) { const xi = Math.floor(x), yi = Math.floor(y), u = sm(x - xi), v = sm(y - yi), mx = (q) => ((q % px) + px) % px, my = (q) => ((q % py) + py) % py; const a = h3(mx(xi), my(yi), 7), b = h3(mx(xi + 1), my(yi), 7), c = h3(mx(xi), my(yi + 1), 7), d = h3(mx(xi + 1), my(yi + 1), 7); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
+function fbmQ(x, y, o, px, py) { let s = 0, a = .5, f = 1, n = 0; for (let i = 0; i < o; i++) { s += a * vn2q(x * f, y * f, px * f, py * f); n += a; a *= .5; f *= 2; } return s / n; }
 /* height field -> tangent-space normal map; `m` pixels of margin are read but not written */
 function heightToNormal(hgt, w, h, strength, wrap, m = 0) {
   const ow = w - 2 * m, oh = h - 2 * m;
@@ -217,7 +243,7 @@ const cellRng = (x, y, salt) => mulberry32((Math.imul(x + 1, 73856093) ^ Math.im
 // ================================================================ World3D
 export class World3D {
   constructor(canvas) {
-    this.canvas = canvas;
+    this.canvas = canvas; this.WALL_U = WALL_U; this.W = W; this.vn2 = vn2;
     this.ok = !!THREE;
     if (!this.ok) return;
     try { this.init(); } catch (e) { console.error(e); this.ok = false; }
@@ -305,6 +331,7 @@ export class World3D {
     this.hole = new Uint8Array(N); this.floraBlock = new Uint8Array(N);
     this.flyCells = new Set(); this.flights = [];   // squares NetHack is drawing something in flight on
     this.seenStone = new Uint8Array(N);   // stone the hero has actually had in sight: only that is built as rock
+    this.stoneSeen = new Uint8Array(N);   // NetHack's own record of it (levl.seenv), which outlives leaving the level
     this.rowsDirty = new Set(); for (let y = 0; y < H; y++) this.rowsDirty.add(y);
     this.ledger = -1; this.ux = 0; this.uy = 0; this.active = false;
     this.lampCarried = false; this.lampOn = false; this.lightRadius = 1;
@@ -432,7 +459,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const bt = this.brickTex(), rk = this.rockTex();
     this.wallMat = dissolve(new THREE.MeshStandardMaterial({ map: bt.map, normalMap: bt.normal, roughnessMap: bt.rough, color: C("#c4bcb0"), roughness: 1, vertexColors: true }), "attr");
     this.rubbleMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#8f877b"), roughness: 1, flatShading: true, vertexColors: true }), "attr");
-    this.rockMat = dissolve(new THREE.MeshStandardMaterial({ map: rk.map, normalMap: rk.normal, normalScale: new THREE.Vector2(.45, .45), color: C("#9a9184"), roughness: 1, flatShading: true, vertexColors: true }), "rock");
+    this.rockMat = dissolve(new THREE.MeshStandardMaterial({ map: rk.map, normalMap: rk.normal, normalScale: new THREE.Vector2(.45, .45), color: C("#bdb4a6"), roughness: 1, flatShading: true, vertexColors: true }), "rock");
+    initTunnels(this);   // strata, pick marks, and what's left on the rock (tunnels.js)
     this.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
     this.waterMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
     this.lavaMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#2a0a04"), roughness: .92, emissive: C("#e0542e"), emissiveIntensity: 1.1 }), "rock");
@@ -530,47 +558,90 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     return n + (fit * 1.02 - n) * ov;
   }
 
+  /* the masonry, one long run of it: WALL_U units of wall along and one up (buildWallChunk's uv divides by
+     WALL_U), so a wall goes a long way before it repeats; once a square, it brought the grid back. Plain regular
+     courses a quarter high, each stone its own length, no joint over another. Hand-laid, not machined: each
+     stone's face is a little out of true (leaning a touch either way, bellied), now and then one stands a little
+     proud of its neighbours or has settled back, and the arrises are worn, not ruled. Only in the relief (normal
+     map) and a hair of shade: a stone that stands out catches a little more light. */
   brickTex() {
-    const s = 128, c = document.createElement("canvas"); c.width = c.height = s; const g = c.getContext("2d");
-    const hgt = new Float32Array(s * s);
-    g.fillStyle = "#2a2622"; g.fillRect(0, 0, s, s);
+    const SW = 128 * WALL_U, s = 128, c = document.createElement("canvas"); c.width = SW; c.height = s; const g = c.getContext("2d");
+    const im = g.createImageData(SW, s), D = im.data, hgt = new Float32Array(SW * s), sid = new Int32Array(SW * s).fill(-1);
     const rows = 4, rh = s / rows;
+    for (let i = 0; i < SW * s; i++) { const n = (fbmQ((i % SW) / 8, ((i / SW) | 0) / 8, 2, SW / 8, 16) - .5) * 14;
+      D[i * 4] = 42 + n; D[i * 4 + 1] = 38 + n; D[i * 4 + 2] = 34 + n; D[i * 4 + 3] = 255; }
+    // the courses, each laid from a start of its own right round the run, so it joins up where it wraps; a joint
+    // never sits right over the one below or above (stacked joints split a wall)
+    const stones = [], joints = Array.from({ length: rows }, () => []);
+    const near = (r, jx) => r >= 0 && r < rows && joints[r].some((q) => Math.abs((((jx - q) % SW) + SW * 1.5) % SW - SW / 2) < 7);
     for (let r = 0; r < rows; r++) {
-      let x = -(r % 2) * 26 - R() * 8;
-      while (x < s) {
-        const w = 34 + R() * 30, v = Math.floor(76 + R() * 36), tilt = (R() - .5) * .25; g.fillStyle = `rgb(${v},${v - 4},${v - 11})`;
-        for (const o of [-s, 0, s]) {
-          const x0 = Math.round(x + o + 2), y0 = r * rh + 2, x1 = Math.round(x + o + w - 1), y1 = y0 + rh - 3;
-          g.fillRect(x0, y0, x1 - x0, y1 - y0);
-          for (let py = Math.max(0, y0); py < Math.min(s, y1); py++) for (let px = Math.max(0, x0); px < Math.min(s, x1); px++) {
-            const e = Math.min(px - x0, x1 - 1 - px, py - y0, y1 - 1 - py), bev = sm(Math.min(1, (e + .5) / 3.5));
-            hgt[py * s + px] = .3 + .7 * bev + (fbmP(px / 8, py / 8, 3, 16) - .5) * .35 + tilt * (px - x0) / w;
-          }
-        }
+      const st = Math.round(R() * 30), end = st + SW;
+      let x = st;
+      while (x < end - 1) {
+        let w = 34 + R() * 30;
+        for (let tries = 0; tries < 4 && (near(r - 1, x + w) || near(r + 1, x + w)); tries++) w += 9;
+        if (x + w > end - 14) w = end - x;
+        joints[r].push(x + w);
+        const pr = R(), proud = pr < .12 ? .16 + R() * .16 : pr > .93 ? -.12 - R() * .08 : (R() - .5) * .06;
+        stones.push({ x0: x, x1: x + w, y0: r * rh, y1: (r + 1) * rh, v: 76 + R() * 36, tilt: (R() - .5) * .3, tiltY: (R() - .5) * .22, belly: R() * .16, proud });
         x += w;
       }
     }
-    const im = g.getImageData(0, 0, s, s); for (let i = 0; i < im.data.length; i += 4) { const n = (R() - .5) * 22; im.data[i] += n; im.data[i + 1] += n; im.data[i + 2] += n; hgt[i / 4] += n * .0015; }
+    stones.forEach((t, id) => {
+      const xa = Math.round(t.x0), xb = Math.round(t.x1), w = xb - xa, h = t.y1 - t.y0;
+      for (let py = Math.round(t.y0); py < Math.round(t.y1); py++) for (let qx = xa; qx < xb; qx++) {
+        const px = ((qx % SW) + SW) % SW, i = py * SW + px;
+        // worn edges: the stone's outline wanders a pixel or two, more at the corners
+        const wear = (fbmQ(px / 4, py / 4, 2, SW / 4, 32) - .5) * 3.2;
+        const e = Math.min(qx - xa - 1, xb - 1 - qx - 1, py - t.y0 - 1, t.y1 - 1 - py - 1) + wear; if (e < 0) continue;
+        const u = (qx - xa) / w, v = (py - t.y0) / h, bev = sm(Math.min(1, (e + .5) / 3.5)), f = fbmQ(px / 8, py / 8, 3, SW / 8, 16);
+        hgt[i] = .3 + (.7 + t.proud) * bev + (f - .5) * .35 + t.tilt * u + t.tiltY * v + t.belly * Math.sin(Math.PI * u) * Math.sin(Math.PI * v); sid[i] = id;
+        const sh = t.v * (.82 + .18 * bev) * (1 + .35 * t.proud);
+        D[i * 4] = sh; D[i * 4 + 1] = sh - 4; D[i * 4 + 2] = sh - 11;
+      }
+    });
+    for (let i = 0; i < SW * s; i++) { const n = (R() - .5) * 22; D[i * 4] += n; D[i * 4 + 1] += n; D[i * 4 + 2] += n; hgt[i] += n * .0015; }
     /* damp: water seeps down the wall in streaks and sweats on some stones, so the masonry glistens where the
        lamp catches it and the highlights slide as it swings. Wet is darker and smoother; dry stays matte. */
-    const rc = document.createElement("canvas"); rc.width = rc.height = s; const rg = rc.getContext("2d"), ri = rg.createImageData(s, s);
-    const sweat = new Float32Array(64); for (let q = 0; q < 64; q++) sweat[q] = R() < .2 ? .5 + R() * .5 : 0;
-    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-      const streak = Math.pow(Math.max(0, fbmP(x / 5, y / 40, 3, 26) - .52) / .48, .8) * (.55 + .45 * fbmP(x / 9 + 4, y / 9, 2, 14));
-      const brick = sweat[(((y / 32) | 0) * 16 + ((x / 9) | 0)) & 63] * (hgt[y * s + x] > .75 ? 1 : .4);
-      const wet = Math.min(1, streak * 1.4 + brick * .7), i = (y * s + x) * 4;
-      im.data[i] *= 1 - .3 * wet; im.data[i + 1] *= 1 - .28 * wet; im.data[i + 2] *= 1 - .24 * wet;
-      const r = Math.round(255 * (.9 - .62 * wet)); ri.data[i] = ri.data[i + 1] = ri.data[i + 2] = r; ri.data[i + 3] = 255;
+    const rc = document.createElement("canvas"); rc.width = SW; rc.height = s; const rg = rc.getContext("2d"), ri = rg.createImageData(SW, s);
+    const sweat = stones.map(() => R() < .2 ? .5 + R() * .5 : 0);
+    for (let y = 0; y < s; y++) for (let x = 0; x < SW; x++) {
+      const streak = Math.pow(Math.max(0, fbmQ(x / 4, y / 32, 3, SW / 4, 4) - .52) / .48, .8) * (.55 + .45 * fbmQ(x / 8 + 4, y / 8, 2, SW / 8, 16));
+      const i = y * SW + x, brick = (sid[i] >= 0 ? sweat[sid[i]] : 0) * (hgt[i] > .75 ? 1 : .4);
+      const wet = Math.min(1, streak * 1.4 + brick * .7), o = i * 4;
+      D[o] *= 1 - .3 * wet; D[o + 1] *= 1 - .28 * wet; D[o + 2] *= 1 - .24 * wet;
+      const r = Math.round(255 * (.9 - .62 * wet)); ri.data[o] = ri.data[o + 1] = ri.data[o + 2] = r; ri.data[o + 3] = 255;
     }
     g.putImageData(im, 0, 0); rg.putImageData(ri, 0, 0);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
     const rough = new THREE.CanvasTexture(rc); rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
-    return { map: t, normal: heightToNormal(hgt, s, s, 1.6, true), rough };
+    return { map: t, normal: heightToNormal(hgt, SW, s, 1.6, true), rough };
   }
   rockTex() {
     const s = 128, c = document.createElement("canvas"); c.width = c.height = s; const g = c.getContext("2d"); const im = g.createImageData(s, s);
     const hgt = new Float32Array(s * s);
     for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { const f = fbmP(x / 16, y / 16, 5, 8), nz = R() - .5; const v = 50 + f * 70 + nz * 16; const i = (y * s + x) * 4; im.data[i] = v; im.data[i + 1] = v * .94; im.data[i + 2] = v * .86; im.data[i + 3] = 255; hgt[y * s + x] = f * 2.2; }
+    /* the tunnels were dug by hand: pick marks, short grooves in runs of a few side by side, nearly all at the one
+       slant of the same swing, some places worked over twice; the groove dark and a hair lighter at its lip */
+    const cutB = new Float32Array(s * s), lipB = new Float32Array(s * s);
+    for (let q = 0; q < 34; q++) {
+      const cx = R() * s, cy = R() * s, a = -.85 + (R() - .5) * .5 + (R() < .15 ? 1.4 : 0), ca = Math.cos(a), sa = Math.sin(a);
+      const n = 3 + Math.floor(R() * 4), len = 9 + R() * 13, sp = 2.6 + R() * 1.4, dep = .35 + R() * .35;
+      for (let k = 0; k < n; k++) {
+        const ox = cx - sa * (k - n / 2) * sp + (R() - .5) * 2, oy = cy + ca * (k - n / 2) * sp + (R() - .5) * 2, L = len * (.7 + R() * .5);
+        for (let t = -2; t <= L + 2; t += .5) for (let w = -2; w <= 2; w += .5) {
+          const px = Math.round(ox + ca * t - sa * w), py = Math.round(oy + sa * t + ca * w), X = ((px % s) + s) % s, Y = ((py % s) + s) % s, j = Y * s + X;
+          const end = Math.min(1, Math.max(0, Math.min(t, L - t) / 3)), aw = Math.abs(w);
+          if (aw < 1) cutB[j] = Math.max(cutB[j], end * (1 - aw * .6) * dep);   // a groove, then a little lip
+          else if (aw < 1.6) lipB[j] = Math.max(lipB[j], end * .25 * dep);
+        }
+      }
+    }
+    for (let j = 0; j < s * s; j++) {
+      const c_ = cutB[j], l_ = c_ > 0 ? 0 : lipB[j]; if (!c_ && !l_) continue;
+      hgt[j] += -c_ * .25 + l_ * .12;
+      const o = j * 4, k_ = 1 - .3 * c_ + .1 * l_; im.data[o] *= k_; im.data[o + 1] *= k_; im.data[o + 2] *= k_;
+    }
     g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
     return { map: t, normal: heightToNormal(hgt, s, s, 3, true) };
   }
@@ -633,7 +704,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.townSacked = n < 0;   // Orcish Town: what houses still stand have lost their shutters
     const old = this.town;
-    for (let i = 0; i < N; i++) if ((old ? old[i] : 0) !== nb[i]) this.markDirtyAround(i % W, (i / W) | 0);
+    for (let i = 0; i < N; i++) if ((old ? old[i] : 0) !== nb[i]) { this.markDirtyAround(i % W, (i / W) | 0); this.propsDirty = true; }   // (a town's fountains are wells)
     this.town = nb;
   }
 
@@ -641,20 +712,99 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const c of this.chunks) if (x >= c.x0 - 2 && x < c.x1 + 2 && y >= c.y0 - 2 && y < c.y1 + 2) c.dirty = true;
   }
 
+  /* where water comes through: a few seeps per level, patches a few squares across, from a noise field of the
+     level's own (levelSeed). Plants gather at them near the surface; deeper, water runs down the walls there
+     (grime.js), and spiders keep away from them */
+  seep(wx, wz) {
+    const o = (levelSeed % 997) * .61;
+    return sm(Math.min(1, Math.max(0, (fbm2(wx * .21 + o, wz * .21 - o * .7, 3) - .57) / .12)));
+  }
+  /* how well things grow on a square: plants need light and water together. Light: a lit room (NetHack's own,
+     remembered), and on the first two levels the daylight down the up stairs. Water: a fountain, pool, moat or
+     sink within a few squares, or a seep. Lit and wet is lush; lit and dry, a few tufts; dark and wet, only moss;
+     dark and dry, nothing. Read smoothly between squares (habAt), so there's no square's edge in it */
+  updateHabitat() {
+    const hab = this.habitat ||= new Float32Array(N), wet = [], up = [], shallow = !!this.growth?.surface;
+    for (let i = 0; i < N; i++) {
+      const k = this.cls[i];
+      if (k === K.FOUNT || k === K.POOL || k === K.FEAT && this.typ[i] === TYP.SINK) wet.push([i % W + .5, ((i / W) | 0) + .5]);
+      if (k === K.FEAT && (this.typ[i] === TYP.STAIRS || this.typ[i] === TYP.LADDER) && this.way[i] === 1) up.push([i % W + .5, ((i / W) | 0) + .5]);
+    }
+    for (let i = 0; i < N; i++) {
+      const x = i % W + .5, y = ((i / W) | 0) + .5;
+      let L = this.litEver?.[i] ? 1 : 0, Wt = this.seep(x, y);
+      if (shallow) for (const [ux, uy] of up) L = Math.max(L, 1 - Math.hypot(x - ux, y - uy) / 4);
+      for (const [wx, wy] of wet) Wt = Math.max(Wt, 1 - Math.hypot(x - wx, y - wy) / 3.5);
+      const dry = shallow ? .55 : .3;   // near the surface rain finds its way down everywhere, a little
+      hab[i] = L > 0 ? L * (dry + (1 - dry) * Wt) + (1 - L) * .4 * Wt : .4 * Wt;
+    }
+    for (const c of this.chunks) {
+      let sig = "";
+      for (let y = c.y0 - 2; y < c.y1 + 2; y++) for (let x = c.x0 - 2; x < c.x1 + 2; x++) sig += inb(x, y) ? Math.round(hab[idx(x, y)] * 7) : 0;
+      // (that only moves moss and plants a little: rebuilt once the hero stands still, not mid-step. See rebuildChunks)
+      if (sig !== c.habSig) { if (c.habSig !== undefined) c.habDirty = true; c.habSig = sig; }
+    }
+  }
+  habAt(wx, wz) {
+    const hab = this.habitat; if (!hab) return 1;
+    const fx = wx - .5, fz = wz - .5, x0 = Math.floor(fx), z0 = Math.floor(fz), u = fx - x0, v = fz - z0;
+    const H = (x, z) => inb(x, z) ? hab[idx(x, z)] : 0;
+    return (H(x0, z0) * (1 - u) + H(x0 + 1, z0) * u) * (1 - v) + (H(x0, z0 + 1) * (1 - u) + H(x0 + 1, z0 + 1) * u) * v;
+  }
+
+  /* a room's floor wears where people cross it: between its doors, and to its stairs, altar, throne or fountain.
+     Only what the hero knows: doors they've seen (a secret door is wall until found) and features they've seen.
+     Each room's places are joined by the shortest tree, so four doors give three paths, not six. Not in Sokoban's
+     garden nor a town. The chunks a path reaches rebuild their floors when what reaches them changes */
+  updateWear() {
+    const segs = [];
+    if (!this.soko && !(this.town && this.town.some((v) => v))) {
+      const room = (i) => { const k = this.cls[i]; return k === K.ROOM || k === K.FEAT || k === K.FOUNT; };
+      const goal = (i) => this.cls[i] === K.FOUNT || this.cls[i] === K.FEAT && [TYP.STAIRS, TYP.LADDER, TYP.ALTAR, TYP.THRONE].includes(this.typ[i]);
+      const seen = new Uint8Array(N);
+      for (let i0 = 0; i0 < N; i0++) {
+        if (seen[i0] || !room(i0)) continue;
+        const st = [i0], ends = new Map(); seen[i0] = 1; let size = 0;
+        while (st.length) {
+          const i = st.pop(), x = i % W, y = (i / W) | 0; size++;
+          if (goal(i)) ends.set(i, [x + .5, y + .5]);
+          for (const [dx, dy] of ORTHO) {
+            if (!inb(x + dx, y + dy)) continue; const j = idx(x + dx, y + dy);
+            if (this.cls[j] === K.DOOR) ends.set(j, [x + dx + .5, y + dy + .5]);
+            else if (!seen[j] && room(j)) { seen[j] = 1; st.push(j); }
+          }
+        }
+        const P = [...ends.values()]; if (P.length < 2 || size < 6) continue;
+        const inT = [0], out = P.map((_, q) => q).slice(1);
+        while (out.length) {
+          let best = 1e9, bi = 0, bo = 0;
+          for (const a of inT) for (let o = 0; o < out.length; o++) { const d = Math.hypot(P[a][0] - P[out[o]][0], P[a][1] - P[out[o]][1]); if (d < best) { best = d; bi = a; bo = o; } }
+          const bq = out.splice(bo, 1)[0]; inT.push(bq); segs.push([P[bi][0], P[bi][1], P[bq][0], P[bq][1]]);
+        }
+      }
+    }
+    this.wearSegs = segs;
+    for (const c of this.chunks) {
+      const mine = segs.filter((g) => Math.max(g[0], g[2]) > c.x0 - 1.2 && Math.min(g[0], g[2]) < c.x1 + 1.2 && Math.max(g[1], g[3]) > c.y0 - 1.2 && Math.min(g[1], g[3]) < c.y1 + 1.2);
+      const sig = mine.map((g) => g.join(",")).join(";");
+      if (sig !== (c.wearSig || "")) { c.wearSig = sig; c.wear = mine; c.dirty = true; }
+    }
+  }
+
   /* all: the floor too (a new level); a rebuild keeps the floor for buildFloorChunk to reuse if nothing it
      reads has changed */
   disposeChunk(c, all = true) {
-    if (all && c.floor) { c.floor.mesh.geometry.dispose(); for (const r of c.floor.res) r.dispose(); c.floor = null; c.floorMat = null; }
+    if (all) { this.floorJobs?.delete(c); this.dropFloor(c); }
     if (!c.group) return;
     this.levelRoot.remove(c.group);
     c.group.traverse((o) => { if (o.geometry && o !== c.floor?.mesh) o.geometry.dispose(); });
     for (const r of c.own) r.dispose();
-    c.own = []; c.group = null;
+    c.own = []; c.group = null; c.fixtures = [];
   }
 
   buildChunk(c) {
     this.disposeChunk(c, false);
-    c.dirty = false;
+    c.dirty = false; c.habDirty = false;
     const g = new THREE.Group();
     let any = false;
     for (let y = c.y0; y < c.y1 && !any; y++) for (let x = c.x0; x < c.x1; x++) if (this.cls[idx(x, y)] !== K.STONE) { any = true; break; }
@@ -666,6 +816,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.buildRockChunk(c, g);
     this.buildLiquidChunk(c, g);
     buildFloraChunk(this, c, g, cellRng, K);
+    c.fixtures = [];
+    if (this.base) buildBasementChunk(this, c, g, cellRng, K, TYP);
+    buildFixtureChunk(this, c, g, cellRng, K);
+    buildTunnelChunk(this, c, g, cellRng, K);
+    buildGrimeChunk(this, c, g, cellRng, K);   // after the torches: a cobweb doesn't last by a flame
     c.group = g; this.levelRoot.add(g);
   }
 
@@ -685,22 +840,79 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (edge) { kk.push(this.kAt(x, y) === K.FOUNT ? 1 : 0); continue; }
         kk.push(this.kAt(x, y), this.isSolid(x, y) ? 1 : 0, this.town && inb(x, y) ? this.town[idx(x, y)] || 0 : 0);
       }
-      key = kk.join(",") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko;
+      key = kk.join(",") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + (this.oracleLv === this.ledger) + "|" + !!this.base + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
     }
-    if (c.floor && c.floor.key === key && key) { group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; return; }
-    if (c.floor) { c.floor.mesh.geometry.dispose(); for (const r of c.floor.res) r.dispose(); c.floor = null; c.floorMat = null; }
-    if (!anyFloor) return;
+    if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; return; }
+    /* only the plants' habitat changed (light found nearby): that only tints the moss, so retint those pixels of the
+       floor already painted rather than paint it again (a full floor is 20-60ms, which was a hitch on a step) */
+    const base = (s) => s.slice(0, s.lastIndexOf("|"));
+    if (c.floor?.moss && key && base(c.floor.key) === base(key)) {
+      const { idx: mi, rgb, ml, cv } = c.floor.moss, gro = this.growth, cw = cv.width, ctx = cv.getContext("2d"), img = ctx.getImageData(0, 0, cw, cv.height), d = img.data;
+      for (let q = 0; q < mi.length; q++) {
+        const p = mi[q], wx = x0 + (p % cw + .5) / CP, wz = y0 + (((p / cw) | 0) + .5) / CP, mL = ml[q];
+        const hb = Math.min(1, this.habAt(wx, wz) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb);
+        d[p * 4] = Math.min(255, rgb[q * 3] * tt[0]); d[p * 4 + 1] = Math.min(255, rgb[q * 3 + 1] * tt[1]); d[p * 4 + 2] = Math.min(255, rgb[q * 3 + 2] * tt[2]);
+      }
+      ctx.putImageData(img, 0, 0); c.floor.res[0].needsUpdate = true; c.floor.key = key; this.floorJobs?.delete(c);
+      group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; return;
+    }
+    const jobs = this.floorJobs ||= new Map();
+    if (!anyFloor) { jobs.delete(c); this.dropFloor(c); return; }
+    /* a floor already showing whose squares changed (one more seen as you walk): keep showing it, and paint the new
+       one a slice a frame (rebuildChunks), swapping it in when done. Painted at once it took 20-60ms, a hitch on
+       every step that showed a square. A chunk's first floor, and a level's first build, are painted at once */
+    if (c.floor && this.builtOnce) {
+      group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material;
+      const j = jobs.get(c); if (!j || j.key !== key) jobs.set(c, { key, it: this.paintFloor(c, key) });
+      return;
+    }
+    jobs.delete(c); this.dropFloor(c);
+    const it = this.paintFloor(c, key); let r; while (!(r = it.next()).done);
+    this.installFloor(c, r.value, group);
+  }
+  dropFloor(c) { if (c.floor) { c.floor.mesh.parent?.remove(c.floor.mesh); c.floor.mesh.geometry.dispose(); for (const r of c.floor.res) r.dispose(); c.floor = null; c.floorMat = null; } }
+  installFloor(c, f, group = c.group) { if (c.floor !== f) this.dropFloor(c); c.floor = f; c.floorMat = f.mesh.material; group?.add(f.mesh); }
+  /* every few frames, a slice of the floors waiting to be painted (buildFloorChunk), nearest first */
+  pumpFloors(budget) {
+    if (!this.floorJobs?.size) return;
+    const t0 = performance.now(), ux = this.ux + .5, uy = this.uy + .5;
+    const q = [...this.floorJobs].sort(([a], [b]) => Math.hypot((a.x0 + a.x1) / 2 - ux, (a.y0 + a.y1) / 2 - uy) - Math.hypot((b.x0 + b.x1) / 2 - ux, (b.y0 + b.y1) / 2 - uy));
+    for (const [c, j] of q) {
+      while (performance.now() - t0 < budget) { const r = j.it.next(); if (r.done) { this.floorJobs.delete(c); this.installFloor(c, r.value); break; } }
+      if (performance.now() - t0 >= budget) return;
+    }
+  }
+  /* the floor's painting, a slice of rows at a time (a generator): returns what installFloor puts in place */
+  *paintFloor(c, key) {
+    const { x0, y0, x1, y1 } = c, CP = 32;
     const cw = (x1 - x0) * CP, ch = (y1 - y0) * CP, mw = cw + 2, mh = ch + 2;
     const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
     const ctx = cv.getContext("2d"), img = ctx.createImageData(cw, ch), d = img.data;
     const fh = new Float32Array(mw * mh).fill(.5), rg = new Uint8Array(cw * ch).fill(235);
+    const mIdx = [], mRgb = [], mL_ = [];   // the moss pixels, untinted, for a retint (above)
+    /* the fountains near enough to wet this chunk's floor: what they spill gathers in the floor's own hollows,
+       as more of the puddles found everywhere (below), mostly out of a spring's worn notch */
     const founts = [];
-    for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) if (this.kAt(x, y) === K.FOUNT) founts.push([x + .5, y + .5]);
+    for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) if (this.kAt(x, y) === K.FOUNT) {
+      const kind = this.fountKind(idx(x, y)), [amt, rSpill, rElse] = FOUNT_WET[kind], spills = rSpill !== rElse;
+      const a = spills ? springNotch(this, x, y, cellRng(x, y, 67)) : 0;
+      founts.push([x + .5, y + .5, amt, rSpill, rElse, Math.cos(a), Math.sin(a), spills]);
+    }
     // open or not, per square: looked up once for the chunk and its border (the shading below asks for every pixel)
     const SB = 2, sw = x1 - x0 + 2 * SB, open = new Uint8Array(sw * (y1 - y0 + 2 * SB));
     for (let y = y0 - SB; y < y1 + SB; y++) for (let x = x0 - SB; x < x1 + SB; x++) open[(y - y0 + SB) * sw + (x - x0 + SB)] = this.isSolid(x, y) ? 0 : 1;
     const fl = (x, y) => open[(y - y0 + SB) * sw + (x - x0 + SB)] === 1;
     const gro = this.growth && (this.growth.life > 0 || this.growth.dead > 0) ? this.growth : null;
+    /* a corridor is a path: the line feet take through each square runs to the middle of every side it opens onto
+       (cutting a corner only where neither side runs that way), packed and a little lower, grit kicked to the edges */
+    const walkK = (x, y) => { const k = this.kAt(x, y); return k === K.CORR || k === K.DOOR || k === K.ROOM || k === K.FEAT || k === K.FOUNT || k === K.ICE; };
+    const cmask = new Map(), corrMask = (x, y) => {
+      const q = x * 512 + y; let m = cmask.get(q); if (m !== undefined) return m;
+      m = 0; for (let b = 0; b < 8; b++) { const [dx, dy] = D8[b]; if (!walkK(x + dx, y + dy)) continue;
+        if (b >= 4 && (walkK(x + dx, y) || walkK(x, y + dy))) continue; m |= 1 << b; }
+      cmask.set(q, m); return m;
+    };
+    const wear = c.wear || [];   // the worn paths across rooms that reach this chunk (updateWear)
     /* a town (patch 0016): its streets are cobbled, the paving giving out raggedly into the cave floor; inside
        a house the floor is boards */
     const town = this.town && this.town.some((v) => v) ? this.town : null;
@@ -712,6 +924,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       return sm(Math.min(1, Math.max(0, (m + (fbm2(wx * 2.6 + 9, wz * 2.6 + 4, 3) - .5) * .7 - .4) / .2)));
     };
     for (let py = -1; py <= ch; py++) {
+      if ((py & 15) === 15) yield;
       const wz = y0 + (py + .5) / CP, cy = Math.floor(wz);
       for (let px = -1; px <= cw; px++) {
         const wx = x0 + (px + .5) / CP, cx = Math.floor(wx), k = this.kAt(cx, cy);
@@ -723,22 +936,56 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const n = fbm2(wx * 3.1, wz * 3.1, 4), fine = vn2(wx * 22, wz * 22);
         let r, gg, b, hh, rough = 235, seamK = 1;
         if (k === K.CORR) {
-          let v = .17 + n * .17 + (fine - .5) * .06;
-          const peb = vn2(wx * 9 + 3, wz * 9 + 11); if (peb > .7) v += (peb - .7) * .8;
+          let dP = 9;
+          { const m = corrMask(cx, cy), ccx = cx + .5, ccz = cy + .5;
+            const qx = wx + (fbm2(wx * 1.3 + 2, wz * 1.3 + 5, 2) - .5) * .22, qz = wz + (fbm2(wx * 1.3 + 8, wz * 1.3 + 1, 2) - .5) * .22;
+            if (!m) dP = Math.hypot(qx - ccx, qz - ccz);
+            for (let bb = 0; bb < 8; bb++) if (m & (1 << bb)) dP = Math.min(dP, segDist(qx, qz, ccx, ccz, ccx + D8[bb][0] * .5, ccz + D8[bb][1] * .5)); }
+          const tk = 1 - sm(Math.min(1, Math.max(0, (dP - .07) / .25))), edge = sm(Math.min(1, Math.max(0, (dP - .2) / .2)));
+          let v = .17 + n * .17 + (fine - .5) * .06 * (1 - .5 * tk);
+          const peb = vn2(wx * 9 + 3, wz * 9 + 11), pt = .7 + .18 * tk - .08 * edge; if (peb > pt) v += (peb - pt) * .8;
+          v *= 1 - .12 * tk;
           r = v; gg = v * .9; b = v * .78;
-          hh = .3 + n * .3 + (peb > .7 ? (peb - .7) * 2.4 : 0) + (fine - .5) * .1;
+          hh = .3 + n * .3 * (1 - .4 * tk) + (peb > pt ? (peb - pt) * 2.4 : 0) + (fine - .5) * .1 * (1 - .6 * tk) + .22 * sm(Math.min(1, dP / .5));
+          rough = Math.round(255 * (.93 - .2 * tk));
+        } else if (k === K.DOOR && !this.soko) {
+          /* a doorway's sill: one long stone across the opening, the same stone as the floor (a paler step reads as
+             something lying there), its middle worn down by every foot that went through */
+          const wl = (xx, yy) => this.isWallAt(xx, yy) || this.kAt(xx, yy) === K.TREE, horiz = wl(cx - 1, cy) || wl(cx + 1, cy);
+          const fa = horiz ? wx - cx : wz - cy, fc = horiz ? wz - cy : wx - cx;   // along the opening, across it
+          const seam = seamK = sm(Math.min(1, Math.min(fc, 1 - fc) / .04));
+          const dip = Math.sin(Math.PI * Math.min(1, Math.max(0, fa))) ** 1.5 * Math.sin(Math.PI * Math.min(1, Math.max(0, fc))) ** .7;
+          const v = (.31 + h3(cx, cy, 9) * .06 + (n - .5) * .11 + (fine - .5) * .04) * (.42 + .58 * seam) * (1 - .05 * dip);
+          hh = .22 + .55 * seam + (n - .5) * .12 + (fine - .5) * .05 * (1 - dip) - .2 * dip;
+          r = v; gg = v * .955; b = v * .9;
+          rough = Math.round(255 * (.84 - .26 * dip));
         } else {
           const qx = wx + (fbm2(wx * 1.7 + 5, wz * 1.7, 2) - .5) * .35, qz = wz + (fbm2(wx * 1.7, wz * 1.7 + 9, 2) - .5) * .35;
           const rowH = .74, row = Math.floor(qz / rowH), off = h3(row, 3, 1) * .9, slabW = .9 + h3(row, 5, 2) * .55;
           const col = Math.floor((qx + off) / slabW), fu = (qx + off) / slabW - col, fv = qz / rowH - row;
           const e = Math.min(Math.min(fu, 1 - fu) * slabW, Math.min(fv, 1 - fv) * rowH);
-          const seam = seamK = sm(Math.min(1, e / .04));
+          let seam = sm(Math.min(1, e / .04));
+          { // a corner knocked off here and there: an angular chip, dark and low like the joint
+            const cid = (fu < .5 ? 0 : 1) + (fv < .5 ? 0 : 2), cr = h3(col * 4 + cid, row, 63) > .62 ? .05 + .08 * h3(col, row * 4 + cid, 65) : 0;
+            if (cr) { const dc = Math.min(fu, 1 - fu) * slabW + Math.min(fv, 1 - fv) * rowH; seam = Math.min(seam, sm(Math.min(1, Math.max(0, (dc - cr) / .03 + .5)))); }
+          }
+          seamK = seam;
           let v = .31 + h3(col, row, 9) * .08 + (n - .5) * .13 + (fine - .5) * .045;
           v *= .42 + .58 * seam;
           hh = .22 + .55 * seam + (n - .5) * .2 + (fine - .5) * .07 + h3(col, row, 11) * .07;
           if (Math.abs(vn2(wx * 4.3, wz * 4.3) - .5) < .012 && h3(col, row, 4) > .55) { v *= .55; hh -= .25; }
           r = v; gg = v * .955; b = v * .9;
           rough = Math.round(255 * (.78 + h3(col, row, 13) * .16 + (1 - seam) * .06));
+          /* where people cross the room (updateWear), worn: smoother and a touch darker, the slabs' edges and their
+             tilt worn down. Elsewhere each slab sits a little out of level, so the lamp finds an edge here and there */
+          let wk = 0;
+          if (wear.length && k === K.ROOM && !this.soko) {
+            const qx = wx + (fbm2(wx * 1.1 + 7, wz * 1.1, 2) - .5) * .34, qz = wz + (fbm2(wx * 1.1, wz * 1.1 + 13, 2) - .5) * .34;
+            let dw = 9; for (const g of wear) dw = Math.min(dw, segDist(qx, qz, g[0], g[1], g[2], g[3]));
+            wk = (1 - sm(Math.min(1, dw / (.24 + .14 * vn2(wx * .9 + 3, wz * .9))))) * .85;
+          }
+          if (!this.soko) hh += ((fu - .5) * (h3(col, row, 59) - .5) + (fv - .5) * (h3(col, row, 61) - .5)) * .24 * (1 - .6 * wk);
+          if (wk > 0) { r *= 1 - .07 * wk; gg *= 1 - .07 * wk; b *= 1 - .07 * wk; hh += (.5 - hh) * .3 * wk; rough = Math.round(rough - 255 * .24 * wk); }
           if (this.ruin && !this.soko) { // the Mines: slabs heaved askew, and here and there one gone, bare earth and grit where it lay
             const ru = this.ruin;
             hh += ((fu - .5) * (h3(col, row, 59) - .5) + (fv - .5) * (h3(col, row, 61) - .5)) * .5 * ru;
@@ -785,7 +1032,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         }
         { // large-scale grime, so no two stretches of floor look the same
           const mac = .76 + .48 * fbm2(wx * .27 + 31, wz * .27 + 17, 3); r *= mac; gg *= mac; b *= mac * (.97 + .06 * fbm2(wx * .5, wz * .5 + 40, 2));
-          const wet = sm(Math.min(1, Math.max(0, (fbm2(wx * .42 + 71, wz * .42 + 3, 3) - .6) / .07)));
+          let bias = 0;
+          for (const [fx2, fz2, amt, rS, rE, nx, nz, spills] of founts) {
+            const dx = wx - fx2, dz = wz - fz2, df = Math.hypot(dx, dz);
+            const toward = spills && df > .01 ? Math.max(0, (dx * nx + dz * nz) / df) : 0, reach = rE + (rS - rE) * toward * toward;
+            const k = 1 - df / (reach * (.85 + .3 * vn2(wx * 1.7 + 5, wz * 1.7 + 9)));   // a ragged edge, not a ring
+            if (k > 0) bias = Math.max(bias, amt * sm(Math.min(1, k * 1.6)));
+          }
+          let wet = sm(Math.min(1, Math.max(0, (fbm2(wx * .42 + 71, wz * .42 + 3, 3) - .6) / .07)));
+          // near a fountain, puddles of their own on a finer noise: several small ones in the floor's dips, more and
+          // closer together near the source, whatever the level's own puddles happen to be doing here
+          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (fbm2(wx * 1.25 + 19, wz * 1.25 + 41, 2) - .66 + bias) / .07))));
           if (wet > 0 && !this.soko) { r *= 1 - .4 * wet; gg *= 1 - .38 * wet; b *= 1 - .3 * wet; hh += (.45 - hh) * wet * .75 * (1 - cobK); rough = Math.min(rough, Math.round(255 * (.86 - .7 * wet * (1 - .7 * cobK)))); }   // wet cobbles would glitter
         }
         fh[hi] = hh;
@@ -797,15 +1054,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (!fl(cx, cy + 1)) ao *= .45 + .55 * sm(Math.min(1, (1 - fz) / .45));
         const corner = (ox, oy, ux, uy) => { if (!fl(cx + ox, cy + oy) && fl(cx + ox, cy) && fl(cx, cy + oy)) ao *= .55 + .45 * sm(Math.min(1, Math.hypot(ux, uy) / .5)); };
         corner(-1, -1, fx, fz); corner(1, -1, 1 - fx, fz); corner(-1, 1, fx, 1 - fz); corner(1, 1, 1 - fx, 1 - fz);
-        for (const [fx2, fz2] of founts) {
-          const df = Math.hypot(wx - fx2, wz - fz2);
-          if (df < 2.1) { const kk = (1 - df / 2.1) * (.5 + .5 * vn2(wx * 5, wz * 5)); r *= 1 - .4 * kk; gg *= 1 - .34 * kk; b *= 1 - .22 * kk; rough = Math.min(rough, Math.round(255 * (.9 - .7 * kk))); }
-        }
         if (gro) { // moss creeps out from the foot of the walls and lives in the seams between slabs
           const patch = fbm2(wx * 1.1 + 13, wz * 1.1 + 5, 3), edge = Math.min(1, (1 - ao) * 1.8);
           let mL = sm(Math.min(1, Math.max(0, (patch - .7 + edge * .45) / .1)));
           if (k !== K.CORR) mL = Math.max(mL, (1 - seamK) * sm(Math.min(1, Math.max(0, (patch - .42) / .16))));
-          const tt = mossTint(gro, mL, mL * .8); r *= tt[0]; gg *= tt[1]; b *= tt[2];
+          if (mL > .002) { mIdx.push(ri); mRgb.push(r * 255 * ao, gg * 255 * ao, b * 255 * ao); mL_.push(mL); }
+          const hb = Math.min(1, this.habAt(wx, wz) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb); r *= tt[0]; gg *= tt[1]; b *= tt[2];
         }
         d[i] = Math.min(255, r * 255 * ao); d[i + 1] = Math.min(255, gg * 255 * ao); d[i + 2] = Math.min(255, b * 255 * ao); d[i + 3] = 255;
         rg[ri] = rough;
@@ -829,9 +1083,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       for (const k of ["position", "normal", "uv"]) geo.setAttribute(k, two(geo.attributes[k], k === "position"));
       geo.setIndex([...ia, ...Array.from(ia, (v) => v + n)]);
     }
-    const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; group.add(m);
-    c.floor = { key, mesh: m, res: [tex, nTex, rTex, mat] };   // kept across rebuilds (disposeChunk), see the key above
-    c.floorMat = mat;
+    const m = new THREE.Mesh(geo, mat); m.receiveShadow = true;
+    const f = { key, mesh: m, res: [tex, nTex, rTex, mat] };   // kept across rebuilds (disposeChunk), see the key in buildFloorChunk
+    if (gro && mIdx.length) f.moss = { idx: Int32Array.from(mIdx), rgb: Float32Array.from(mRgb), ml: Float32Array.from(mL_), cv };
+    return f;
   }
 
   /* ---------------- walls: masonry for rooms, raw rock for corridors ---------------- */
@@ -885,7 +1140,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (gro) { // moss on the stone: more low down and on the tops, where water sits
           const mn = fbm2(px * 1.3 + py * .8 + 50, pz * 1.3 - py * .6 + 20, 3);
           const m = sm(Math.min(1, Math.max(0, (mn - .53 + (top ? .12 : 0) + (.4 - py) * .16) / .12)));
-          [tr, tg, tb] = mossTint(gro, m, m * .7);
+          const hb = Math.min(1, this.habAt(px, pz) * 1.4); [tr, tg, tb] = mossTint(gro, m * hb, m * .7 * hb);
         }
         M.col.push(b * (py < .3 ? .93 : 1) * tr, b * .97 * tg, b * .92 * tb);
       };
@@ -893,7 +1148,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const tp = (i, j) => { const q = (j + 1) * TW + i + 1; return tg[q] || (tg[q] = place(i / NS, j / NS, this.wallTop(x + i / NS, y + j / NS, low, bt))); };
       for (let j = 0; j <= NS; j++) for (let i = 0; i <= NS; i++) {
         const p = tp(i, j);
-        M.pos.push(p[0], p[1], p[2]); M.uv.push(p[0], p[2]); tint(p[0], p[1], p[2], true);
+        M.pos.push(p[0], p[1], p[2]); M.uv.push(p[0] / WALL_U, p[2]); tint(p[0], p[1], p[2], true);
         nrmOf(tp(i - 1, j), tp(i + 1, j), tp(i, j - 1), tp(i, j + 1), 0, 1, 0);
       }
       for (let j = 0; j < NS; j++) for (let i = 0; i < NS; i++) { const q = base + j * (NS + 1) + i; M.idx.push(q, q + NS + 1, q + 1, q + 1, q + NS + 1, q + NS + 2); }
@@ -914,13 +1169,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         for (let i = 0; i <= NS; i++) {
           for (let j = 0; j <= mrows; j++) {
             const p = fp(i, j);
-            M.pos.push(p[0], p[1], p[2]); M.uv.push(dx !== 0 ? p[2] : p[0], p[1]); tint(p[0], p[1], p[2], false, p.gp);
+            M.pos.push(p[0], p[1], p[2]); M.uv.push((dx !== 0 ? p[2] : p[0]) / WALL_U, p[1]); tint(p[0], p[1], p[2], false, p.gp);
             nrmOf(fp(i - 1, j), fp(i + 1, j), fp(i, Math.max(0, j - 1)), fp(i, Math.min(mrows, j + 1)), dx, 0, dy);
           }
         }
         for (let i = 0; i < NS; i++) for (let j = 0; j < mrows; j++) { const q = b0 + i * (mrows + 1) + j, r = q + mrows + 1; M.idx.push(q, r, q + 1, q + 1, r, r + 1); }
       };
       side(-1, 0); side(1, 0); side(0, -1); side(0, 1);
+      /* a door's opening is built: dressed stones either side of it, long and short in turn, each turning the
+         corner into the jamb. Not in a town (its houses have timber frames) nor the Mines (their walls lean) */
+      if (!town?.[idx(x, y)] && !ru) for (const [ex, ey] of ORTHO) {
+        const dX = x + ex, dY = y + ey; if (this.kAt(dX, dY) !== K.DOOR) continue;
+        const wl = (xx, yy) => this.isWallAt(xx, yy) || this.kAt(xx, yy) === K.TREE;
+        if ((ey === 0) !== (wl(dX - 1, dY) || wl(dX + 1, dY))) continue;   // the door must be in this wall's line
+        this.quoins(SB, bo, x, y, ex, ey, low, TILT);
+      }
       if (bt && !low) for (const [dx, dy] of ORTHO) if (sideOpen(dx, dy) && town[idx(x + dx, y + dy)] !== 2) this.townWindow(WB, SB, bo, x, y, dx, dy, LEAN, TILT);
       /* room light belongs to its room: walls are drawn low for the camera, but for the light they reach the ceiling */
       const cy0 = low ? .46 : 1.2, T = .36;
@@ -1045,6 +1308,33 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       else this.pushBox(WB, o, hx + dx * (.04 + sn), (h0 + h1) / 2, hz + c, .025, h1 - h0 - .02, sw, 0, Math.atan2(Math.sin(th) * dx, Math.cos(th)), 0, wood(), true);
     } else box(WB, w1 + .015, w1 + sw + .015, h0 + .01, h1 - .01, .055, .03, wood(), true);
   }
+  /* the dressed stones (quoins) at one side of a door's opening: wall square (x, y), the door at (x+ex, y+ey).
+     On each open face across the wall's line, from the floor to the top: a long stone on the face with a short one
+     round the corner in the jamb, then the other way round. Rigid, so on the plain leaning face, stood off the
+     stone's waviness; only a shade lighter than the wall (pale stone blows out white in a lit room) */
+  quoins(SB, o, x, y, ex, ey, low, TILT) {
+    const rnd = cellRng(x * 4 + ex + 2, y * 4 + ey + 2, 95);
+    const stone = (nx, nz, a, hc, L, h, b) => {
+      const p = this.facePoint(x, y, nx, nz, a, hc, -.012, false), alongX = nz !== 0, D = .09;
+      const rx = alongX ? (nz === -1 ? TILT : -TILT) : 0, rz = alongX ? 0 : (nx === -1 ? -TILT : TILT);
+      this.pushBox(SB, o, p[0], hc, p[2], alongX ? L - .014 : D, h - .014, alongX ? D : L - .014, rx, 0, rz, b);
+    };
+    for (const f of [-1, 1]) {
+      const nx = ey === 0 ? 0 : f, nz = ey === 0 ? f : 0;
+      if (this.isWallAt(x + nx, y + nz)) continue;
+      const a = ey === 0 ? x + (ex > 0 ? 1 : 0) : y + (ey > 0 ? 1 : 0), s = ey === 0 ? ex : ey;   // the corner along the face; toward the door
+      const bj = ey === 0 ? y + (f > 0 ? 1 : 0) : x + (f > 0 ? 1 : 0);                            // the corner along the jamb
+      const top = this.wallTop(ey === 0 ? a : bj, ey === 0 ? bj : a, low, false);
+      let y0 = .02, q = (rnd() * 2) | 0;
+      while (y0 < top - .07) {
+        const h = Math.min(.19 + rnd() * .06, top - .015 - y0); if (h < .06) break;
+        const long = (q++ & 1) === 0, L = long ? .3 + rnd() * .05 : .17 + rnd() * .03, Lj = long ? .15 + rnd() * .03 : .27 + rnd() * .04, b = .15 + rnd() * .04;
+        stone(nx, nz, a - s * L / 2, y0 + h / 2, L, h, b);
+        stone(ex, ey, bj - f * Lj / 2, y0 + h / 2, Lj, h, b);
+        y0 += h;
+      }
+    }
+  }
   /* a house's door: a timber frame around it, posts against the stone either side and a lintel over a tall
      one. (A doorstep was tried: any pale slab on the floor reads as something lying there.) */
   townDoor(WB, SB, o, x, y) {
@@ -1063,6 +1353,18 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
   }
 
+  /* a point on the open face of wall square (x, y) that looks toward (x+dx, y+dy): a, how far along it in world
+     units (x for a face looking north or south, z for one looking east or west), at height yy, o out from the stone.
+     wobble: with the stone's own small waviness (for paint and paper on it), else on the plain leaning face (for
+     anything rigid fixed to it, which then stands off it by the wobble's .03). The same lean as buildWallChunk's. */
+  facePoint(x, y, dx, dy, a, yy, o = 0, wobble = true) {
+    const LEAN = .075, k = LEAN * yy;
+    const wx = dy ? a : x + (dx > 0 ? 1 : 0), wz = dy ? y + (dy > 0 ? 1 : 0) : a;
+    let px = wx - dx * k + dx * o, pz = wz - dy * k + dy * o;
+    if (wobble) { const f = 2.0, j = .03; px += (vn3(wx * f, yy * f, wz * f) - .5) * 2 * j; pz += (vn3(wx * f + 17.3, yy * f, wz * f) - .5) * 2 * j; }
+    return [px, yy, pz];
+  }
+
   /* raw rock: one carved surface that rises out of the corridor floor and falls away into the dark */
   /* the height of the rock at (px, pz), d from the nearest floor; south: how far it lies to the
      floor's south (the camera's side, kept low). Plants use it to sit on the tunnel walls. */
@@ -1071,6 +1373,37 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const lowF = 1 - .66 * sm(Math.min(1, Math.max(0, (south - .2) / .6)));
     return sm(Math.min(1, d / .36)) * plateau * lowF;
   }
+  /* the rock at (px, pz), as the tunnels' rock mesh has it: d from the nearest floor, de that worn back (where a
+     tunnel turns round the rock its edge is worn off, and here and there the face stands back from the floor),
+     south as for rockSurf, h its height, (qx, qz) the floor it's nearest. null well away from any floor. Anything
+     set on the rock (plants, timber, webs, drips) asks this, so it sits on what's drawn */
+  rockAt(px, pz) {
+    let d = 9, qx = px, qz = pz;
+    for (let cz = Math.floor(pz) - 2; cz <= Math.floor(pz) + 2; cz++) for (let cx = Math.floor(px) - 2; cx <= Math.floor(px) + 2; cx++) {
+      if (!this.floorish(cx, cz)) continue;
+      const nx = Math.min(Math.max(px, cx), cx + 1), nz = Math.min(Math.max(pz, cz), cz + 1), dd = Math.hypot(px - nx, pz - nz);
+      if (dd < d) { d = dd; qx = nx; qz = nz; }
+    }
+    if (d > 1.5) return null;
+    const south = d > 1e-3 ? (pz - qz) / d : 0;
+    let de = d;
+    // the inside of a bend: the rock's corner between the two ways is worn back on the slant
+    const gx0 = Math.round(px), gz0 = Math.round(pz);
+    for (let gz = gz0 - 1; gz <= gz0 + 1; gz++) for (let gx = gx0 - 1; gx <= gx0 + 1; gx++) {
+      if (Math.abs(px - gx) > 1 || Math.abs(pz - gz) > 1) continue;
+      let nf = 0, rx = 0, rz = 0, nr = 0;
+      for (const [cx, cz] of [[gx - 1, gz - 1], [gx, gz - 1], [gx - 1, gz], [gx, gz]]) { if (this.floorish(cx, cz)) nf++; else if (this.isRock(cx, cz)) { nr++; rx = cx; rz = cz; } }
+      if (nf !== 3 || nr !== 1) continue;
+      const bx = rx + .5 - gx, bz = rz + .5 - gz, r = ((px - gx) * bx + (pz - gz) * bz) * 1.4142, cut = .2 + .16 * h3(gx, gz, 61);
+      de = Math.min(de, Math.max(0, r * .8 - cut));
+    }
+    // hollows: stretches where the face stands back from the floor
+    const o = ((levelSeed >>> 0) % 991) * .37, hol = sm(Math.min(1, Math.max(0, (fbm2(px * .6 + o, pz * .6 - o, 2) - .54) / .14))) * .24;
+    de = Math.max(0, de - hol);
+    return { d, de, south, qx, qz, h: this.rockSurf(px, pz, de, south) };
+  }
+  /* the mesh's own wobble, so what's set on the rock can follow it */
+  rockJit(px, pz) { return [(vn2(px * 3 + 5, pz * 3) - .5) * .16, (vn2(px * 3, pz * 3 + 9) - .5) * .16]; }
   buildRockChunk(c, group) {
     const S = 5, i0 = c.x0 * S, i1 = c.x1 * S, j0 = c.y0 * S, j1 = c.y1 * S, NX = i1 - i0, NZ = j1 - j0;
     const floorish0 = (x, y) => this.floorish(x, y);
@@ -1084,18 +1417,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       let touchRock = false, touchFloor = false;
       for (const cx of cxs) for (const cz of czs) { if (rock0(cx, cz)) touchRock = true; if (floorish0(cx, cz)) touchFloor = true; }
       if (!touchRock) continue;
-      let d = 9, qx = px, qz = pz;
-      if (touchFloor) d = 0;
-      else for (let cz = Math.floor(pz) - 2; cz <= Math.floor(pz) + 2; cz++) for (let cx = Math.floor(px) - 2; cx <= Math.floor(px) + 2; cx++) {
-        if (!floorish0(cx, cz)) continue;
-        const nx = Math.min(Math.max(px, cx), cx + 1), nz = Math.min(Math.max(pz, cz), cz + 1), dd = Math.hypot(px - nx, pz - nz);
-        if (dd < d) { d = dd; qx = nx; qz = nz; }
-      }
-      if (d > 1.5) continue;
-      const southness = d > 1e-3 ? (pz - qz) / d : 0;
-      const rise = sm(Math.min(1, d / .36));
-      const hgt = this.rockSurf(px, pz, d, southness) + (d > 0 ? (vn2(px * 7, pz * 7) - .5) * .06 * rise : 0);
-      const jx = d > .02 ? (vn2(px * 3 + 5, pz * 3) - .5) * .16 : 0, jz = d > .02 ? (vn2(px * 3, pz * 3 + 9) - .5) * .16 : 0;
+      let d = 0, de = 0, hgt = 0;
+      if (!touchFloor) { const ra = this.rockAt(px, pz); if (!ra) continue; d = ra.d; de = ra.de; hgt = ra.h; }
+      const rise = sm(Math.min(1, de / .36));
+      hgt += de > 0 ? (vn2(px * 7, pz * 7) - .5) * .06 * rise : 0;
+      const [jx, jz] = d > .02 ? this.rockJit(px, pz) : [0, 0];
       vid[j * (NX + 1) + i] = pos.length / 3;
       pos.push(px + jx, hgt, pz + jz); uv.push((px + jx) * .8 + hgt * .35, (pz + jz) * .8 + hgt * .55);
       let b = (.55 + .5 * vn3(px * 1.4, hgt * 1.4, pz * 1.4)) * (1 - .85 * sm(Math.min(1, Math.max(0, (d - .55) / .9))));
@@ -1104,7 +1430,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (gro) { // moss on the rock too: thickest on the lower slope, where the tunnel's damp collects
         const mn = fbm2(px * 1.2 + 31, pz * 1.2 + 9, 3), low = 1 - sm(Math.min(1, d / .9));
         const m = sm(Math.min(1, Math.max(0, (mn - .62 + low * .3) / .12)));
-        [tr, tg, tb] = mossTint(gro, m, m * .7);
+        const hb = Math.min(1, this.habAt(px, pz) * 1.4); [tr, tg, tb] = mossTint(gro, m * hb, m * .7 * hb);
       }
       col.push(b * tr, b * .95 * tg, b * .88 * tb);
     }
@@ -1182,12 +1508,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     switch (k) {
       case K.DOOR: {
-        if (this.doorState[i] === 0) return null;   // doorway, broken door: nothing to hang
+        // a doorway has nothing to hang; a broken door (farlook's word for it, patch 0033) what's left on its hinges
+        if (this.doorState[i] === 0 && this.way[i] !== 3) return null;
         const wl = (xx, yy) => this.isWallAt(xx, yy) || this.kAt(xx, yy) === K.TREE;   // a door found in a hedge hangs in its line
         const horiz = wl(x - 1, y) || wl(x + 1, y);
-        return "door:" + (horiz ? "h" : "v");
+        return "door:" + (horiz ? "h" : "v") + (this.doorState[i] === 0 ? ":broken" : "");
       }
-      case K.FOUNT: return "fountain";
+      case K.FOUNT: return "fountain:" + this.fountKind(i);
       case K.TREE: return "tree:" + N8.reduce((m, [dx, dy], b) => m | (this.kAt(x + dx, y + dy) === K.TREE ? 1 << b : 0), 0);   // which neighbours are trees: their crowns join
       case K.BARS: {
         /* bars stand in a wall's line. Walls, doors or more bars beside them say which line; with
@@ -1237,28 +1564,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const pm = (col, o) => this.propMat(col, o, uSelf);
       const [kind, sub] = key.split(":");
       if (kind === "door") {
-        // the door hangs on the jamb and swings into the room
-        const horiz = sub === "h";
+        // the door hangs on the jamb and swings into the room (doors.js builds the leaf); what's left of a broken one hangs still
+        const horiz = sub === "h", broken = key.endsWith(":broken");
         const roomAt = (dx, dy) => { const kk = this.kAt(x + dx, y + dy); return kk === K.ROOM || kk === K.FEAT || kk === K.FOUNT; };
-        const pivot = new THREE.Group(); g.add(pivot);
+        const pivot = new THREE.Group(), leaf = new THREE.Group(); g.add(pivot); pivot.add(leaf);
         const hgt = horiz && roomAt(0, -1) ? .42 : .96;
-        const wood = pm("#5b3b22", { emissive: C(PAL.brown), emissiveIntensity: .04 }), iron = pm("#262321", { metalness: .6, roughness: .5 });
-        if (!horiz) {
-          pivot.position.set(0, 0, -.46);
-          this.addMesh(pivot, new THREE.BoxGeometry(.09, hgt, .92), wood, 0, hgt / 2, .46);
-          this.addMesh(pivot, new THREE.BoxGeometry(.11, .05, .9), iron, 0, hgt * .26, .46);
-          this.addMesh(pivot, new THREE.BoxGeometry(.11, .05, .9), iron, 0, hgt * .77, .46);
-          p.ang = roomAt(-1, 0) ? -1.7 : 1.7;
-        } else {
-          pivot.position.set(-.46, 0, 0);
-          this.addMesh(pivot, new THREE.BoxGeometry(.92, hgt, .09), wood, .46, hgt / 2, 0);
-          this.addMesh(pivot, new THREE.BoxGeometry(.9, .05, .11), iron, .46, hgt * .26, 0);
-          this.addMesh(pivot, new THREE.BoxGeometry(.9, .05, .11), iron, .46, hgt * .77, 0);
-          p.ang = roomAt(0, -1) ? 1.7 : -1.7;
-        }
-        p.pivot = pivot; p.k = this.doorState[i] === 1 ? 1 : 0;
+        /* the hinge stands .07 off the jamb and the door comes to rest at about 80 degrees (its knock about 84): the
+           leaf, its straps and knuckles clear the plinth and the dressed stones, and a dark wedge stays between
+           the open door and the wall, so the two don't run together */
+        const OPEN = 1.4;
+        if (!horiz) { pivot.position.set(0, 0, -.43); leaf.rotation.y = -Math.PI / 2; p.ang = roomAt(-1, 0) ? -OPEN : OPEN; }
+        else { pivot.position.set(-.43, 0, 0); p.ang = roomAt(0, -1) ? OPEN : -OPEN; }
+        buildDoor(this, leaf, pm, hgt, horiz ? (roomAt(0, -1) ? -1 : 1) : (roomAt(-1, 0) ? 1 : -1), broken, cellRng(x, y, 97));
+        if (!broken) { p.pivot = pivot; p.k = this.doorState[i] === 1 ? 1 : 0; }
       } else if (kind === "fountain") {
-        this.buildFountain(g, p, pm, x, y);
+        buildFountain(this, g, p, pm, x, y, sub, cellRng(x, y, 67), reduceMotion);   // fountains.js
       } else if (kind === "stairs") {
         // built running north, then turned a quarter so the usual south-facing camera sees them
         // side on: up stairs climb to the east, down stairs drop east into their pit
@@ -1382,60 +1702,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     geo.setAttribute("color", new THREE.BufferAttribute(c, 3));
     return geo;
   }
-  /* a fountain: an eight-sided carved basin (hewn like the stairs) with a tazza on a column in the middle.
-     Water wells up out of the top, brims over the tazza's lip in four threads, and where they fall the basin
-     rings. Anyone standing on the square stands in the basin, and the water rings round them too. */
-  buildFountain(g, p, pm, x, y) {
-    const C = this.C, side = THREE.DoubleSide;
-    const life = this.growth?.life || 0;
-    const stone = pm("#6a655c", { roughness: 1, flatShading: true, side, vertexColors: true }), damp = pm(life > .15 ? "#3f4a3b" : "#45474a", { roughness: .32, flatShading: true, side });
-    const lathe = (pts, mat) => {
-      const geo = new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(r, h)), 8);
-      if (mat === stone) this.weather(geo, 0, .5, x * 13 + y * 71, life);
-      const m = this.addMesh(g, geo, mat, 0, 0, 0); m.rotation.y = Math.PI / 8; return m;
-    };
-    lathe([[.42, 0], [.45, 0], [.45, .05], [.41, .07], [.43, .19], [.47, .21], [.47, .26], [.39, .26]], stone);      // plinth, wall, lip
-    lathe([[.39, .26], [.38, .22], [.37, .08], [.33, .06], [0, .06]], damp);                                          // inside: wet
-    lathe([[.11, .06], [.11, .15], [.075, .19], [.06, .42], [.08, .46], [.1, .48], [.16, .53], [.22, .58], [.235, .615], [.205, .625], [.19, .605], [0, .585]], stone);   // column and tazza
-    this.addMesh(g, this.weather(new THREE.CylinderGeometry(.022, .034, .07, 6), -1, 0, 1, 0), stone, 0, .63, 0);
-    this.addMesh(g, this.weather(new THREE.SphereGeometry(.03, 6, 4), -1, 0, 2, 0), stone, 0, .675, 0);
-    // dark and deep: it shows by what it reflects, with only a little of NetHack's blue in it
-    const water = pm("#1b2633", { roughness: .18, metalness: .2, emissive: C(PAL.blue), emissiveIntensity: .035 });
-    const ring = new THREE.RingGeometry(.1, .385, 40, 7); ring.rotateX(-Math.PI / 2);
-    const top = new THREE.RingGeometry(.03, .195, 24, 3); top.rotateX(-Math.PI / 2);
-    const lo = this.addMesh(g, ring, water, 0, .205, 0), hi = this.addMesh(g, top, water, 0, .603, 0); lo.castShadow = hi.castShadow = false;
-    // the threads and the welling: drops, stretched as they fall (at this size that reads as running water)
-    const NT = 4, ND = 6, NJ = 4;
-    const drop = new THREE.InstancedMesh(new THREE.BoxGeometry(.022, .05, .022), pm("#8fa3b8", { roughness: .08, metalness: .1, emissive: C(PAL.blue), emissiveIntensity: .12 }), NT * ND + NJ);
-    drop.castShadow = false; drop.frustumCulled = false; g.add(drop);
-    const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-    const fall = Array.from({ length: NT }, (_, k) => { const a = Math.PI / 4 + k * Math.PI / 2 + Math.PI / 8; return [Math.cos(a), Math.sin(a)]; });
-    const surf = (geo, srcs, amp, tt) => {
-      const pa = geo.attributes.position, a = pa.array;
-      for (let v = 0; v < pa.count; v++) {
-        const px = a[v * 3], pz = a[v * 3 + 2]; let h = 0;
-        for (const [sx, sz, k] of srcs) { const d = Math.hypot(px - sx, pz - sz); h += k * Math.sin(d * 46 - tt * 9 + k * 13) * Math.exp(-d * 6); }
-        a[v * 3 + 1] = amp * (h + .25 * Math.sin(px * 17 + tt * 1.3) * Math.sin(pz * 15 - tt * 1.1));
-      }
-      pa.needsUpdate = true; geo.computeVertexNormals();
-    };
-    p.tick = (t) => {
-      const tt = t * (reduceMotion ? .35 : 1);
-      const srcs = fall.map(([c, s_]) => [c * .3, s_ * .3, 1]);
-      for (const e of [this.P, ...this.ents]) if (e.x === x && e.y === y && !e.dead && !e.gone) srcs.push([(e.stX || 0), (e.stZ || 0), 1.6]);   // a wader
-      surf(ring, srcs, .012, tt); surf(top, [[0, 0, 1.2]], .007, tt);
-      let n = 0;
-      for (let k = 0; k < NT; k++) for (let d = 0; d < ND; d++) {
-        const u = (d / ND + tt * 1.6 + k * .37) % 1, r = .225 + .075 * u, h = .615 - .41 * u * u;
-        V.set(fall[k][0] * r, h, fall[k][1] * r); S.set(1, .6 + 1.6 * u, 1); M4.compose(V, Q.identity(), S); drop.setMatrixAt(n++, M4);
-      }
-      for (let j = 0; j < NJ; j++) {   // welling up out of the knob and back into the tazza
-        const u = (j / NJ + tt * 1.1) % 1, a = j * 2.4 + Math.floor(j / NJ + tt * 1.1) * 1.7, r = .06 * u;
-        V.set(Math.cos(a) * r, .69 + .06 * Math.sin(Math.PI * u), Math.sin(a) * r); S.set(.8, .8, .8); M4.compose(V, Q.setFromAxisAngle(Y, 0), S); drop.setMatrixAt(n++, M4);
-      }
-      drop.instanceMatrix.needsUpdate = true;
-    };
-    p.tick(0);
+  /* which fountain this is (fountains.js): a town's well, the Oracle's spring at Delphi (known once you've seen
+     her: her four fountains stand round her), the basement's spring on the first level, or a spring */
+  fountKind(i) {
+    if (this.town && this.town.some((v) => v)) return "well";
+    if (this.oracleHere()) return "castalia";
+    return this.base ? "basement" : "spring";
+  }
+  oracleHere() {
+    if (this.oracleLv === this.ledger) return true;
+    for (const e of this.ents) if (e.seen && !e.dead && MONS[this.speciesOf(e.glyph)]?.[0] === "Oracle") { this.oracleLv = this.ledger; this.oraclePos = [e.x, e.y]; return true; }
+    return false;
   }
   /* an altar: a horned table of hewn stone at the back (north) of a low step. Whoever is on the square stands on
      the step in front of it (ALTAR.sy, ALTAR.sz), and what lies on the square lies on the slab (setOnProp). */
@@ -1790,6 +2067,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       scene.add(L); this.roomLights.push({ L, zone: null, level: 0 });
     }
     this.zones = [];
+    initFixtureLights(this);   // what lights a lit room: torches, strip lights (fixtures.js)
   }
 
   /* lit areas, cut into room-sized zones: one light each */
@@ -1822,24 +2100,31 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   assignRoomLights() {
     const ux = this.ux, uy = this.uy, hi = idx(ux, uy);
-    const ranked = this.zones.slice().sort((a, b) => {
-      const da = a.cells.has(hi) ? -1 : Math.hypot(a.cx - ux - .5, a.cz - uy - .5), db = b.cells.has(hi) ? -1 : Math.hypot(b.cx - ux - .5, b.cz - uy - .5);
-      return da - db;
-    }).slice(0, this.roomLights.length);
-    const want = new Set(ranked.map((z) => z.id));
-    /* keep lights that still have their zone, give the free ones to new zones. A zone's id changes when more of
-       the same room comes into view; its light follows it at full strength rather than fading up again. */
-    for (const rl of this.roomLights) if (rl.zone && !want.has(rl.zone.id)) {
+    /* the nearest zones get the lights, but a zone that has one keeps it until another is clearly nearer (a step
+       back and forth by a doorway swapped them every step), and a light let go fades out before it's given to
+       another zone (handed over at once, the room it left went dark in a frame) */
+    const held = new Set(this.roomLights.filter((rl) => rl.zone && !rl.leaving).map((rl) => rl.zone.id));
+    const dist = (z) => (z.cells.has(hi) ? -1 : Math.hypot(z.cx - ux - .5, z.cz - uy - .5)) - (held.has(z.id) ? 3 : 0);
+    const ranked = this.zones.slice().sort((a, b) => dist(a) - dist(b)).slice(0, this.roomLights.length);
+    const want = new Set(ranked.map((z) => z.id)), byId = new Map(this.zones.map((z) => [z.id, z]));
+    /* keep lights that still have their zone. A zone's id changes when more of the same room comes into view; its
+       light follows it at full strength rather than fading up again */
+    for (const rl of this.roomLights) if (rl.zone && !rl.leaving && !want.has(rl.zone.id)) {
       const old = rl.zone;
-      rl.zone = ranked.find((z) => want.has(z.id) && !this.roomLights.some((q) => q.zone?.id === z.id) && [...old.cells].some((i) => z.cells.has(i))) || null;
+      const next = ranked.find((z) => want.has(z.id) && !this.roomLights.some((q) => q.zone?.id === z.id) && [...old.cells].some((i) => z.cells.has(i)));
+      if (next) rl.zone = next; else rl.leaving = true;   // fades out where it is (frame), then it's free
     }
-    for (const rl of this.roomLights) if (rl.zone) { const z = ranked.find((q) => q.id === rl.zone.id); rl.zone = z; want.delete(z.id); }
+    for (const rl of this.roomLights) if (rl.zone) {
+      const z = byId.get(rl.zone.id) || rl.zone; rl.zone = z;
+      if (rl.leaving && want.has(z.id)) rl.leaving = false;   // wanted again before it went out: it comes back up
+      if (!rl.leaving) want.delete(z.id);
+    }
     for (const z of ranked) {
       if (!want.has(z.id)) continue;
       // the shadow-casting lights go to the nearest zones first
       const free = this.roomLights.find((rl) => !rl.zone);
       if (!free) break;
-      free.zone = z; free.level = 0;
+      free.zone = z; free.level = 0; free.leaving = false;
     }
     for (const rl of this.roomLights) {
       if (!rl.zone) continue;
@@ -2162,10 +2447,44 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   /* dark forms, classic-coloured eyes.  One body plan per monster class for now. */
   /* bodies live in bodies.js; this renderer lends them its colour space and dissolve shader */
   mkFigure(type, eyeCol, o) { return mkFigure(this, type, eyeCol, o); }
+
+  /* every shader a level can need, compiled once as the game starts. Otherwise each one compiled the moment the first
+     thing using it came into sight (a creature, an item, the tunnel rock), and on a step into a new room that froze
+     the game for a fraction of a second to a second or two. One body of each kind, one item of each class, a
+     stairway's well, the rock: drawn nowhere, compiled, and kept, so their shaders stay when the last real one goes
+     (three drops a shader nothing uses any more, and the next of that kind compiled it all over again) */
+  warmShaders() {
+    if (this.warmKeep || /[?&]nowarm/.test(location.search)) return;   // (?nowarm: without, to compare)
+    const t0 = performance.now(), g = new THREE.Group(), keep = this.warmKeep = [];
+    const put = (o) => { if (o) { g.add(o); keep.push(o); } };
+    const tryPut = (f) => { try { put(f()); } catch (e) { /* a sample that wants more than a stand-in: skip it */ } };
+    /* a stand-in shape: with a colour on each corner (a shader differs with and without), one or many of it */
+    const box = (mat, many) => { const geo = new THREE.BoxGeometry(.1, .1, .1); geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3)); return many ? new THREE.InstancedMesh(geo, mat, 1) : new THREE.Mesh(geo, mat); };
+    put(box(this.rockMat));
+    const plans = new Set();
+    for (let i = 0; i < MONS.length; i++) {
+      const p = planOf(i, MONS[i][1]), k = p.type + JSON.stringify(p.o || {});
+      if (plans.has(k)) continue; plans.add(k);
+      tryPut(() => this.mkFigure(p.type, "#888888", p.o).group);
+    }
+    const item = (c) => { const it = this.mkItemMesh(Object.assign({ color: 7, flags: 0, glyph: -1 }, c), 0, 0); if (it?.shine) { it.shine.parent?.remove(it.shine); put(it.shine); } return it?.group; };   // (it puts itself among the things on the floor; put() moves it here)
+    for (let cls = 2; cls <= 16; cls++) tryPut(() => item({ sym: SYM_O + cls }));
+    // (no corpse or statue: they're bodies, warmed above, and they'd ask NetHack for a species before it's ready)
+    // a stairway down or a trap: its well (the dark going down) in the shader
+    const well = { value: 1, well: new THREE.Vector2(0, 0) };
+    for (const o of [{}, { flatShading: true }, { vertexColors: true, flatShading: true }, { roughness: .3 }]) put(box(this.propMat("#888888", o, well)));
+    put(box(this.propMat("#888888", { roughness: .08, metalness: .1 }, { value: 1 }), true));   // a fountain's drops
+    g.position.set(-50, -50, -50); g.traverse((o) => { o.frustumCulled = false; });
+    this.scene.add(g);
+    this.renderer.compile(this.scene, this.cam);
+    this.scene.remove(g);
+    this.warmMs = performance.now() - t0;
+    console.log(`[world3d] shaders warmed: ${plans.size} bodies, ${this.renderer.info.programs.length} programs, ${this.warmMs.toFixed(0)}ms`);
+  }
   /* the species the glyph shows, or -1: a glyph NetHack is already drawing, so nothing new is learnt */
   speciesOf(glyph) {
     const M = this.M;
-    if (this.monsOK === undefined) this.monsOK = !!(M && M._sdnethack_glyph_mon && M._sdnethack_nummons && M._sdnethack_nummons() === MONS.length);
+    if (!this.monsOK) this.monsOK = !!(M && M._sdnethack_glyph_mon && M._sdnethack_nummons && M._sdnethack_nummons() === MONS.length);   // (only a yes is kept: asked too early, every monster after came out a stand-in body)
     return this.monsOK ? M._sdnethack_glyph_mon(glyph) : -1;
   }
 
@@ -3143,7 +3462,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     let terrain = false, visCh = false, litCh = false;
     for (let i = 0; i < N; i++) {
       const w = M.getValue(this.snapPtr + i * 4, "i32");
-      const ty = w & 255, v = (w >>> 8) & 255, l = (w >>> 16) & 255, wy = w >>> 24;
+      const ty = w & 255, v = (w >>> 8) & 7, l = (w >>> 16) & 255, wy = w >>> 24;
+      this.stoneSeen[i] = (w >>> 8) & 8 ? 1 : 0;   // remembered stone the hero has had in sight (patch 0032)
       const k = TYP_K[ty] ?? K.STONE;
       // rock or wall that was in sight and still is, opened up (dug through, blown out): a burst of dust
       if ((this.cls[i] === K.WALL || this.cls[i] === K.STONE) && k !== K.WALL && k !== K.STONE && (this.vis[i] & VIS.IN_SIGHT) && (v & VIS.IN_SIGHT)) this.puff(i % W, (i / W) | 0, .9, 1);
@@ -3161,6 +3481,25 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (st !== this.seenStone[i]) { this.seenStone[i] = st; this.markDirtyAround(i % W, (i / W) | 0); }
       }
       if (l !== this.lit[i]) { this.lit[i] = l; litCh = true; }
+    }
+    /* stone NetHack says was in sight once, while it's out of sight now: rock again, as it was before the hero left
+       the level or restored a save (this view's own record starts empty on every arrival). Only beside ground the
+       hero knows: magic mapping marks every square of the level as seen, and a level isn't a solid block */
+    if (terrain) this.updateWear();
+    /* plants go by light found, not light in sight: NetHack's lit flag flickers at a room's edges as squares come
+       into sight and go out (lit while seen, waslit after), and following that repainted floors every step */
+    let litNew = false; const le = this.litEver || (this.litEver = new Uint8Array(N));
+    if (litCh || !this.habitat) for (let i = 0; i < N; i++) if (this.lit[i] && !le[i]) { le[i] = 1; litNew = true; }
+    if (terrain || litNew || !this.habitat) this.updateHabitat();
+    if (terrain || this.stoneFresh) {
+      this.stoneFresh = false;
+      for (let i = 0; i < N; i++) {
+        if (!this.stoneSeen[i] || this.seenStone[i] || this.cls[i] !== K.STONE || this.vis[i] & VIS.IN_SIGHT) continue;
+        const x = i % W, y = (i / W) | 0, ms = this.port?.map?.[y]?.[x]?.sym; let near = false;
+        if (ms === 47 || ms === 86) continue;   // seen only as a cloud: what's under it was never seen
+        for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && inb(x + dx, y + dy) && this.floorish(x + dx, y + dy)) { near = true; break; }
+        if (near) { this.seenStone[i] = 1; this.markDirtyAround(x, y); }
+      }
     }
     if (visCh) for (let i = 0; i < N; i++) this.visNow[i] = this.vis[i] & VIS.IN_SIGHT ? 1 : 0;
     this.visNow[idx(ux, uy)] = 1;
@@ -3244,7 +3583,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // came by the stairs: the hero walks off them out of the dark (the game starts that way too)
     this.trans = this.viaStairs && this.look.cineC && !reduceMotion ? { mode: "in", t0: now() } : null;
     this.goingDown = this.viaStairs = undefined;
-    levelSeed = Math.imul(ledger + 7, 2654435761) | 0;
+    levelSeed = Math.imul(ledger + 7, 2654435761) | 0; this.litEver = null; this.habitat = null;
     this.readWhere(); this.regrow(); this.enterGarden(ledger); this.ruinFor();
     this.builtOnce = false;
     for (const c of this.chunks) { this.disposeChunk(c); c.dirty = true; }
@@ -3270,7 +3609,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.cls.fill(255); this.typ.fill(0); this.way.fill(0); this.vis.fill(0); this.lit.fill(0);
     this.pool.fill(1); this.puffV.fill(0); this.walked.fill(-1); this.boulderAt.fill(0); this.poolDirty = true;
     { const a = ((levelSeed >>> 0) / 4294967296) * Math.PI * 2, sp = reduceMotion ? .3 : 1; this.windU.value.set(Math.cos(a) * sp, Math.sin(a) * sp); }
-    this.featSym.fill(-1); this.doorState.fill(0); this.seenStone.fill(0); this.floraBlock.fill(0); this.visCur.fill(0); this.memCur.fill(0); this.memTgt.fill(0);
+    this.featSym.fill(-1); this.doorState.fill(0); this.seenStone.fill(0); this.stoneSeen.fill(0); this.stoneFresh = true; this.floraBlock.fill(0); this.visCur.fill(0); this.memCur.fill(0); this.memTgt.fill(0);
     for (let y = 0; y < H; y++) this.rowsDirty.add(y);
     this.snapEnt(this.P, ux, uy); this.ux = ux; this.uy = uy; this.camSnap = true;
     this.arriveT = now(); const first = this.titleCard(); this.fntT = 0;
@@ -3447,6 +3786,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   regrow() {
     const w = this.where || {};
     this.growth = growthFor(w.dname, w.depth, this.look?.flora || 0);
+    this.base = basementFor(w.dname, w.depth, this.look?.flora || 0);   // the first level was somebody's basement (basement.js)
+    this.depthLook = this.look?.flora || w.depth || 1;
   }
   /* a new level comes up out of black. The first time, a card says where you are: the depth the
      status line shows and the dungeon's name, which #overview already tells you. */
@@ -3468,6 +3809,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   rebuildChunks() {
+    this.pumpFloors(5);
+    /* light found nearby shifts where moss and plants grow, a square at a time as a lit room comes into view, and
+       rebuilding the chunks round it on every step was a hitch in each step's glide (worst in big rooms). Those wait
+       until the hero has stood still a moment, then go one a frame */
+    if (this.ux !== this.rbU?.[0] || this.uy !== this.rbU?.[1]) { this.rbU = [this.ux, this.uy]; this.rbT = now(); }
+    if (now() - this.rbT > .6) { const h = this.chunks.find((c) => c.habDirty && !c.dirty); if (h) h.dirty = true; }
     if (!this.chunks.some((c) => c.dirty)) return;
     if (this.townLedger !== this.ledger || !(now() - (this.townT || 0) < 4)) { this.townLedger = this.ledger; this.townT = now(); this.readTown(); }
     const dirty = this.chunks.filter((c) => c.dirty);
@@ -3487,6 +3834,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
       this.buildChunk(c);
     }
+    if (!this.builtOnce) this.warmShaders();
     this.builtOnce = true;
   }
 
@@ -4639,15 +4987,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (tr.mode === "in" && el > D) this.trans = null;
     } else {
       if (tr && tr.mode === "in") this.trans = null;   // arrived, but not onto a stair after all
-      // on a fountain, a figure stands in the basin (on its floor, in the water), in front of the column
+      // on a fountain, a figure stands in the water (or at a town's well): FOUNT_STAND, fountains.js
       /* on a boulder's square (NetHack: "you can squeeze yourself into a small crevice"), a figure crouches in at
          the near side of it, and the boulder sits propped up and back over them (see the items' update) */
-      const fo = sp && sp.key === "fountain", si = sp && sp.key === "sink", al = sp && sp.key.startsWith("altar"), th = sp && sp.key === "throne", bo = this.items.get(idx(e.x, e.y))?.kind === "boulder";
+      const fo = sp && sp.key.startsWith("fountain"), fst = fo && FOUNT_STAND[sp.key.split(":")[1]], si = sp && sp.key === "sink", al = sp && sp.key.startsWith("altar"), th = sp && sp.key === "throne", bo = this.items.get(idx(e.x, e.y))?.kind === "boulder";
       // on a throne, a figure steps up, turns and sits once it has stopped; it stands to fight, or when it can't sit
       if (e.lunge || t - e.hurtT < .4) e.upTill = t + 3;
       const sit = th && !e.anim && !e.dead && !e.leaving && t - (e.lastMoveT || 0) > .4 && !(t < e.upTill) && !(isP && (this.grave || this.fallT !== undefined || this.rideY || isDown(this.heroCond)));
       e.sitK = (e.sitK || 0) + ((sit ? 1 : 0) - (e.sitK || 0)) * Math.min(1, dt * 7);
-      const [sx, sy] = skey ? stairPose(skey, 0) : fo ? [0, .06] : al ? [0, ALTAR.sy] : th ? [0, sit ? THRONE.seat : THRONE.sy] : [0, 0], sz = fo ? .23 : al ? ALTAR.sz : th ? (sit ? THRONE.z : THRONE.sz) : si ? .34 : bo ? .42 : skey ? 0 : e.dead ? 0 : (this.items.get(idx(e.x, e.y))?.room || 0) * .5, ke = Math.min(1, dt * 11);
+      const [sx, sy] = skey ? stairPose(skey, 0) : fo ? [fst[0], fst[1]] : al ? [0, ALTAR.sy] : th ? [0, sit ? THRONE.seat : THRONE.sy] : [0, 0], sz = fo ? fst[2] : al ? ALTAR.sz : th ? (sit ? THRONE.z : THRONE.sz) : si ? .34 : bo ? .42 : skey ? 0 : e.dead ? 0 : (this.items.get(idx(e.x, e.y))?.room || 0) * .5, ke = Math.min(1, dt * 11);
       e.sqzK = (e.sqzK || 0) + ((bo ? 1 : 0) - (e.sqzK || 0)) * Math.min(1, dt * 8);
       e.stX = (e.stX || 0) + (sx - (e.stX || 0)) * ke; e.stY = (e.stY || 0) + (sy - (e.stY || 0)) * ke; e.stZ = (e.stZ || 0) + (sz - (e.stZ || 0)) * ke;
     }
@@ -5081,6 +5429,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.visTex.needsUpdate = true;
     if (this.pitHold?.size) for (const [i, h] of this.pitHold) if (t > h.until) { this.pitHold.delete(i); this.propsDirty = true; }
+    // the Oracle seen for the first time on a level with fountains: they're Delphi's (fountKind)
+    if (t - (this.oracleT || 0) > 1) { this.oracleT = t; if (this.oracleLv !== this.ledger && [...this.props.values()].some((p) => p.key === "fountain:spring") && this.oracleHere()) { this.propsDirty = true; for (const p of this.props.values()) if (p.key.startsWith("fountain")) this.markDirtyAround(p.i % W, (p.i / W) | 0); } }
     if (this.propsDirty && this.active && !this.trans) { this.syncProps(); this.propsDirty = false; }   // a pit closing between turns
     this.updateFog(dt, t);
     this.updateAir(dt, t);
@@ -5139,6 +5489,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const reach = (this.lightRadius + 1.7) * (1 - .18 * hurt);
     const dip = this.updateAltar(t); this.dipK = dip;
     this.lampLight.intensity = 7 * fl * this.lampLevel * (1 - .25 * hurt) * (1 - .8 * dip) * (1 - .45 * this.griefK(t)); this.lampLight.distance = reach;
+    // no lamp lit: its shadow map isn't drawn (three draws it for a light at nothing too: six passes for no light)
+    this.lampLight.shadow.autoUpdate = this.lampLight.intensity > .01;
     this.updateCandles(t, dt);
     P.parts.bulbMat.color.copy(this.C("#ffd08a")).multiplyScalar(.08 + .92 * this.lampLevel * fl);
     if (!this.bloom) { // the one bright point in the picture: a soft bloom on the bulb
@@ -5155,14 +5507,22 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     { const du = this.dustMat.uniforms; du.uTime.value = t; du.uLamp.value.copy(this.tmpV); du.uOn.value = this.lampLevel; du.uR.value = reach - .9;
       du.uC.value.set(this.camTarget.x, this.camTarget.z); du.uNight.value.copy(this.nightLight.position); du.uNightK.value = this.nightLight.intensity / 3.1; du.uDust.value = this.air[9] * (1 - .85 * (this.overview || 0)); du.uFogD.value = this.air[0]; du.uLitKeep.value = this.air[8]; }
     this.glyphMat.uniforms.uTime.value = t; this.glyphMat.uniforms.uPlayer.value.set(P.dx, P.dz);
+    if (this.grimeU) this.grimeU.uTime.value = t;
+    updateTunnels(this, t, P.dx, P.dz);
     if (this.floraU) { this.floraU.uTime.value = t; this.floraU.uHero.value.set(P.dx, P.dz); }
     this.glyphMat.uniforms.uCorrupt.value = dead ? 0 : hurt * .9;
 
+    // what lights the lit rooms: torches, strip lights (fixtures.js); where they burn, the sourceless light below
+    // drops to a dim fill (zone.fixK), so they carry the room
+    updateFixtures(this, t, dt, P.dx, P.dz, reduceMotion);
     // lit areas: high, pale, sourceless, and steady (a lit room in NetHack doesn't waver)
+    let freed = false;
     for (const rl of this.roomLights) {
-      rl.level += ((rl.zone ? 1 : 0) - rl.level) * (t < (this.snapLights || 0) ? 1 : Math.min(1, dt * 1.6));
-      rl.L.intensity = (this.look.cineL ? 9 : 4.4) * (1 - (this.look.mark === "letter" ? .5 : 0) * (this.overview || 0)) * rl.level * (1 - .75 * (this.dipK || 0));
+      rl.level += ((rl.zone && !rl.leaving ? 1 : 0) - rl.level) * (t < (this.snapLights || 0) ? 1 : Math.min(1, dt * 1.6));
+      if (rl.leaving && rl.level < .03) { rl.zone = null; rl.leaving = false; freed = true; }
+      rl.L.intensity = (1 - .8 * (rl.zone?.fixK || 0)) * (this.look.cineL ? 9 : 4.4) * (1 - (this.look.mark === "letter" ? .5 : 0) * (this.overview || 0)) * rl.level * (1 - .75 * (this.dipK || 0));
     }
+    if (freed && this.zones) this.assignRoomLights();   // a light gone out: a zone waiting for one gets it
 
     // objects: how much light actually falls on them decides when they glint
     const occ = this.occ || (this.occ = new Set()); occ.clear(); occ.add(idx(P.x, P.y)); for (const e of this.ents) if (!e.dead && !e.gone) occ.add(idx(e.x, e.y));
@@ -5668,7 +6028,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
   initLook() {
-    const look = this.look = { px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
+    const look = this.look = { px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -5693,6 +6053,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cSS", "ss", () => { if (this.rt && this.upMat) this.resize(); });
     bindCheck("cCineL", "cineL", () => { if (this.zones) this.assignRoomLights(); });
     bindCheck("cCineC", "cineC", () => {});
+    bindCheck("cFix", "fixtures", (v) => setFixtureMode(this, v));
     bindRange("cRun", "run", (v) => v + "/s", () => {});
     bindRange("cFlora", "flora", (v) => v ? "as level " + v : "as here", () => { if (!this.chunks) return; this.regrow(); for (const c of this.chunks) c.dirty = true; });
     bindCheck("cFilm", "film", () => { if (this.rt && this.upMat) this.resize(); });

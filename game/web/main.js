@@ -1,7 +1,7 @@
 // Boot NetHack 5.0 (WebAssembly) with the Super-duper NetHack window port, drawn either
 // by the lamplight 3D view (index.html) or the plain text view (text.html).
 import createNetHack from "./nethack.js";
-import { WinPort } from "./winport.js";
+import { WinPort, SAVE_KEY } from "./winport.js";
 import { TextView } from "./textview.js";
 
 // the settings this browser kept under the project's working name (the look, the sound, who you were) move to
@@ -146,6 +146,8 @@ window.addEventListener("blur", () => held.clear());
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "F2" && mode3d) { e.preventDefault(); view.toggleDebug(); return; }
+  // a performance readout (perfhud.js); Shift+F3: the torches' shadows off and on
+  if (e.key === "F3" && world) { e.preventDefault(); import("./perfhud.js").then((m) => e.shiftKey ? m.toggleFixShadows(world) : m.togglePerfHud(world)); return; }
   if (e.key === "F8" && sound) { e.preventDefault(); sound.cycle(); return; }
   // the postcard takes its own keys: s saves it, Esc (or anything else) puts it away
   if (view.postcard?.open && !e.metaKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); if (e.key === "s") view.postcard.save(); else view.postcard.hide(); return; }
@@ -158,7 +160,11 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     // in a menu the up/down keys page it; in a line of text they do nothing; otherwise they move
     if (port.inMenu) { if (/Down|PageDown/.test(e.key)) port.pushKey(62); else if (/Up|PageUp/.test(e.key)) port.pushKey(60); return; }
-    if (port.prompt?.input !== undefined) return;
+    if (port.prompt?.input !== undefined) {
+      // the name prompt's saved characters: up and down go through them
+      if (port.prompt.saves && /^Arrow(Up|Down)$/.test(e.key)) port.pushKey(e.key === "ArrowDown" ? SAVE_KEY.NEXT : SAVE_KEY.PREV);
+      return;
+    }
   }
   if (e.key in ARROW_V || e.key in ARROW_H) { e.preventDefault(); arrowDown(e); return; }
   if (e.key in DIGIT) { e.preventDefault(); const d = DIGIT[e.key]; if (e.shiftKey) port.pushKey(53); port.pushKey(d.charCodeAt(0)); return; }
@@ -197,13 +203,19 @@ function copyKept(M) {
   for (const f of [...kept.keys()]) if (!here.includes(f)) { kept.delete(f); try { FS.unlink(KEEP + "/" + f); } catch { /* it was never copied */ } }
 }
 let syncing = false, again = false;
+/* Writing back is a mirror: IndexedDB is made to match /save, and whatever /save lacks is deleted there. So
+   nothing is written back until the saves have been read in, and read in without an error: an empty /save
+   from a load that failed or hasn't finished would wipe every saved game. */
+let savesLoaded = false;
+let syncedAt = 0;   // when the last write-back that went through began: save files changed after it aren't out yet
 function persistSaves(M) {
-  if (!M.FS) return;
+  if (!M.FS || (!DISK && !savesLoaded)) return;
   if (syncing) { again = true; return; }
   syncing = true;
   try { copyKept(M); } catch (e) { console.warn("keeping bones and scores failed", e); }
+  const began = Date.now();
   const done = (err) => {
-    syncing = false; if (err) console.warn("save sync failed", err);
+    syncing = false; if (err) console.warn("save sync failed", err); else syncedAt = Math.max(syncedAt, began);
     if (again) { again = false; persistSaves(M); }
   };
   if (DISK) diskStore(M).then(() => done(), done);
@@ -258,7 +270,13 @@ function hangUp(M) {
   let ok = 0;
   if (M?.ccall && !port.ended && !WIZ)
     try { ok = M.ccall("sdnethack_hangup", "number", [], []); } catch (e) { console.warn("saving on close failed", e); }
-  if (!ok) return (hangup = Promise.resolve(false));
+  if (!ok) {
+    /* nothing left to save: no game, or the game has saved itself already and waits on its last --More--
+       ("Saving..."), or is over. What it wrote since the last write-back still goes out now, or closing on
+       that --More-- loses the save. */
+    if (M?.FS) { hangupAt = syncedAt - 2000; writeOutNow(M); }
+    return (hangup = Promise.resolve(false));
+  }
   hangupAt = Date.now() - 2000;   // (MEMFS times are whole milliseconds; leave room)
   hangup = new Promise((res) => { hangupDone = res; });
   setTimeout(() => hangupDone?.(false), 3000);   // the desktop close waits on this; never forever
@@ -279,6 +297,7 @@ function writeOutNow(M) {   // the game has just saved itself on the way out
     }
     if (Object.keys(fresh).length) localStorage.setItem(STASH, JSON.stringify(fresh));
   } catch (e) { console.warn("no room to stash the save; trusting IndexedDB", e); }
+  if (!savesLoaded) return;   // the stash is in localStorage; the next start puts it back (see persistSaves)
   M.FS.syncfs(false, (err) => {
     if (err) return console.warn("save sync failed", err);
     try { localStorage.removeItem(STASH); } catch { /* the next start checks it anyway */ }
@@ -328,7 +347,8 @@ const Module = {
       for (const dir of ["/save", KEEP]) { M.FS.mkdir(dir); M.FS.mount(M.IDBFS, {}, dir); }
       port.savesReady = new Promise((resolve) =>
         M.FS.syncfs(true, (err) => {
-          if (err) { console.warn("loading saves failed", err); return resolve(); }
+          if (err) { console.warn("loading saves failed; not writing any back this time", err); return resolve(); }
+          savesLoaded = true; syncedAt = Date.now();
           try { restoreKept(M); } catch (e) { console.warn("loading bones and scores failed", e); }
           try { unstash(M, resolve); } catch (e) { console.warn("putting back the closing save failed", e); resolve(); }
         }));

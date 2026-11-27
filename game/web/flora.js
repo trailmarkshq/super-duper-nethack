@@ -18,15 +18,18 @@ const THREE = globalThis.THREE;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sm = (t) => t * t * (3 - 2 * t);
 
-const LIFE = [1, .68, .4, .18, .05];
-const DEAD_AT = [0, .22, .5, .8, 1, 1, .9, .75, .55, .35, .18, .06];
-/* how much grows, from where you are. life is green, dead is what's left of it. */
+const LIFE = [1, .92, .65, .35, .14, .04];
+const DEAD_AT = [0, .05, .2, .38, .45, .38, .22, .08];
+const GRIM = [0, 0, .12, .3, .55, .8, 1];
+/* how much grows, from where you are. life is green, dead is what's left of it; grim is what takes over below
+   (water down the walls, cobwebs: grime.js). Where on a level it all goes is the habitat (world3d updateHabitat) */
 export function growthFor(dname, depth, testDepth) {
   if (testDepth > 0) { dname = "The Dungeons of Doom"; depth = testDepth; }
-  if (!/Dungeons of Doom/i.test(dname || "") || !(depth > 0)) return { life: 0, dead: 0 };
-  // level 1 is alive; it thins from level 2 and is dry stems by 5; the dead stuff fades by 12
-  const d = Math.max(1, Math.min(13, Math.round(depth)));
-  return { life: LIFE[d - 1] ?? 0, dead: DEAD_AT[d - 1] ?? 0 };
+  if (!(depth > 0) || /Sokoban/i.test(dname || "")) return { life: 0, dead: 0, grim: 0 };
+  // plenty near the surface, thinning through 3 and 4, mostly dry stems by 5 and 6, gone by 9
+  const d = Math.max(1, Math.round(depth));
+  if (!/Dungeons of Doom/i.test(dname || "")) return { life: 0, dead: 0, grim: GRIM[d - 1] ?? 1 };   // the Mines and below: no plants, the grime still
+  return { life: LIFE[d - 1] ?? 0, dead: DEAD_AT[d - 1] ?? 0, grim: GRIM[d - 1] ?? 1, surface: d <= 2 };
 }
 
 /* moss and stain on stone, for the floor and wall builders: [r, g, b] multipliers */
@@ -204,13 +207,13 @@ function rockGrowth(world, A, rnd, x, y, dx, dy, total, pAlive) {
       const len = .2 + rnd() * .14, seg = 7, wig = rnd() * 6, pts = [];
       for (let s = 0; s <= seg; s++) {
         const t = s / seg, dd = len * (1 - t) - .02, [px, pz] = at(dd), sx = Math.sin(wig + t * 5) * .04 * t;
-        pts.push([px + ax * sx - dx * .04, world.rockSurf(px, pz, Math.max(0, dd), south) + .02, pz + az * sx - dy * .04]);
+        pts.push([px + ax * sx - dx * .04, (world.rockAt(px, pz)?.h ?? 0) + .02, pz + az * sx - dy * .04]);
       }
       vine(A, rnd, pts, -dx, -dy, dead, 1.2);
       continue;
     }
     // rooted a little way up the slope; sunk slightly so nothing floats on the coarse rock mesh
-    const dd = .06 + rnd() * (low ? .06 : .14), [px, pz] = at(dd), base = world.rockSurf(px, pz, dd, south) * .8;
+    const dd = .06 + rnd() * (low ? .06 : .14), [px, pz] = at(dd), base = (world.rockAt(px, pz)?.h ?? 0) * .8;
     const away = Math.atan2(-dy, -dx), m = A.pos.length;
     if (roll < .7) fern(A, rnd, px, pz, away, low ? .2 : .24 + rnd() * .06, dead); else tuft(A, rnd, px, pz, away, low ? .12 : .15, dead);
     for (let i = m + 1; i < A.pos.length; i += 3) A.pos[i] += base;
@@ -252,31 +255,37 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
     const k = world.kAt(x, y); if (k !== K.ROOM && k !== K.CORR) continue;
     if (world.floraBlock[y * COLNO + x]) continue;   // something lies here: keep it in plain sight
     const rnd = cellRng(x, y, 31), corr = k === K.CORR;
+    /* light and water (world.habAt): what grows, and how much. Lush where both meet: ferns, leafy clumps; thin,
+       only grass; nothing where it's dark and dry */
+    const hab0 = world.habAt(x + .5, y + .5); if (hab0 < .04) continue;
     const solid = DIRS.map(([dx, dy]) => world.isSolid(x + dx, y + dy));
     const nSolid = solid.filter(Boolean).length;
     // the middle of a room stays clear; corridors are tighter, so a little less
     for (let d = 0; d < 4; d++) {
       if (!solid[d]) continue;
       const [dx, dy] = DIRS[d], south = d === 3;
-      let p = total * (corr ? .85 : 1) * (nSolid >= 2 ? 1.25 : 1);
+      const ax0 = x + .5 + dx * .38, az0 = y + .5 + dy * .38, hab = world.habAt(ax0, az0);
+      let p = total * (corr ? .85 : 1) * (nSolid >= 2 ? 1.25 : 1) * Math.min(1, hab * 1.3);
       if (south) p *= .5;   // the camera's side: only low things there
-      const two = !south && rnd() < total * .45;   // a crowded wall foot gets a second plant
+      const two = !south && rnd() < total * .45 * hab;   // a crowded wall foot gets a second plant
       for (let q = two ? 2 : 1; q > 0; q--) {
       if (rnd() > p) continue;
       const dead = rnd() > pAlive, along = (rnd() - .5) * .8, inset = .1 + rnd() * .1;
       // the anchor: just off the foot of the wall, somewhere along it
       const ax = x + .5 + (dx ? dx * (.5 - inset) : along), az = y + .5 + (dy ? dy * (.5 - inset) : along);
       const away = Math.atan2(-dy, -dx);   // pointing into the square, away from the wall
-      const roll = rnd();
-      if (south) { if (roll < .6) tuft(A, rnd, ax, az, away, .13, dead); else fern(A, rnd, ax, az, away, .22, dead); }
-      else if (corr) { if (roll < .45) tuft(A, rnd, ax, az, away, .15, dead); else if (roll < .8) fern(A, rnd, ax, az, away, .25, dead); else shrub(A, rnd, ax, az, away, .24, dead); }
-      else if (roll < .45) fern(A, rnd, ax, az, away, .27 + rnd() * .08, dead);
-      else if (roll < .72) shrub(A, rnd, ax, az, away, .28 + rnd() * .12, dead);
-      else tuft(A, rnd, ax, az, away, .17, dead);
-      if (!dead && !south && g.life > .5 && rnd() < .3 * g.life) flower(A, rnd, ax + (rnd() - .5) * .14, az + (rnd() - .5) * .14, .14);
+      const roll = rnd(), lush = hab > .55, thin = hab < .3;
+      if (thin) tuft(A, rnd, ax, az, away, .11 + hab * .2, dead);   // lit but dry: a little grass, small
+      else if (south) { if (roll < .6) tuft(A, rnd, ax, az, away, .13, dead); else fern(A, rnd, ax, az, away, .22, dead); }
+      else if (corr) { if (roll < .5) tuft(A, rnd, ax, az, away, .15, dead); else fern(A, rnd, ax, az, away, .2 + .06 * hab, dead); }
+      else if (!lush) { if (roll < .55) fern(A, rnd, ax, az, away, .2 + rnd() * .06, dead); else tuft(A, rnd, ax, az, away, .16, dead); }
+      else if (roll < .5) fern(A, rnd, ax, az, away, .28 + rnd() * .1, dead);
+      else if (roll < .7) shrub(A, rnd, ax, az, away, .26 + rnd() * .1, dead);
+      else tuft(A, rnd, ax, az, away, .18, dead);
+      if (!dead && !south && lush && g.life > .5 && rnd() < .3 * g.life) flower(A, rnd, ax + (rnd() - .5) * .14, az + (rnd() - .5) * .14, .14);
       }
       // a tunnel's walls are bare rock: things grow on its slope and creep down it to the floor
-      if (world.isRock(x + dx, y + dy)) rockGrowth(world, A, rnd, x, y, dx, dy, total, pAlive);
+      if (world.isRock(x + dx, y + dy)) rockGrowth(world, A, rnd, x, y, dx, dy, total * Math.min(1, hab * 1.3), pAlive);
     }
   }
   // strands down the faces of the walls the camera looks at (north walls of rooms, facing south)
@@ -285,13 +294,14 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
     const rnd = cellRng(x, y, 37);
     for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0]]) {
       const fk = world.kAt(x + dx, y + dy); if (fk !== K.ROOM && fk !== K.CORR) continue;
-      const n = Math.floor(rnd() * (g.life * 5.5 + g.dead * 2.6) * (dy ? 1 : .6));
+      // hanging growth only where it's wet: lush ground in front of the face
+      const hab = world.habAt(x + .5 + dx * .7, y + .5 + dy * .7), n = hab < .45 ? 0 : Math.floor(rnd() * (g.life * 4 + g.dead * 2) * (dy ? 1 : .6) * (hab - .3) * 1.6);
       for (let q = 0; q < n; q++) {
         const u = .08 + rnd() * .84;
         const fx = dx ? x + (dx > 0 ? 1 : 0) : x + u, fz = dy ? y + 1 : y + u;
         const top = world.wallTop(fx - dx * .001, fz - dy * .001, false) - .03;
         const dead = rnd() > pAlive, len = top * (dead ? .35 + rnd() * .5 : .3 + rnd() * .55);
-        strand(A, rnd, fx, top, fz, dx, dy, .075, len, dead);
+        strand(A, rnd, fx, top, fz, dx, dy, world.lean ?? .075, len, dead);
       }
     }
   }

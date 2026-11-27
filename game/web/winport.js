@@ -25,6 +25,8 @@ const MENU_ITEM_SIZE = 16; // anything item @0 (8 bytes), long count @8, unsigne
 const ECF = { AUTOCOMPLETE: 0x2, WIZMODE: 0x4, NOT_AVAILABLE: 0x10, INTERNAL: 0x40 };
 
 const KEY = { ESC: 27, ENTER: 10, CR: 13, BS: 8, DEL: 127, SPACE: 32, TAB: 9, CTRL_U: 21 };
+/* not bytes NetHack knows: only the name prompt's saved games are sent these (main.js the arrows, view3d a click) */
+export const SAVE_KEY = { PREV: 0x10000, NEXT: 0x10001, PICK: 0x20000 };
 const isEnter = (k) => k === KEY.ENTER || k === KEY.CR;
 const isBackspace = (k) => k === KEY.BS || k === KEY.DEL;
 
@@ -60,13 +62,13 @@ const hlAtr = (m) => m & HL.INVERSE ? ATR.INVERSE : m & HL.BOLD ? ATR.BOLD : m &
    (botl.h HL_ATTCLR_NONE = CLR_MAX + 1 ... HL_ATTCLR_INVERSE = CLR_MAX + 7) */
 const CLR_MAX = 16, ATTCLR = [[2, ATR.BOLD], [3, ATR.DIM], [4, ATR.ITALIC], [5, ATR.ULINE], [6, ATR.BOLD], [7, ATR.INVERSE]];
 
-/* "Spike, lawful human Samurai — saved 2 hours ago" for the saved-games list (header abbreviations as in role.c) */
+/* "lawful human Samurai — saved 2 hours ago", said of a saved game under the name prompt (header abbreviations as in role.c) */
 const ROLE_NAME = { Arc: "Archeologist", Bar: "Barbarian", Cav: ["Caveman", "Cavewoman"], Hea: "Healer", Kni: "Knight", Mon: "Monk",
   Pri: ["Priest", "Priestess"], Rog: "Rogue", Ran: "Ranger", Sam: "Samurai", Tou: "Tourist", Val: "Valkyrie", Wiz: "Wizard" };
 const RACE_ADJ = { Hum: "human", Elf: "elven", Dwa: "dwarven", Gno: "gnomish", Orc: "orcish" };
 const ALIGN_ADJ = { Law: "lawful", Neu: "neutral", Cha: "chaotic" };
 function savedWhen(ms) {
-  const s = (Date.now() - ms) / 1000, rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const s = (Date.now() - ms) / 1000, rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
   if (!(s >= 0) || s < 60) return "saved just now";
   for (const [unit, n] of [["minute", 60], ["hour", 3600], ["day", 86400], ["week", 604800], ["month", 2629800], ["year", 31557600]].reverse())
     if (s >= n) return "saved " + rtf.format(-Math.floor(s / n), unit);
@@ -75,12 +77,13 @@ function savedWhen(ms) {
 function describeSave(g) {
   const r = ROLE_NAME[g.role], role = Array.isArray(r) ? r[g.gend === "Fem" ? 1 : 0] : r || g.role;
   const who = [ALIGN_ADJ[g.algn], RACE_ADJ[g.race], role].filter(Boolean).join(" ");
-  return `${g.name}, ${who}${g.mode === "X" ? " (explore mode)" : ""} \u2014 ${savedWhen(g.mtime)}`;
+  return `${who}${g.mode === "X" ? " (explore mode)" : ""} \u2014 ${savedWhen(g.mtime)}`;
 }
 
 export class WinPort {
   constructor(view) {
     this.view = view;
+    view.port = this;              // now, not at the first redraw: the saved-games menu comes before any drawing, and its rows type their keys through it
     this.M = null;                 // emscripten Module, set in attach()
     this.keys = [];                // queued key codes
     this.keyWaiter = null;
@@ -255,11 +258,15 @@ export class WinPort {
     });
   }
 
+  /* "Who are you?", with your saved characters in a quiet line under it: type a new name, or carry on with one
+     of them (click it, or ↑/↓ to it and Enter; Tab completes a name begun). A saved name typed in full restores
+     it too, as in any NetHack. Wizard-mode saves are left out (wizard mode won't restore them). */
   async shim_askname() {
     // the core looks for a saved game right after this; make sure saves are loaded
     await this.savesReady;
-    let name = this.listSaves ? await this.pickSave() : "";
-    while (!name || name === "\x1b") name = (await this.getline("Who are you?", { max: PL_NSIZ - 1 })).trim();
+    const saves = this.listSaves ? this.savedGames().filter((g) => g.mode !== "D") : [];
+    let name = "";
+    while (!name || name === "\x1b") name = (await this.getline("Who are you?", { max: PL_NSIZ - 1, saves })).trim();
     this.globals().svp.plname = name;
   }
 
@@ -280,22 +287,6 @@ export class WinPort {
       out.push({ file, name, role, race, gend, algn, mode, mtime: +M.FS.stat("/save/" + file).mtime });
     }
     return out.sort((a, b) => b.mtime - a.mtime);
-  }
-
-  /* Before "Who are you?": the saved games, to carry on with one (the newest is picked, so Enter continues
-     it), or a new character. Resolves to the name to play, or "" for a new one (the name prompt follows). */
-  async pickSave() {
-    const saves = this.savedGames().filter((g) => g.mode !== "D");
-    if (!saves.length) return "";
-    const items = saves.map((g, i) => ({
-      ident: i + 1, selectable: true, acc: "", gacc: "", attr: ATR.NONE, color: NO_COLOR, glyph: null, count: -1,
-      selected: i === 0, text: describeSave(g),
-    }));
-    items.push({ ident: -1, selectable: true, acc: "n", gacc: "", attr: ATR.NONE, color: NO_COLOR, glyph: null, count: -1, selected: false, text: "Start a new character" });
-    document.body.classList.add("untitled");   // the title makes way, as it does for the first key
-    const chosen = await this.runMenu({ items, prompt: saves.length > 1 ? "Your saved games" : "Your saved game", behavior: 0 }, PICK.ONE);
-    const it = chosen?.[0] || (chosen && items[0]);   // Enter with the highlight on the newest: that one
-    return it && it.ident > 0 ? saves[it.ident - 1].name : "";
   }
 
   // the last window call of a game (save, quit or death); the engine exits
@@ -500,16 +491,36 @@ export class WinPort {
   }
 
   // returns the typed text, or "\x1b" if cancelled (what the core expects)
-  async getline(query, { max = BUFSZ - 1, complete = null } = {}) {
+  async getline(query, { max = BUFSZ - 1, complete = null, saves = [] } = {}) {
     let input = "";
+    /* saved games to offer (the name prompt): the four in view slide along to keep the chosen one showing */
+    const SHOW = 4, at = () => saves.findIndex((g) => g.name === input.trim());
+    const offer = () => {
+      if (!saves.length) return undefined;
+      const i = at(), from = Math.max(0, Math.min(i - SHOW + 1, saves.length - SHOW));
+      return { names: saves.slice(from, from + SHOW).map((g, j) => ({ i: from + j, name: g.name })), at: i,
+        more: saves.length - Math.min(SHOW, saves.length), who: i >= 0 ? describeSave(saves[i]) : "" };
+    };
     const show = () => {
       const hint = complete ? complete(input).hint : "";
-      this.prompt = { text: query, input, hint };
+      this.prompt = { text: query, input, hint, saves: offer() };
       this.redraw();
     };
     show();
     for (;;) {
       const k = await this.nextKey();
+      if (saves.length && k >= SAVE_KEY.PICK && k < SAVE_KEY.PICK + saves.length) { input = saves[k - SAVE_KEY.PICK].name; break; }
+      if (saves.length && (k === SAVE_KEY.NEXT || k === SAVE_KEY.PREV)) {
+        const i = at(), n = saves.length;
+        input = saves[k === SAVE_KEY.NEXT ? (i + 1) % n : i < 0 ? n - 1 : (i - 1 + n) % n].name.slice(0, max);
+        show(); continue;
+      }
+      if (typeof k !== "number" || k >= SAVE_KEY.PREV) continue;
+      if (k === KEY.TAB && !complete && input && saves.length) {
+        const g = saves.find((s) => s.name.toLowerCase().startsWith(input.toLowerCase()));
+        if (g) input = g.name.slice(0, max);
+        show(); continue;
+      }
       if (k === KEY.ESC) { input = "\x1b"; break; }
       if (isEnter(k)) break;
       if (isBackspace(k)) input = input.slice(0, -1);

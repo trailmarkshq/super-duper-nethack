@@ -24,6 +24,8 @@ import { buildFountain, FOUNT_STAND, FOUNT_WET, springNotch } from "./fountains.
 import { buildDoor } from "./doors.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
+import { mergeStatic, heldParts, movedParts, skinFigure } from "./merge.js";
+const NOMERGE = typeof location !== "undefined" && /[?&]nomerge\b/.test(location.search);   // A/B: every part its own mesh, as before
 import { initBounce, updateBounce, bounceU, bakeGlowU, warmBounce, resetBounce, touchBounce } from "./bounce.js";
 import { potionMaterial, glassMaterial, liquidMaterial, waterMaterial, rippleWater, waterT, CAUSTIC_GLSL } from "./finish.js";
 import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode } from "./fixtures.js";
@@ -298,6 +300,7 @@ export class World3D {
     const canvas = this.canvas;
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     renderer.setPixelRatio(1);
+    renderer.transmissionNear = NOMERGE ? 0 : 1.2;   // what glass and clear water see through them: only what's near (three.js)
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setClearColor(new THREE.Color(0.0016, 0.0016, 0.0024), 1);
@@ -1717,6 +1720,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         for (let q = -2; q <= 2; q++) this.addMesh(g, new THREE.CylinderGeometry(.025, .025, 1.1, 5), ir, horiz ? q * .2 : 0, .55, horiz ? 0 : q * .2);
         this.addMesh(g, new THREE.BoxGeometry(horiz ? 1 : .06, .06, horiz ? .06 : 1), ir, 0, 1.08, 0);
       }
+      /* its many little parts as a few meshes (merge.js): a door's planks and ironwork, a well-head's stones. What
+         the prop's own fields hold, and whatever its animation moves, stays apart */
+      if (!NOMERGE) { const mv = movedParts(g, p.tick); if (mv) { const live = heldParts(p, g); for (const o of mv) live.add(o); mergeStatic(g, live); } }
       this.props.set(i, p);
     }
   }
@@ -2528,7 +2534,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   // -------------------------------------------------------- figures
   /* dark forms, classic-coloured eyes.  One body plan per monster class for now. */
   /* bodies live in bodies.js; this renderer lends them its colour space and dissolve shader */
-  mkFigure(type, eyeCol, o) { return mkFigure(this, type, eyeCol, o); }
+  /* a figure, its pieces merged within each joint (merge.js): a townsman was 23 draw calls and the hero 68, in every
+     view and again in each shadow that falls on them. What the figure's own record holds (joints, eyes, wings,
+     weapon, lamp, a hood's tip) stays as it is, so every motion still has its part */
+  mkFigure(type, eyeCol, o) {
+    const f = mkFigure(this, type, eyeCol, o);
+    if (!NOMERGE && f?.inner) {
+      const live = heldParts(f, f.group, 4), P = f.parts || {}, hide = new Set();
+      // the groups something shows and hides as it goes (states.js riding and stunned, the hero's lamp): what's
+      // under them can't go into one mesh with the rest of the body
+      for (const k of ["feet", "legs2", "stars", "lamp", "pivot", "weapon", "shieldG"]) for (const g of [P[k]].flat()) if (g?.isObject3D) hide.add(g);
+      if (P.phantom?.g) hide.add(P.phantom.g);
+      for (const g of hide) live.delete(g);   // (a held group is still a joint: only its being hidden matters here)
+      skinFigure(f.inner, live, hide);
+      mergeStatic(f.inner, live);
+    }
+    return f;
+  }
 
   /* every shader a level can need, compiled once as the game starts. Otherwise each one compiled the moment the first
      thing using it came into sight (a creature, an item, the tunnel rock), and on a step into a new room that froze

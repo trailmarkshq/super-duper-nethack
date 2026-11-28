@@ -9,7 +9,12 @@
      for: point lights fell off as pow(1 - d/distance, decay), and every light (ambient, hemisphere,
      directional, point, spot) counted π times what the new model counts. Both come back here, in the
      shader chunks, so no intensity or decay in the game needs retuning.
-   - The light loop skips a light that adds nothing to the pixel (see below). */
+   - The light loop skips a light that adds nothing to the pixel (see below).
+   - One patch to three itself, made as scripts/vendor.mjs copies it in (marked REHACK PATCH there): glass and clear
+     water (transmission) make three draw every opaque thing in view a second time, to have something to see
+     through them. With `renderer.transmissionNear` set, that second drawing takes only what's within that many
+     squares of the glass: a well's shaft, the floor under a potion. A potion on the floor, or a town's wells, cost a
+     whole second picture every frame before (every creature in sight drawn twice). world3d sets it. */
 import * as THREE from "./vendor/three.module.js";
 
 THREE.ColorManagement.enabled = false;

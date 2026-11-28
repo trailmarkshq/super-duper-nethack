@@ -24,7 +24,52 @@ mkdirSync(join(OUT, "fonts"), { recursive: true });
 
 // three.js ships as ES modules only (three.module.js imports three.core.js); web/three.js imports them.
 // The add-ons import "three": point them at the copy beside them instead, so no import map is needed.
-copyFileSync(join(NM, "three/build/three.module.js"), join(OUT, "three.module.js"));
+{
+  /* One patch to three itself (the rest are shader chunks, in web/three.js). Glass and clear water (transmission)
+     make three draw every opaque thing in view a second time, to have something to see through them: a potion on
+     the floor or a town's well cost a whole second picture every frame. With `renderer.transmissionNear` set (world
+     units), that second drawing takes only what comes within that distance of the glass. */
+  let text = readFileSync(join(NM, "three/build/three.module.js"), "utf8");
+  const patch = (from, to) => { if (text.split(from).length !== 2) throw new Error(`three.module.js: patch site not found once: ${from.slice(0, 60)}`); text = text.replace(from, to); };
+  patch("GreaterEqualCompare, LessEqualCompare, Frustum, LessEqualDepth", "GreaterEqualCompare, LessEqualCompare, Frustum, Sphere, LessEqualDepth");
+  patch(`		function renderTransmissionPass( opaqueObjects, transmissiveObjects, scene, camera ) {`, `		// REHACK PATCH: the opaque render items whose bounds come within \`near\` of a transmissive item's bounds
+		const _tnGlass = [], _tnS = new Sphere(), _tnOut = [];
+		function transmissionNearList( opaqueObjects, transmissiveObjects, near ) {
+
+			let n = 0;
+			for ( let i = 0; i < transmissiveObjects.length; i ++ ) {
+
+				const o = transmissiveObjects[ i ].object;
+				if ( o.isInstancedMesh || o.isSkinnedMesh || ! transmissiveObjects[ i ].geometry.boundingSphere ) return opaqueObjects;
+				( _tnGlass[ n ] ||= new Sphere() ).copy( transmissiveObjects[ i ].geometry.boundingSphere ).applyMatrix4( o.matrixWorld );
+				_tnGlass[ n ++ ].radius += near;
+
+			}
+
+			_tnOut.length = 0;
+			for ( let i = 0; i < opaqueObjects.length; i ++ ) {
+
+				const it = opaqueObjects[ i ], o = it.object, g = it.geometry;
+				if ( o.isInstancedMesh || o.isSkinnedMesh || o.frustumCulled === false || ! g.boundingSphere ) { _tnOut.push( it ); continue; }
+				_tnS.copy( g.boundingSphere ).applyMatrix4( o.matrixWorld );
+				for ( let j = 0; j < n; j ++ ) if ( _tnGlass[ j ].intersectsSphere( _tnS ) ) { _tnOut.push( it ); break; }
+
+			}
+
+			return _tnOut;
+
+		}
+
+		function renderTransmissionPass( opaqueObjects, transmissiveObjects, scene, camera ) {`);
+  patch(`			renderObjects( opaqueObjects, scene, camera );
+
+			textures.updateMultisampleRenderTarget( transmissionRenderTarget );`, `			// REHACK PATCH (see game/web/three.js): with \`renderer.transmissionNear\` set (world units), only the
+			// opaque objects near a transmissive one are drawn here; the rest can't show through it.
+			renderObjects( _this.transmissionNear > 0 ? transmissionNearList( opaqueObjects, transmissiveObjects, _this.transmissionNear ) : opaqueObjects, scene, camera );
+
+			textures.updateMultisampleRenderTarget( transmissionRenderTarget );`);
+  writeFileSync(join(OUT, "three.module.js"), text);
+}
 copyFileSync(join(NM, "three/build/three.core.js"), join(OUT, "three.core.js"));
 copyFileSync(join(NM, "three/LICENSE"), join(OUT, "LICENSE-three.js.txt"));
 const ADDONS = ["lighting/LightProbeGridWebGL.js", "lighting/LightProbeGridUtils.js"];

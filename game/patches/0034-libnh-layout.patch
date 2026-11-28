@@ -1,0 +1,41 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index ac52dea94..0411e7868 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1326,6 +1326,36 @@ sdnethack_town(unsigned char *buf)
+     return (sp && !strcmp(sp->proto, "minetn-1")) ? -nb : nb;
+ }
+ 
++/*
++ * The level's layout, for placing dressing that must not move (patch 0034):
++ * one byte per square (y * COLNO + x), the square's type (rm.h levltyp) as
++ * the level is, not as the hero has seen it, so a timber or a mark on a wall
++ * is decided once and doesn't shift as more of the level comes into view.
++ * What's secret stays secret: a secret corridor reads as stone and a secret
++ * door as wall.  The view only uses it for squares it already shows.
++ * Returns 1, or 0 outside the game.  Reads only.
++ */
++EMSCRIPTEN_KEEPALIVE int sdnethack_layout(unsigned char *buf);
++
++int
++sdnethack_layout(unsigned char *buf)
++{
++    int x, y;
++
++    memset(buf, 0, COLNO * ROWNO);
++    if (!program_state.in_moveloop)
++        return 0;
++    for (y = 0; y < ROWNO; y++)
++        for (x = 1; x < COLNO; x++) {
++            int t = levl[x][y].typ;
++
++            if (t == SCORR) t = STONE;
++            else if (t == SDOOR) t = levl[x][y].horizontal ? HWALL : VWALL;
++            buf[y * COLNO + x] = (unsigned char) t;
++        }
++    return 1;
++}
++
+ /* the long worm's links, for joining its tail into one body (patch 0014) */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_worms(int *buf, int max);
+ 

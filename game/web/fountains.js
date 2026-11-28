@@ -16,6 +16,7 @@
 // whoever stands on it stands in the water (or at the well), and is never hidden.
 
 import * as THREE from "./three.js";
+import { waterMaterial, rippleWater } from "./finish.js";
 const BLUE = "#4a6be0";
 
 /* where a spring's nymph stone stands (radians in x/z, map +y is +z): its back to a wall when there is one
@@ -62,7 +63,11 @@ const flatRing = (r0, r1, seg, rings) => { const g = new THREE.RingGeometry(r0, 
 
 export function buildFountain(world, g, p, pm, x, y, kind, rnd, reduceMotion) {
   const C = world.C, life = world.growth?.life || 0, seed = x * 13 + y * 71;
-  const water = pm("#1b2633", { roughness: .26, metalness: .2, emissive: C(BLUE), emissiveIntensity: .035 });
+  /* clear water you see the stones through (finish.js), moving with the rings the surface makes, glowing the
+     nymphs' blue; while the bounce light bakes, that glow is a light, and the blue spills on the stone round it */
+  const water = pm.wrap && world.look?.glass !== false
+    ? rippleWater(pm.wrap(waterMaterial(C, { depth: .14, tint: "#6fb0c4", clear: .35, glow: "#5a8ee8", glowK: .08 })), .8, 1)
+    : pm("#1b2633", { roughness: .26, metalness: .2, emissive: C(BLUE), emissiveIntensity: .035 });
   const dropMat = pm("#7d8a96", { roughness: .08, metalness: .1, emissive: C(BLUE), emissiveIntensity: .05 });
   const add = (geo, mat, px, py, pz) => world.addMesh(g, geo, mat, px, py, pz);
   const box = (w, h, d, mat, px, py, pz, ry = 0, rx = 0, rz = 0, wseed = 0, lich = life) => {

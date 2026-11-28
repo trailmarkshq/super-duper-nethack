@@ -148,10 +148,10 @@ function mats(world) {
 
 /* a point on the rock face: from (ex, ez) on the floor's edge, in (nx, nz) to where the rock stands h high, then
    out o; with the mesh's own wobble */
-export function rockFace(world, ex, ez, nx, nz, h, o = .02, reach = 1.1) {
+export function rockFace(world, ex, ez, nx, nz, h, o = .02, reach = 1.1, lay = false) {
   let lo = 0, hi = reach;
-  if ((world.rockAt(ex + nx * hi, ez + nz * hi)?.h ?? 0) < h) return null;
-  for (let i = 0; i < 14; i++) { const t = (lo + hi) / 2; if ((world.rockAt(ex + nx * t, ez + nz * t)?.h ?? 0) >= h) hi = t; else lo = t; }
+  if ((world.rockAt(ex + nx * hi, ez + nz * hi, lay)?.h ?? 0) < h) return null;
+  for (let i = 0; i < 14; i++) { const t = (lo + hi) / 2; if ((world.rockAt(ex + nx * t, ez + nz * t, lay)?.h ?? 0) >= h) hi = t; else lo = t; }
   const px = ex + nx * hi, pz = ez + nz * hi, [jx, jz] = hi > .02 ? world.rockJit(px, pz) : [0, 0];
   return [px + jx - nx * o, h, pz + jz - nz * o];
 }
@@ -168,17 +168,21 @@ export function buildTunnelChunk(world, c, group, cellRng, K) {
   const vn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, s = (t) => t * t * (3 - 2 * t), h = (a, b) => { let q = Math.imul(a + 7919, 374761393) ^ Math.imul(b + 104729, 668265263); q = Math.imul(q ^ (q >>> 13), 1274126177); return ((q ^ (q >>> 16)) >>> 0) / 4294967296; };
     const a = h(ix, iy), b = h(ix + 1, iy), cc = h(ix, iy + 1), d = h(ix + 1, iy + 1), u = s(fx), v = s(fy); return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v; };
   const worked = (x, y) => vn(x * .22 + o1, y * .22 + o2);
+  /* where the timber goes is decided by the level as it is (the engine's layout), not by what the hero has seen
+     of it, so a beam is the same from the first look and never jumps a square as the tunnel round it comes into
+     view. It's only drawn where the tunnel is shown, against rock that's drawn */
+  const tCorr = (x, y) => world.trueCorr(x, y), tRock = (x, y) => world.trueRock(x, y), tOpen = (x, y) => world.trueOpen(x, y), tDoor = (x, y) => world.trueDoor(x, y);
   // which way a corridor square runs: 1 east-west (rock north and south), 2 north-south, 0 neither
   const runs = (x, y) => {
-    if (!corr(x, y)) return 0;
-    if (rock(x, y - 1) && rock(x, y + 1) && open(x - 1, y) && open(x + 1, y)) return 1;
-    if (rock(x - 1, y) && rock(x + 1, y) && open(x, y - 1) && open(x, y + 1)) return 2;
+    if (!tCorr(x, y)) return 0;
+    if (tRock(x, y - 1) && tRock(x, y + 1) && tOpen(x - 1, y) && tOpen(x + 1, y)) return 1;
+    if (tRock(x - 1, y) && tRock(x + 1, y) && tOpen(x, y - 1) && tOpen(x, y + 1)) return 2;
     return 0;
   };
   // a set of timber here? Near a doorway, likely; along a worked stretch, every few squares; never two side by side
   const wantSet = (x, y) => {
     const r = runs(x, y); if (!r) return 0;
-    const rnd = cellRng(x, y, 141), p = rnd(), mouth = r === 1 ? door(x - 1, y) || door(x + 1, y) : door(x, y - 1) || door(x, y + 1);
+    const rnd = cellRng(x, y, 141), p = rnd(), mouth = r === 1 ? tDoor(x - 1, y) || tDoor(x + 1, y) : tDoor(x, y - 1) || tDoor(x, y + 1);
     const w = worked(x, y), want = (mouth ? .65 : w > .55 ? .34 : w > .42 ? .12 : .02) * (r === 2 ? 1.4 : 1);
     return p < want ? r : 0;
   };
@@ -197,14 +201,17 @@ export function buildTunnelChunk(world, c, group, cellRng, K) {
     // tunnels running north-south: on one running east-west the south side is kept low for the camera
     const set = wantSet(x, y);
     if (set && !(set === 1 ? wantSet(x - 1, y) : wantSet(x, y - 1))) {
-      const ew = set === 1, a = (ew ? x : y) + (rnd() < .5 ? .12 : .88) + (rnd() - .5) * .06, IN = -.07;   // IN: how far into the rock
-      const R = .4, ends = (H) => ew ? [rockFace(world, a, y, 0, -1, H, IN, R), rockFace(world, a, y + 1, 0, 1, H, IN, R)]
-        : [rockFace(world, x, a, -1, 0, H, IN, R), rockFace(world, x + 1, a, 1, 0, H, IN, R)];
-      for (let H = 1.12 - rnd() * .06; H >= .98; H -= .04) {
+      // its own numbers, all drawn up front, so nothing else on the square shifts with it
+      const br = cellRng(x, y, 143), side = br(), jig = br(), H0 = 1.12 - br() * .06, tilt = (br() - .5) * .05, wc = woodC(br), roll = (br() - .5) * .3;
+      const ew = set === 1, a = (ew ? x : y) + (side < .5 ? .12 : .88) + (jig - .5) * .06, IN = -.07;   // IN: how far into the rock
+      // set against the rock as it will be once the tunnel round it is all seen (it's only ever lower than what's drawn
+      // till then, so the ends stay in the rock), so it doesn't slip or go as more comes into view
+      const R = .4, ends = (H) => ew ? [rockFace(world, a, y, 0, -1, H, IN, R, true), rockFace(world, a, y + 1, 0, 1, H, IN, R, true)]
+        : [rockFace(world, x, a, -1, 0, H, IN, R, true), rockFace(world, x + 1, a, 1, 0, H, IN, R, true)];
+      for (let H = H0; H >= .98; H -= .04) {
         const [e0, e1] = ends(H);
         if (!e0 || !e1) continue;
-        const tilt = (rnd() - .5) * .05;
-        beam(Wd, [e0[0], H + tilt, e0[2]], [e1[0], H - tilt, e1[2]], .06, .065, woodC(rnd), (rnd() - .5) * .3);
+        beam(Wd, [e0[0], H + tilt, e0[2]], [e1[0], H - tilt, e1[2]], .06, .065, wc, roll);
         break;
       }
     }

@@ -168,7 +168,7 @@ function throwUp(g, R, q) {
   }
   for (let k = 0; k < 1 + R() * 3; k++) { const l = ls[Math.floor(R() * n)]; drip(g, l.x + (R() - .5) * l.s * .5, l.y + l.s * .62, 6 + R() * 20, 2.4, fill); }
   if (q >= 2) { // rolled over: a grey patch of newer paint across part of it, its edge ragged
-    g.fillStyle = "#77746c"; g.beginPath(); const x = 150 + R() * 40; g.moveTo(x, 0);
+    g.fillStyle = "#77746c"; g.beginPath(); const x = 196 + R() * 22; g.moveTo(x, 0);   // over the last letter only: three stay clear
     for (let y = 0; y <= CH; y += 8) g.lineTo(x + (R() - .5) * 10, y);
     g.lineTo(CW, CH); g.lineTo(CW, 0); g.fill();
   }
@@ -381,20 +381,56 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
   const topAt = (L, a) => { const [x, y] = cellAt(L, a), p = world.facePoint(x, y, L.dx, L.dy, a, 0, -.002, false); return world.wallTop(p[0], p[2], false); };
   const fp = (L, a, h, o, wob) => { const [x, y] = cellAt(L, a); return world.facePoint(x, y, L.dx, L.dy, a, h, o, wob); };
   const C = (h) => col(h);
-  // what lies near: doors, stairs and corners draw people (and their marks) to them
-  const hotAt = (L, a) => {
+  /* what lies near (doors, stairs and corners draw people, and their marks, to them), and whether a wall is
+     there: asked of the level as it is (the engine's layout), not of what the hero has seen: what goes
+     on a wall is decided by these, so it's the same from the first look and doesn't change or move as more of the
+     room comes into view. It's drawn once the squares it's on are shown */
+  const tFace = (x, y, dx, dy) => world.trueWall(x, y) && !world.trueLowWall(x, y) && world.trueRoom(x + dx, y + dy);
+  const tOpenAt = (L, a) => { const [x, y] = cellAt(L, a); return tFace(x, y, L.dx, L.dy); };
+  const tTopAt = (L, a) => { const [x, y] = cellAt(L, a), p = world.facePoint(x, y, L.dx, L.dy, a, 0, -.002, false); return world.wallTop(p[0], p[2], false, false, true); };
+  const tHotAt = (L, a) => {
     const [x, y] = cellAt(L, a); let h = 0;
     for (let q = -2; q <= 2; q++) {
       const [qx, qy] = L.dy ? [x + q, y] : [x, y + q];
-      if (kAt(qx, qy) === K.DOOR) h = Math.max(h, 1 - Math.abs(q) * .3);
-      if (!world.isWallAt(qx, qy) || !room(K, kAt(qx + L.dx, qy + L.dy))) h = Math.max(h, .45 - Math.abs(q) * .15);   // the line ends: a corner
+      if (world.trueDoor(qx, qy)) h = Math.max(h, 1 - Math.abs(q) * .3);
+      if (!world.trueWall(qx, qy) || !world.trueRoom(qx + L.dx, qy + L.dy)) h = Math.max(h, .45 - Math.abs(q) * .15);   // the line ends: a corner
     }
     for (let r = 1; r <= 3; r++) for (let q = -2; q <= 2; q++) {
       const [qx, qy] = L.dy ? [x + q, y + r] : [x + r * L.dx, y + q];
-      if (!inb(qx, qy)) continue;
-      const i = qy * COLNO + qx; if (world.cls[i] === K.FEAT && world.typ[i] === TYP.STAIRS) h = Math.max(h, .9 - r * .15);
+      if (inb(qx, qy) && world.trueStairs(qx, qy)) h = Math.max(h, .9 - r * .15);
     }
     return h;
+  };
+  /* the mark in slot k of a wall line (layer 0, or 1 over it near doors and stairs), or null: from the line and
+     the layout alone, so any square can ask about its neighbours' */
+  const SL = 1.27, LETTERS = { tag: 1, throw: 1, line: 1 };
+  const markAt = (L, k, layer) => {
+    const so = hash(L.key, L.id, 81) * SL, r = mulberry32((k * 7919 + layer * 104729 + L.s) | 0); r(); r();
+    const ctr = so + k * SL + SL * (.2 + r() * .6);
+    const hot = tHotAt(L, ctr), wild = n1(ctr * .35, L.s + 9);
+    const p = layer ? hot * .45 : clamp(.12 + hot * .75 + (wild - .5) * .7, 0, .9);
+    if (r() > p * amt) return null;
+    const kind = pickW(r, { tag: 4, throw: 1.2 * (1 - hot * .5), line: 2.2, tally: .7 + hot, notice: .8, plan: .2, patch: layer ? 0 : 1.1 * (1 - hot) });
+    const set = A.by[kind], e = set[Math.floor(r() * set.length) % set.length];
+    const w = e.w * (.75 + r() * .45), hh = e.h * w / e.w, a0 = ctr - w / 2, a1 = ctr + w / 2;
+    if (!tOpenAt(L, a0 + .02) || !tOpenAt(L, a1 - .02)) return null;
+    const top = Math.min(tTopAt(L, a0), tTopAt(L, ctr), tTopAt(L, a1)) - .05;
+    const want = kind === "notice" || kind === "plan" ? .5 + r() * .12 : kind === "patch" ? .1 + r() * .4 : kind === "tally" ? .25 + r() * .3 : .12 + r() * .48;
+    const h0 = Math.min(want, top - hh); if (h0 < .03) return null;
+    return { kind, e, ctr, a0, a1, h0, h1: h0 + hh, o: kind === "patch" ? .012 : .016 + layer * .004 };
+  };
+  /* writing is never half covered by another mark (that left a lone letter showing): where two would overlap and
+     either has letters in it, the one in the later slot (or the upper layer) isn't painted. A patch of concrete
+     lies under everything and covers nothing */
+  const covered = (L, m, k, layer) => {
+    if (m.kind === "patch") return false;
+    for (let kk = k - 2; kk <= k + 2; kk++) for (let ll = 0; ll < 2; ll++) {
+      if (!(ll < layer || (ll === layer && kk < k))) continue;
+      const o = markAt(L, kk, ll); if (!o || o.kind === "patch") continue;
+      if (!(LETTERS[m.kind] || LETTERS[o.kind])) continue;
+      if (o.a0 < m.a1 + .03 && m.a0 < o.a1 + .03 && o.h0 < m.h1 + .03 && m.h0 < o.h1 + .03) return true;
+    }
+    return false;
   };
   /* a decal on the wall from a0 to a1 along it, h0 to h1 high, following the stone (left to right as you face it) */
   const decal = (L, e, a0, a1, h0, h1, o = .014) => {
@@ -463,7 +499,8 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
       // ---- a strip light: whole, its tube gone, or hanging from one end. Uneven, and not many. A whole one works.
       for (let k = Math.floor(A0 / 2.9); k <= Math.ceil(A1 / 2.9); k++) {
         const p = k * 2.9 + .5 + hash(k, L.s, 51) * 1.9; if (p < A0 || p >= A1 || hash(k, L.s, 53) > .86) continue;
-        if (!openAt(L, p - .4) || !openAt(L, p + .4) || topAt(L, p - .35) < .95 || topAt(L, p + .35) < .95) continue;
+        if (!tOpenAt(L, p - .4) || !tOpenAt(L, p + .4) || tTopAt(L, p - .35) < .95 || tTopAt(L, p + .35) < .95) continue;
+        if (!openAt(L, p - .4) || !openAt(L, p + .4)) continue;   // (drawn once its wall is shown)
         const v = hash(k, L.s, 57), hang = v < .07 ? (hash(k, L.s, 59) < .5 ? -1 : 1) * (.35 + v) : 0, h = .78 + hash(k, L.s, 61) * .06;
         // in the face's own frame: along (as you face it), up, out
         const fl = L.dy ? 1 : L.dx > 0 ? -1 : 1, t = L.dy ? V(1, 0, 0) : V(0, 0, fl), n = V(L.dx, 0, L.dy);
@@ -488,22 +525,13 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
 
       // ---- marks on the wall: in slots along the line that don't keep step with the squares; most of them
       // round doors, stairs and corners, a few anywhere, long stretches with nothing
-      const SL = 1.27, so = hash(L.key, L.id, 81) * SL;
+      const so = hash(L.key, L.id, 81) * SL;
       for (let k = Math.floor((A0 - so) / SL) - 1; k <= Math.ceil((A1 - so) / SL); k++) {
         for (let layer = 0; layer < 2; layer++) {
-          const r = mulberry32((k * 7919 + layer * 104729 + L.s) | 0); r(); r();
-          const ctr = so + k * SL + SL * (.2 + r() * .6); if (ctr < A0 || ctr >= A1) continue;   // this square holds it
-          const hot = hotAt(L, ctr), wild = n1(ctr * .35, L.s + 9);
-          const p = layer ? hot * .45 : clamp(.12 + hot * .75 + (wild - .5) * .7, 0, .9);
-          if (r() > p * amt) continue;
-          const kind = pickW(r, { tag: 4, throw: 1.2 * (1 - hot * .5), line: 2.2, tally: .7 + hot, notice: .8, plan: .2, patch: layer ? 0 : 1.1 * (1 - hot) });
-          const set = A.by[kind], e = set[Math.floor(r() * set.length) % set.length];
-          const w = e.w * (.75 + r() * .45), hh = e.h * w / e.w, a0 = ctr - w / 2, a1 = ctr + w / 2;
-          if (!openAt(L, a0 + .02) || !openAt(L, a1 - .02)) continue;
-          const top = Math.min(topAt(L, a0), topAt(L, ctr), topAt(L, a1)) - .05;
-          const want = kind === "notice" || kind === "plan" ? .5 + r() * .12 : kind === "patch" ? .1 + r() * .4 : kind === "tally" ? .25 + r() * .3 : .12 + r() * .48;
-          const h0 = Math.min(want, top - hh); if (h0 < .03) continue;
-          decal(L, e, a0, a1, h0, h0 + hh, kind === "patch" ? .012 : .016 + layer * .004);
+          const m = markAt(L, k, layer); if (!m || m.ctr < A0 || m.ctr >= A1) continue;   // this square holds it
+          if (covered(L, m, k, layer)) continue;
+          if (!openAt(L, m.a0 + .02) || !openAt(L, m.a1 - .02)) continue;   // drawn once the wall it's on is shown
+          decal(L, m.e, m.a0, m.a1, m.h0, m.h1, m.o);
         }
       }
     }
@@ -531,9 +559,10 @@ const pickW = (rnd, ws) => { let tot = 0; for (const k in ws) tot += ws[k]; let 
 /* tunnels: the rock stays the rock. Along some straight stretches a conduit follows the tunnel wall, clamped
    into it, sagging between clamps; now and then a dead bulkhead light in its cage. */
 function corridors(world, c, F, cellRng, K, C) {
-  const corr = (x, y) => world.kAt(x, y) === K.CORR, open = (x, y) => world.floorish(x, y);
+  // which way it runs, from the level as it is (the engine's layout), so a run doesn't change as more is seen
+  const open = (x, y) => world.trueOpen(x, y);
   const dir = (x, y) => {
-    if (!corr(x, y)) return 0;
+    if (world.kAt(x, y) !== K.CORR || !world.trueCorr(x, y)) return 0;
     const e = open(x + 1, y), w = open(x - 1, y), n = open(x, y - 1), s = open(x, y + 1);
     return (e || w) && !n && !s ? 1 : (n || s) && !e && !w ? 2 : 0;   // 1 east-west, 2 north-south, 0 a bend or crossing
   };

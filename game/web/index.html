@@ -89,6 +89,17 @@ body.film:not(.playing) .mark .ver span{display:block}
 #card .deep{font-family:var(--display);font-style:italic;font-size:clamp(26px,2.4vw + 12px,44px);color:var(--bone);margin-top:6px}
 @media (prefers-reduced-motion: reduce){#card,#card.show{transition:opacity .3s}}
 .loading{font-family:var(--display);font-style:italic;color:var(--bone-dim);margin-top:6px}
+/* the gears on the loading line: each turns as an element of its own (the compositor keeps them turning while the
+   page is busy compiling shaders) */
+.loading:has(.gears){margin-top:30px}
+.gears{position:relative;display:block;width:40px;height:26px;margin:0 6px 14px auto;opacity:.7}
+body.film .gears{margin:0 auto 14px}
+.gears i{position:absolute;display:block;will-change:transform;animation:gear 2.4s linear infinite}
+.gears i svg{display:block;width:100%;height:100%}
+.gears .a{left:0;top:2px;width:24px;height:24px}
+.gears .b{left:20px;top:-3px;width:16px;height:16px;animation-direction:reverse;animation-duration:1.6s;animation-delay:-.13s}
+@keyframes gear{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.gears i{animation-duration:12s}}
 /* the pack: NetHack's permanent inventory window */
 .invpanel{grid-column:2;grid-row:2;align-self:start;justify-self:end;pointer-events:auto;background:var(--panel);border:1px solid var(--rule);padding:10px 14px 12px;font-family:var(--mono);font-size:12px;width:min(340px,calc(100vw - 32px));overflow:auto;max-height:100%;white-space:pre-wrap;color:var(--bone-dim)}
 .invpanel .head{font-family:var(--display);font-size:18px;color:var(--bone);margin:0 0 4px}
@@ -372,7 +383,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
   <div class="msg" aria-live="polite"></div>
   <div id="tag">
     <div class="mark"><span class="fancy"><span class="super">Super-duper</span> <span class="big">NetHack</span></span> <span class="ver"><span>NetHack version 5.0.0</span> <span>Super-duper version 0.0.1 by Trailmarks HQ</span></span></div>
-    <div class="loading">Lighting the lamp&hellip;</div>
+    <div class="loading"><span class="gears" aria-hidden="true"><i class="a"><svg viewBox="-9 -9 18 18"><circle r="7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="1.7 1.965"/><circle r="5.60" fill="currentColor"/><circle r="1.8" fill="var(--void)"/></svg></i><i class="b"><svg viewBox="-6 -6 12 12"><circle r="4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-dasharray="1.5 1.64"/><circle r="2.90" fill="currentColor"/><circle r="1.1" fill="var(--void)"/></svg></i></span>Lighting the lamp&hellip;</div>
   </div>
   <aside class="invpanel" hidden aria-label="Inventory"></aside>
   <div id="bottom">
@@ -407,6 +418,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
         <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>
         <label class="chk" for="cAO"><input id="cAO" type="checkbox"> Ambient occlusion</label>
+        <label class="chk" for="cGlass"><input id="cGlass" type="checkbox"> Glass &amp; clear water</label>
         <label class="chk" for="cRelief"><input id="cRelief" type="checkbox"> Surface relief</label>
         <label class="chk" for="cFog"><input id="cFog" type="checkbox"> Low fog</label>
         <label class="chk" for="cFogDark"><input id="cFogDark" type="checkbox"> Black fog</label>

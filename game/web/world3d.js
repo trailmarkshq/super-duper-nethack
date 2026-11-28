@@ -24,8 +24,8 @@ import { buildFountain, FOUNT_STAND, FOUNT_WET, springNotch } from "./fountains.
 import { buildDoor } from "./doors.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
-import { initBounce, updateBounce, bounceU } from "./bounce.js";
-import { potionMaterial } from "./finish.js";
+import { initBounce, updateBounce, bounceU, bakeGlowU, warmBounce, resetBounce, touchBounce } from "./bounce.js";
+import { potionMaterial, glassMaterial, liquidMaterial, waterMaterial, rippleWater, waterT, CAUSTIC_GLSL } from "./finish.js";
 import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode } from "./fixtures.js";
 import { parseGear, gearKey, heroIdle } from "./gear.js";
 import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
@@ -456,15 +456,33 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.rockMat = dissolve(new THREE.MeshStandardMaterial({ map: rk.map, normalMap: rk.normal, normalScale: new THREE.Vector2(.45, .45), color: C("#bdb4a6"), roughness: 1, flatShading: true, vertexColors: true }), "rock");
     initTunnels(this);   // strata, pick marks, and what's left on the rock (tunnels.js)
     this.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-    this.waterMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
+    this.waterMatOld = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
+    /* water you can see into (finish.js): it bends and tints the basin under it, ripples move on it. The basin is
+       built under each pool (buildLiquidChunk). Look > Glass & water off: the old dark surface, for comparing */
+    this.waterMat = rippleWater(dissolve(waterMaterial(C, { depth: .45, tint: "#86bdb4", clear: .62, glow: "#4aa3a8", glowK: .014 }), "rock"), 2.2);
+    /* the bed: the light that reaches it through the moving surface gathers in bright crawling lines (caustics),
+       on what the lamp and the lights put there, under the water only */
+    this.basinMat = dissolve(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .92, vertexColors: true }), "rock");
+    { const bm = this.basinMat, prev = bm.onBeforeCompile;
+      bm.onBeforeCompile = (sh) => {
+        prev(sh); sh.uniforms.uWaterT = waterT;
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+          uniform float uWaterT;${CAUSTIC_GLSL}`)
+          .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+          { float uw_ = smoothstep(-0.1, -0.16, vWPos.y); reflectedLight.directDiffuse *= mix(1.0, 0.45 + 2.4 * causL(vWPos.xz * 3.1, uWaterT * 0.55), uw_); }`);
+      };
+      bm.customProgramCacheKey = () => "basin_dis_rock";
+    }
     this.lavaMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#2a0a04"), roughness: .92, emissive: C("#e0542e"), emissiveIntensity: 1.1 }), "rock");
     /* lava moves: a dark crust in plates that drift and turn slowly, molten light in the cracks between them,
-       each plate's cracks breathing on their own (see updateLava for the bubbles, embers and smoke) */
+       each plate's cracks breathing on their own (see updateLava for the bubbles, embers and smoke). While the bounce
+       light bakes it glows ~16 times brighter (bakeGlowU, bounce.js): to the probes it's a fire, and the walls round
+       it go red. On screen it's as it was */
     { const lm = this.lavaMat, prev = lm.onBeforeCompile; this.lavaT = { value: 0 };
       lm.onBeforeCompile = (sh) => {
-        prev(sh); sh.uniforms.uLavaT = this.lavaT;
+        prev(sh); sh.uniforms.uLavaT = this.lavaT; sh.uniforms.uBakeGlow = bakeGlowU;
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
-          uniform float uLavaT;
+          uniform float uLavaT, uBakeGlow;
           vec2 lh2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
           float lavaK(vec2 p,float t){
             vec2 q=p*2.4+vec2(t*0.05,t*0.03);
@@ -480,7 +498,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             vec2 hc=lh2(c1+7.3); float warm=hc.x>0.82?0.25+0.2*sin(t*0.9+hc.y*6.0):0.0;                 // a plate here and there still soft and glowing dully
             return 0.015+0.03*nz+(1.9*core+halo)*pulse+warm;
           }`)
-          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n{ float k_=lavaK(vWPos.xz,uLavaT); totalEmissiveRadiance*=k_; diffuseColor.rgb*=0.15+0.85*min(k_,1.0); }");
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n{ float k_=lavaK(vWPos.xz,uLavaT); totalEmissiveRadiance*=k_*(1.0+(uBakeGlow-1.0)*0.4); diffuseColor.rgb*=0.15+0.85*min(k_,1.0); }");
       };
       lm.customProgramCacheKey = () => "lava_dis_rock";
     }
@@ -666,7 +684,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     return null;
   }
   /* the top of a wall: one continuous, broken line, never a row of identical blocks */
-  wallTop(wx, wz, low, built) {
+  wallTop(wx, wz, low, built, bare) {   // bare: without the corners and jambs standing proud (they follow what's seen)
     const n = fbm2(wx * .5 + 3, wz * .5 + 7, 3), ru = built ? 0 : this.ruin || 0;
     const crumble = sm(Math.min(1, Math.max(0, (n - .54 + .16 * ru) / (.18 - .04 * ru)))) * (built ? .1 : 1);   // a town's houses are kept up
     const brick = h3(Math.floor(wx / .4), Math.floor(wz / .4), 21), brick2 = h3(Math.floor(wx / .4 + .5), Math.floor(wz / .4 + .5), 23);
@@ -676,7 +694,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (brick2 > .86 - .2 * ru) h -= low ? .04 : .08 + .08 * ru;
     if (ru) { const b3 = h3(Math.floor(wx / .27 + .3), Math.floor(wz / .27 + .6), 25); if (b3 > 1 - .25 * ru) h -= low ? .04 : .09; }
     const fx = Math.floor(wx), fz = Math.floor(wz);
-    for (let cy = fz - 1; cy <= fz + 1; cy++) for (let cx = fx - 1; cx <= fx + 1; cx++) {
+    if (!bare) for (let cy = fz - 1; cy <= fz + 1; cy++) for (let cx = fx - 1; cx <= fx + 1; cx++) {
       const b = this.bumpAt(cx, cy); if (!b) continue;
       const d = Math.max(Math.abs(wx - cx - .5), Math.abs(wz - cy - .5));
       if (d < b[1]) h += b[0] * sm(1 - d / b[1]) * (low ? .6 : 1);
@@ -702,8 +720,42 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.town = nb;
   }
 
+  /* the level's layout from the engine (patch 0034): each square's type as the level is, secrets kept (a secret
+     corridor reads as stone, a secret door as wall). Dressing that's placed by what's round it (a timber across a
+     tunnel, a mark on a wall near a door) asks this instead of the hero's map, so it's decided once and never moves
+     as more comes into view. Only squares already shown are dressed. Read with the town's layout */
+  readLayout() {
+    const M = this.M;
+    if (!(M && typeof M._sdnethack_layout === "function")) { this.lay = null; return; }
+    this.layPtr ||= M._malloc(N);
+    if (!M._sdnethack_layout(this.layPtr)) { this.lay = null; return; }
+    const nb = new Uint8Array(N), old = this.lay; for (let i = 0; i < N; i++) nb[i] = M.getValue(this.layPtr + i, "i8") & 255;
+    if (old && old.ledger === this.ledger) for (let i = 0; i < N; i++) if (old[i] !== nb[i]) this.markDirtyAround(i % W, (i / W) | 0);   // dug through, a wall fallen
+    nb.ledger = this.ledger; this.lay = nb;
+  }
+  /* the layout's answers, falling back to the hero's map where there's no layout (the review pages) */
+  layTyp(x, y) { return inb(x, y) && this.lay ? this.lay[idx(x, y)] : -1; }
+  trueRock(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.isRock(x, y) : t === 0; }
+  trueWall(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.isWallAt(x, y) : t >= 1 && t <= 12; }
+  trueCorr(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.kAt(x, y) === K.CORR : t === 24; }
+  trueDoor(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.kAt(x, y) === K.DOOR : t === 23; }
+  trueFloorish(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.floorish(x, y) : t === 13 || t >= 16; }   // as floorish: anything not rock or wall
+  trueOpen(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.floorish(x, y) : t >= 16 && t !== 21; }   // not rock, wall or tree (lava walls aren't open)
+  trueRoom(x, y) { const t = this.layTyp(x, y); return t < 0 ? [K.ROOM, K.FEAT, K.FOUNT].includes(this.kAt(x, y)) : t >= 25 && t <= 32; }   // floor, stairs, furniture
+  /* lowWall, from the layout: a wall with floor to its north (the camera's side of a room) is drawn low */
+  trueLowWall(x, y) {
+    if (!this.lay) return this.lowWall(x, y);
+    const fl = (xx, yy) => { const t = this.layTyp(xx, yy); return t === 13 || (t >= 16 && t !== 24); };
+    if (fl(x, y - 1)) return true;
+    const t = this.layTyp(x, y);
+    if (t === 1 || t === 10 || t === 11) return false;
+    return fl(x - 1, y - 1) || fl(x + 1, y - 1);
+  }
+  trueStairs(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.typ[idx(x, y)] === TYP.STAIRS && this.cls[idx(x, y)] === K.FEAT : t === TYP.STAIRS || t === TYP.LADDER; }
+
   markDirtyAround(x, y) {
     for (const c of this.chunks) if (x >= c.x0 - 2 && x < c.x1 + 2 && y >= c.y0 - 2 && y < c.y1 + 2) c.dirty = true;
+    touchBounce(this, x, y);   // and the bounce light round it is baked again
   }
 
   /* where water comes through: a few seeps per level, patches a few squares across, from a noise field of the
@@ -1371,10 +1423,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      tunnel turns round the rock its edge is worn off, and here and there the face stands back from the floor),
      south as for rockSurf, h its height, (qx, qz) the floor it's nearest. null well away from any floor. Anything
      set on the rock (plants, timber, webs, drips) asks this, so it sits on what's drawn */
-  rockAt(px, pz) {
+  rockAt(px, pz, lay) {   // lay: the rock as it will be once all round it is seen (the layout's floors), not as drawn now
+    const fl = lay ? (x, y) => this.trueFloorish(x, y) : (x, y) => this.floorish(x, y), rk = lay ? (x, y) => this.trueRock(x, y) : (x, y) => this.isRock(x, y);
     let d = 9, qx = px, qz = pz;
     for (let cz = Math.floor(pz) - 2; cz <= Math.floor(pz) + 2; cz++) for (let cx = Math.floor(px) - 2; cx <= Math.floor(px) + 2; cx++) {
-      if (!this.floorish(cx, cz)) continue;
+      if (!fl(cx, cz)) continue;
       const nx = Math.min(Math.max(px, cx), cx + 1), nz = Math.min(Math.max(pz, cz), cz + 1), dd = Math.hypot(px - nx, pz - nz);
       if (dd < d) { d = dd; qx = nx; qz = nz; }
     }
@@ -1386,7 +1439,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (let gz = gz0 - 1; gz <= gz0 + 1; gz++) for (let gx = gx0 - 1; gx <= gx0 + 1; gx++) {
       if (Math.abs(px - gx) > 1 || Math.abs(pz - gz) > 1) continue;
       let nf = 0, rx = 0, rz = 0, nr = 0;
-      for (const [cx, cz] of [[gx - 1, gz - 1], [gx, gz - 1], [gx - 1, gz], [gx, gz]]) { if (this.floorish(cx, cz)) nf++; else if (this.isRock(cx, cz)) { nr++; rx = cx; rz = cz; } }
+      for (const [cx, cz] of [[gx - 1, gz - 1], [gx, gz - 1], [gx - 1, gz], [gx, gz]]) { if (fl(cx, cz)) nf++; else if (rk(cx, cz)) { nr++; rx = cx; rz = cz; } }
       if (nf !== 3 || nr !== 1) continue;
       const bx = rx + .5 - gx, bz = rz + .5 - gz, r = ((px - gx) * bx + (pz - gz) * bz) * 1.4142, cut = .2 + .16 * h3(gx, gz, 61);
       de = Math.min(de, Math.max(0, r * .8 - cut));
@@ -1483,11 +1536,44 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const yy = -.12;
       sets[k].push(x, yy, y, x, yy, y + 1, x + 1, yy, y, x + 1, yy, y, x, yy, y + 1, x + 1, yy, y + 1);
     }
+    const clear = this.look?.glass !== false;
     for (const k of [K.POOL, K.LAVA]) {
       if (!sets[k].length) continue;
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(sets[k], 3)); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, k === K.POOL ? this.waterMat : this.lavaMat); m.receiveShadow = true; group.add(m);
+      const m = new THREE.Mesh(g, k === K.POOL ? (clear ? this.waterMat : this.waterMatOld) : this.lavaMat); m.receiveShadow = true; group.add(m);
     }
+    if (clear && sets[K.POOL].length) this.buildBasin(c, group);
+  }
+  /* under the water, its bed: a bowl in the hole the floor leaves, from the floor's edge down (deeper in the middle
+     of a wide pool), silt and stones, green where it's shallow. One surface across neighbouring pool squares */
+  buildBasin(c, group) {
+    const pool = (x, y) => this.kAt(x, y) === K.POOL, S = 6, pos = [], col = [], C = this.C;
+    const SILT = C("#4a4537"), STONE = C("#5c574d"), WEED = C("#34442f"), DEEP = C("#262a26"), tmp = new THREE.Color();
+    const depthAt = (px, pz) => {
+      const x = Math.floor(px), y = Math.floor(pz); let d = 9;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy || pool(x + dx, y + dy)) continue;
+        const qx = Math.min(Math.max(px, x + dx), x + dx + 1), qz = Math.min(Math.max(pz, y + dy), y + dy + 1);
+        d = Math.min(d, Math.hypot(px - qx, pz - qz));
+      }
+      const deep = .34 + .16 * fbm2(px * .7 + 3, pz * .7 + 8, 2) + Math.min(.2, Math.max(0, d - 1) * .12);
+      return { h: -deep * sm(Math.min(1, d / .38)) - (vn2(px * 9, pz * 9) - .5) * .03, d };
+    };
+    for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
+      if (!pool(x, y)) continue;
+      const P = [];
+      for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) {
+        const px = x + i / S, pz = y + j / S, { h, d } = depthAt(px, pz), n = vn2(px * 5.3 + 1, pz * 5.3 + 7);
+        tmp.copy(SILT).lerp(STONE, n > .62 ? .8 : n * .4).lerp(WEED, Math.max(0, 1 - d / .3) * .7).lerp(DEEP, Math.min(1, -h / .5) * .55);
+        P.push([px, h, pz, tmp.r, tmp.g, tmp.b]);
+      }
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        const a = P[j * (S + 1) + i], b = P[j * (S + 1) + i + 1], cc = P[(j + 1) * (S + 1) + i], d = P[(j + 1) * (S + 1) + i + 1];
+        for (const v of [a, cc, b, b, cc, d]) { pos.push(v[0], v[1], v[2]); col.push(v[3], v[4], v[5]); }
+      }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, this.basinMat); m.receiveShadow = true; group.add(m);
   }
 
   // ----------------------------------------------------------- props
@@ -1556,6 +1642,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const g = new THREE.Group(); g.position.set(x + .5, 0, y + .5); this.scene.add(g);
       const p = { key, group: g, uSelf, i };
       const pm = (col, o) => this.propMat(col, o, uSelf);
+      pm.wrap = (mat) => this.dissolve(mat, "uni", uSelf);   // (a ready-made material: fountains.js's water)
       const [kind, sub] = key.split(":");
       if (kind === "door") {
         // the door hangs on the jamb and swings into the room (doors.js builds the leaf); what's left of a broken one hangs still
@@ -2448,9 +2535,44 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      the game for a fraction of a second to a second or two. One body of each kind, one item of each class, a
      stairway's well, the rock: drawn nowhere, compiled, and kept, so their shaders stay when the last real one goes
      (three drops a shader nothing uses any more, and the next of that kind compiled it all over again) */
+  /* Shaders are compiled when something is first drawn, and a frame waits for that: on arriving, the first
+     sight of every kind of body, item and surface held the picture up for a moment. So they're all compiled in
+     the warm-up, behind the title, while the engine loads (warmUp, from main.js: the gears turn till it's done):
+     a stand-in of every body, item and prop, a stand-in room and tunnel built as a level is, and the bounce
+     light's grid, which every shader has in it from then on. If the warm-up was skipped (?nowarm), warmShaders
+     does the bodies and items at once on arriving, as before */
+  async warmUp() {
+    if (this.warmKeep || this.warming || /[?&]nowarm/.test(location.search)) return;
+    this.warming = true;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // the gears are up first
+    const t0 = performance.now();
+    try {
+      warmBounce(this);
+      const g = this.warmGroup();
+      for (const s of this.standIn()) g.add(s);
+      g.position.set(0, -500, 0);   // out of every camera: compiled, never drawn
+      this.scene.add(g);
+      const t1 = performance.now();
+      if (this.renderer.compileAsync) await this.renderer.compileAsync(this.scene, this.cam); else this.renderer.compile(this.scene, this.cam);
+      this.scene.remove(g);
+      this.warmMs = performance.now() - t0;
+      console.log(`[world3d] warmed behind the title: ${this.renderer.info.programs.length} programs, ${(t1 - t0).toFixed(0)}ms building, ${(performance.now() - t1).toFixed(0)}ms compiling`);
+    } catch (e) { console.warn("[world3d] warm-up:", e); }
+    this.warming = false;
+  }
   warmShaders() {
-    if (this.warmKeep || /[?&]nowarm/.test(location.search)) return;   // (?nowarm: without, to compare)
-    const t0 = performance.now(), g = new THREE.Group(), keep = this.warmKeep = [];
+    if (this.warmKeep || this.warming || /[?&]nowarm/.test(location.search)) return;
+    const t0 = performance.now(), g = this.warmGroup();
+    g.position.set(0, -500, 0);
+    this.scene.add(g);
+    this.renderer.compile(this.scene, this.cam);
+    this.scene.remove(g);
+    this.warmMs = performance.now() - t0;
+    console.log(`[world3d] shaders warmed: ${this.renderer.info.programs.length} programs, ${this.warmMs.toFixed(0)}ms`);
+  }
+  /* a stand-in of every kind of body, item and prop (kept: a shader goes when the last thing using it does) */
+  warmGroup() {
+    const g = new THREE.Group(), keep = this.warmKeep = [];
     const put = (o) => { if (o) { g.add(o); keep.push(o); } };
     const tryPut = (f) => { try { put(f()); } catch (e) { /* a sample that wants more than a stand-in: skip it */ } };
     /* a stand-in shape: with a colour on each corner (a shader differs with and without), one or many of it */
@@ -2469,12 +2591,58 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const well = { value: 1, well: new THREE.Vector2(0, 0) };
     for (const o of [{}, { flatShading: true }, { vertexColors: true, flatShading: true }, { roughness: .3 }]) put(box(this.propMat("#888888", o, well)));
     put(box(this.propMat("#888888", { roughness: .08, metalness: .1 }, { value: 1 }), true));   // a fountain's drops
-    g.position.set(-50, -50, -50); g.traverse((o) => { o.frustumCulled = false; });
-    this.scene.add(g);
-    this.renderer.compile(this.scene, this.cam);
-    this.scene.remove(g);
-    this.warmMs = performance.now() - t0;
-    console.log(`[world3d] shaders warmed: ${plans.size} bodies, ${this.renderer.info.programs.length} programs, ${this.warmMs.toFixed(0)}ms`);
+    put(box(rippleWater(this.dissolve(waterMaterial(this.C, {}), "uni", { value: 1, well: null }), 1, 1)));   // and its water (fountains.js)
+    return g;
+  }
+  /* a room and a tunnel, built as a level's chunks are (once as the basement, once deeper down), so the level's own
+     surfaces are compiled before the first level is: walls, floors, rock, water, plants, fittings, timber, grime.
+     Only before a game: the map is put back to nothing after (newLevel would anyway) */
+  standIn() {
+    if (this.ledger >= 0 || this.active) return [];
+    const MAP = [
+      "rrrrrrrrrrrrrrrrrrrr",
+      "ra---------brrrrrrrr",
+      "r|..{....s.|rrrrrrrr",
+      "r|.....}...|rrrrrrrr",
+      "r|...<.....+####rrrr",
+      "r|....T....|rrr#rrrr",
+      "rc---------drrr#rrrr",
+      "rrrrrrrrrrrrrrr#rrrr",
+      "rrrrrrrrrrrrrrr#rrrr",
+      "rrrrrrra-------+brrr",
+      "rrrrrrr|........|rrr",
+      "rrrrrrr|...>....|rrr",
+      "rrrrrrrc--------drrr",
+      "rrrrrrrrrrrrrrrrrrrr",
+    ];
+    const T = { r: 0, a: 3, b: 4, c: 5, d: 6, "-": 2, "|": 1, "+": 23, "#": 24, ".": 25, "<": 26, ">": 26, "{": 28, s: 30, "}": 16, T: 13 };
+    const was = { base: this.base, depthLook: this.depthLook, lay: this.lay, growth: this.growth, habitat: this.habitat };
+    const out = [], lay = new Uint8Array(N);
+    const fill = () => {
+      for (let y = 0; y < MAP.length; y++) for (let x = 0; x < MAP[y].length; x++) {
+        const i = idx(x, y), ty = T[MAP[y][x]] ?? 0;
+        this.typ[i] = ty; this.cls[i] = TYP_K[ty] ?? K.STONE; lay[i] = ty;
+        this.vis[i] = VIS.COULD | VIS.IN_SIGHT; this.visNow[i] = 1;
+        this.seenStone[i] = this.stoneSeen[i] = ty === 0 ? 1 : 0;
+        this.lit[i] = x <= 11 && y <= 6 ? 1 : 0;   // the room above is lit, the one below dark
+      }
+    };
+    try {
+      for (const pass of [{ base: 1, depth: 1 }, { base: 0, depth: 8 }]) {
+        fill(); this.lay = lay; this.base = pass.base; this.depthLook = pass.depth; this.growth = growthFor("The Dungeons of Doom", pass.depth, 0); this.habitat = null;
+        try { this.updateHabitat?.(); } catch (e) { /* (plants want their habitat: without, fewer) */ }
+        for (const [x0, y0] of [[0, 0], [10, 0], [0, 7], [10, 7]]) {
+          const c = { x0, y0, x1: x0 + this.CW, y1: y0 + this.CH, group: null, dirty: false, own: [] };
+          try { this.buildChunk(c); } catch (e) { console.warn("[world3d] stand-in chunk:", e); }
+          this.floorJobs?.delete(c);
+          if (c.group) { this.levelRoot.remove(c.group); out.push(c.group); this.warmKeep.push(c); }   // kept, never disposed
+        }
+      }
+    } finally {
+      this.cls.fill(255); this.typ.fill(0); this.vis.fill(0); this.visNow.fill(0); this.lit.fill(0); this.seenStone.fill(0); this.stoneSeen.fill(0);
+      this.lay = was.lay; this.base = was.base; this.depthLook = was.depthLook; this.growth = was.growth; this.habitat = was.habitat;
+    }
+    return out;
   }
   /* the species the glyph shows, or -1: a glyph NetHack is already drawing, so nothing new is learnt */
   speciesOf(glyph) {
@@ -3332,7 +3500,20 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
     }
     if (!size) switch (kind) {
-      case "potion": { const gl = this.dissolve(potionMaterial(C, hex), "uni", uSelf);   /* an oily film on the glass (finish.js) */ glow.push([gl, .14]); add(new THREE.SphereGeometry(.085, 10, 8), gl, 0, .085, 0); add(new THREE.CylinderGeometry(.026, .03, .07, 8), gl, 0, .19, 0); add(new THREE.CylinderGeometry(.02, .02, .03, 6), m("#6b5135"), 0, .24, 0); break; }
+      case "potion": {
+        if (this.look?.glass === false) { const gl = this.dissolve(potionMaterial(C, hex), "uni", uSelf); glow.push([gl, .14]); add(new THREE.SphereGeometry(.085, 10, 8), gl, 0, .085, 0); add(new THREE.CylinderGeometry(.026, .03, .07, 8), gl, 0, .19, 0); add(new THREE.CylinderGeometry(.02, .02, .03, 6), m("#6b5135"), 0, .24, 0); break; }
+        /* a bottle you can see into (finish.js): the liquid two thirds up, bending and colouring the floor behind
+           it, under thin clear glass with an oily film. Neither casts a shadow: what it throws is light (shine) */
+        const liq = this.dissolve(liquidMaterial(C, hex), "uni", uSelf), gls = this.dissolve(glassMaterial(), "uni", uSelf), th0 = .62, r = .074;
+        glow.push([liq, .14]);
+        const lb = add(new THREE.SphereGeometry(r, 12, 8, 0, Math.PI * 2, th0, Math.PI - th0), liq, 0, .085, 0);
+        const lc = add(new THREE.CircleGeometry(r * Math.sin(th0), 12).rotateX(-Math.PI / 2), liq, 0, .085 + r * Math.cos(th0), 0);
+        const gb = add(new THREE.SphereGeometry(.085, 14, 10), gls, 0, .085, 0), gn = add(new THREE.CylinderGeometry(.026, .03, .07, 10, 1, true), gls, 0, .19, 0);
+        for (const o of [lb, lc, gb, gn]) o.castShadow = false;
+        gb.renderOrder = gn.renderOrder = 3;
+        add(new THREE.CylinderGeometry(.02, .02, .03, 6), m("#6b5135"), 0, .24, 0);
+        break;
+      }
       case "scroll": add(new THREE.CylinderGeometry(.042, .042, .27, 8), m("#d2c6a4", { roughness: .62, emissive: col, emissiveIntensity: .03 }), 0, .042, 0).rotation.z = Math.PI / 2; break;
       case "book": add(new THREE.BoxGeometry(.24, .07, .3), m(hex, { roughness: .7, emissive: col, emissiveIntensity: .04 }), 0, .035, 0); break;
       case "weapon": { const st = m("#dfe5e8", { metalness: .4, roughness: .22, emissive: col, emissiveIntensity: .05 }); add(new THREE.BoxGeometry(.045, .014, .27), st, 0, .012, .06); const hw = m("#3b2a1c"); add(new THREE.BoxGeometry(.12, .02, .025), hw, 0, .015, -.08); add(new THREE.BoxGeometry(.03, .025, .09), hw, 0, .015, -.13); g.rotation.y = .8; break; }
@@ -3396,7 +3577,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     let shine = null;
     if (kind === "potion") {
       shine = new THREE.Mesh(this.shineGeo || (this.shineGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)),
-        new THREE.MeshBasicMaterial({ map: this.blobTex(), color: C(hex).multiplyScalar(1.7), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+        new THREE.MeshBasicMaterial({ map: this.look?.glass === false ? this.blobTex() : this.causticTex(), color: C(hex).lerp(new THREE.Color(1, 1, 1), .18).multiplyScalar(1.9), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+      if (this.look?.glass !== false) {   // light through moving liquid: the lens's spot wavers with the same crawling lines as a pool's bed
+        const sm = shine.material, ph = rnd() * 6;
+        sm.onBeforeCompile = (sh) => {
+          sh.uniforms.uWaterT = waterT; sh.uniforms.uPh = { value: ph };
+          sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+            uniform float uWaterT, uPh;${CAUSTIC_GLSL}`).replace("#include <map_fragment>", `#include <map_fragment>
+            diffuseColor.rgb *= 0.5 + 1.9 * causL(vMapUv * 5.0 + uPh, uWaterT * 0.45 + uPh);`);
+        };
+        sm.customProgramCacheKey = () => "potshine";
+      }
       shine.position.set(g.position.x, .014, g.position.z); shine.renderOrder = 2; shine.visible = false; this.entRoot.add(shine);
     }
     return { group: g, uSelf, glow, glint, kind, phase: rnd() * 6, x, y, shine, rock, lie, size, scale, room, baseZ: g.position.z, blob };
@@ -3579,6 +3770,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.trans = this.viaStairs && this.look.cineC && !reduceMotion ? { mode: "in", t0: now() } : null;
     this.goingDown = this.viaStairs = undefined;
     levelSeed = Math.imul(ledger + 7, 2654435761) | 0; this.litEver = null; this.habitat = null;
+    resetBounce(this);
     this.readWhere(); this.regrow(); this.enterGarden(ledger); this.ruinFor();
     this.builtOnce = false;
     for (const c of this.chunks) { this.disposeChunk(c); c.dirty = true; }
@@ -3811,7 +4003,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.ux !== this.rbU?.[0] || this.uy !== this.rbU?.[1]) { this.rbU = [this.ux, this.uy]; this.rbT = now(); }
     if (now() - this.rbT > .6) { const h = this.chunks.find((c) => c.habDirty && !c.dirty); if (h) h.dirty = true; }
     if (!this.chunks.some((c) => c.dirty)) return;
-    if (this.townLedger !== this.ledger || !(now() - (this.townT || 0) < 4)) { this.townLedger = this.ledger; this.townT = now(); this.readTown(); }
+    if (this.townLedger !== this.ledger || !(now() - (this.townT || 0) < 4)) { this.townLedger = this.ledger; this.townT = now(); this.readTown(); this.readLayout(); }
     const dirty = this.chunks.filter((c) => c.dirty);
     const ux = this.ux + .5, uy = this.uy + .5;
     dirty.sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - ux, (a.y0 + a.y1) / 2 - uy) - Math.hypot((b.x0 + b.x1) / 2 - ux, (b.y0 + b.y1) / 2 - uy));
@@ -4827,6 +5019,22 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     sp.position.set(x + .5, .45, y + .5); sp.scale.setScalar(size); sp.renderOrder = 7;
     this.entRoot.add(sp); f.segs.push({ g: sp, t0: t, mats: [sp.material], base: [1], pop: true });
   }
+  /* the light a round bottle of liquid throws, as a lens does: a wash of its colour, a bright rim where the rays
+     cross (the caustic's edge, the curve on the far side) and a hot spot where they focus. The far side (from the
+     lamp) is the bottom of the picture; the throw stretches it (see the shine in the frame loop) */
+  causticTex() {
+    if (this._caus) return this._caus;
+    const S = 128, c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d");
+    const glow = (x, y, r, a, sy = 1) => { g.save(); g.translate(x, y); g.scale(1, sy); const gr = g.createRadialGradient(0, 0, 0, 0, 0, r); gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(.5, `rgba(255,255,255,${a * .35})`); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(-r, -r, 2 * r, 2 * r); g.restore(); };
+    glow(64, 70, 50, .26, 1.1);                        // the wash
+    g.save(); g.filter = "blur(3px)"; g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 3;   // the ring where the rays cross
+    g.beginPath(); g.ellipse(64, 80, 21, 25, 0, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 5; g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.ellipse(64, 84, 21, 25, 0, Math.PI * .15, Math.PI * .85); g.stroke();   // brighter on the far side
+    g.restore();
+    glow(64, 92, 13, 1);                               // the focus
+    glow(64, 92, 5, 1);
+    return (this._caus = new THREE.CanvasTexture(c));
+  }
   blobTex() {
     if (this._blob) return this._blob;
     const S = 64, c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d");
@@ -5452,7 +5660,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       return false;
     });
     this.lavaMat.emissiveIntensity = 1 + .15 * Math.sin(t * 1.3) + .08 * Math.sin(t * 3.7);
-    this.lavaT.value = t * (reduceMotion ? .3 : 1);
+    this.lavaT.value = t * (reduceMotion ? .3 : 1); waterT.value = t * (reduceMotion ? .25 : 1);
     this.updateLava(dt, t);
 
     for (const e of this.ents) this.updateEnt(e, dt, t);
@@ -6024,7 +6232,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
   initLook() {
-    const look = this.look = { bounce: 16, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
+    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -6060,6 +6268,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cMem3", "mem3d", () => this.setMemory());
     bindCheck("cPost", "post", (v) => { pu.uPost.value = v ? 1 : 0; });
     bindCheck("cAO", "ao", (v) => { pu.uAO.value = v ? 1 : 0; });
+    // glass you see into and clear water (finish.js), or the old dark ones: the level, its props and the things on
+    // the floor are built again with the one chosen (the first switch compiles the other's shaders, a moment)
+    bindCheck("cGlass", "glass", () => {
+      if (!this.chunks) return;
+      for (const c of this.chunks) if (c.group) c.dirty = true;
+      for (const [, p] of this.props) this.scene.remove(p.group); this.props.clear(); this.propsDirty = true;
+      for (const [, it] of this.items) this.dropItem(it); this.items.clear(); this.entsDirty = true;
+    });
     bindCheck("cNudge", "nudge", () => {});
     bindCheck("cFog", "fog", (v) => { pu.uFog.value = v ? 1 : 0; });
     bindCheck("cFogDark", "fogDark", (v) => { pu.uFogDark.value = v ? 1 : 0; });

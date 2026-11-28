@@ -7,48 +7,94 @@
    - What it sees: the level's own stone, props and fixtures, under the lights that stay put: lit rooms'
      fixtures and sourceless light, lava, glowing water. Not the hero's lamp, nor someone's candle, nor a flash:
      those move every turn, and their bounce would trail behind them. Nor the creatures and the hero.
-   - Where: a grid 32 squares wide (the whole map's depth) centred on the hero, one probe a square, re-centred
-     when the hero has walked 6 squares from its middle. It fades out over its last 4 squares.
-   - When: a few probes a frame (more while the hero stands still, most on arriving), into a second grid; when
-     that one is done it takes over in one frame. It rebakes when the lights or the built level change.
+   - Where: one grid over the whole map, a probe a square. It stays in the scene for good (from the warm-up behind
+     the title on): every shader has the grid in it from the start, so none has to be compiled again in play.
+   - When: only what changed, a little at a time, nearest the hero first. A square that comes into view (or changes)
+     rebakes the probes within 2 squares of it; a light that comes, goes or changes much, the probes in its reach.
+     A few milliseconds a frame at most (less while the hero walks). A new level clears it, and the bounce fades in
+     once the probes round the hero are done.
    - How strong: Look > Bounce light (0 is off). The stone is dark, so true bounce is a percent or two of the
      direct light and can't be seen; the default, ×16, is for the eye: walls catch the floor's torchlight. */
 import * as THREE from "./three.js";
 import { LightProbeGridWebGL } from "./vendor/addons/LightProbeGridWebGL.js";
 import { COLNO as W, ROWNO as H } from "./winport.js";
 
-const GW = Math.min(32, W), LAYERS = 1, TOP = 1.6, RECENTRE = 6, EDGE = 4;
+const LAYERS = 1, TOP = 1.6, EDGE = 4, FLOOR_DOWN = .45;
 const OPT = { cubemapSize: 8, near: .04, far: 26 };
-const PER = { arrive: 20, still: 10, moving: 4 };   // probes a frame (about 0.75 ms each)
+const BUDGET = { still: 4, moving: 1.5 };   // ms a frame for baking (a probe is about 0.75 ms)
+const TOUCH = 2, NEAR = 10, RUN = 6;        // a changed square's reach; how near the hero must be done to fade in; probes a bake call
 
 /* the strength, a uniform every world material shares (dissolve adds it), and the grid's soft edge. The grid
    term is scaled where three adds it, so a material without the uniform (it reads 0) takes no bounce at all */
 export const bounceU = { value: 0 };
+/* while the probes bake, water glows this much more (finish.js rippleWater), and lava 0.4 of it (world3d lavaMat):
+   a fountain, a pool or a lava pit is a light to them, so its colour spills on the stone round it. In the picture it's 1 */
+export const bakeGlowU = { value: 1 };
+export const BAKE = { glow: 40 };
 {
   const C = THREE.ShaderChunk;
   C.lightprobes_pars_fragment = C.lightprobes_pars_fragment.replace("bool isInsideLightProbeGrid", `uniform float uBounce;
 float bounceEdge( vec3 p, vec3 lo, vec3 hi ) { vec2 d = min( p.xz - lo.xz, hi.xz - p.xz ); return smoothstep( 0.0, ${EDGE.toFixed(1)}, min( d.x, d.y ) ); }
 bool isInsideLightProbeGrid`);
-  const a = "irradiance += getLightProbeGridIrradiance(";
-  if (C.lights_fragment_begin.includes(a)) C.lights_fragment_begin = C.lights_fragment_begin.replace(a, "irradiance += uBounce * bounceEdge( probeWorldPos, probesMin[ i ], probesMax[ i ] ) * getLightProbeGridIrradiance(");
+  /* a floor takes part of what the probe saw below it, not only above: a probe hangs at knee height, so lava, a
+     pool's glow or a lit floor round it is under it, and a floor facing straight up would see none of it */
+  const a = "irradiance += getLightProbeGridIrradiance( probesSH[ i ], probesMin[ i ], probesMax[ i ], probesResolution[ i ], probeWorldPos, probeWorldNormal );";
+  if (C.lights_fragment_begin.includes(a)) C.lights_fragment_begin = C.lights_fragment_begin.replace(a, `{
+				vec3 bUp_ = getLightProbeGridIrradiance( probesSH[ i ], probesMin[ i ], probesMax[ i ], probesResolution[ i ], probeWorldPos, probeWorldNormal );
+				vec3 bDn_ = getLightProbeGridIrradiance( probesSH[ i ], probesMin[ i ], probesMax[ i ], probesResolution[ i ], probeWorldPos, - probeWorldNormal );
+				irradiance += uBounce * bounceEdge( probeWorldPos, probesMin[ i ], probesMax[ i ] ) * mix( bUp_, bDn_, ${FLOOR_DOWN.toFixed(2)} * max( probeWorldNormal.y, 0.0 ) );
+			}`);
   else console.warn("[bounce] probe grid term not found: bounce light is unscaled");
 }
 
 export function initBounce(world) {
-  const mk = () => new LightProbeGridWebGL(GW, TOP, H, GW, LAYERS, H);
-  world.bounce = { grids: [mk(), mk()], live: null, job: null, dirty: true, sig: "", level: null, k: 0, want: 1, cx: null, ms: 0 };
+  const g = new LightProbeGridWebGL(W, TOP, H, W, LAYERS, H);
+  g.position.set(W / 2, TOP / 2, H / 2); g.updateMatrixWorld();
+  world.bounce = { g, dirty: new Uint8Array(W * H), n: 0, lights: new Map(), k: 0, ready: false, ms: 0, inScene: false };
 }
 
-/* what the bake depends on, coarsely: the lights that stay put (where, how bright to a quarter) and the level's
-   built chunks. A torch's flicker doesn't count */
-function signature(w) {
-  let s = "";
-  const L = (l) => { if (l.intensity > .05) s += `${Math.round(l.position.x * 4)},${Math.round(l.position.y * 4)},${Math.round(l.position.z * 4)},${Math.round(l.intensity * 4)};`; };
+/* the grid into the scene, baked once (one probe) so it has its texture: that compiles the bake's own shaders, and
+   every material compiled after it has the grid in it. Done in the warm-up, behind the title */
+export function warmBounce(w) {
+  const B = w.bounce; if (!B || B.inScene) return;
+  bakeScene(w, () => B.g.bake(w.renderer, w.scene, { ...OPT, start: 0, count: 1 }));
+  w.scene.add(B.g); B.inScene = true;
+  clearGrid(w);
+}
+
+/* every probe back to nothing (a new level: the last one's light is somewhere else) */
+function clearGrid(w) {
+  const rt = w.bounce.g._renderTarget, R = w.renderer; if (!rt) return;
+  const prev = R.getRenderTarget(), cc = R.getClearColor(new THREE.Color()), ca = R.getClearAlpha();
+  R.setClearColor(0x000000, 0);
+  for (let i = 0; i < rt.depth; i++) { R.setRenderTarget(rt, i); R.clear(true, false, false); }
+  R.setRenderTarget(prev); R.setClearColor(cc, ca);
+}
+
+export function resetBounce(w) {
+  const B = w.bounce; if (!B) return;
+  B.dirty.fill(0); B.n = 0; B.lights.clear(); B.k = 0; B.ready = false;
+  if (B.inScene) clearGrid(w);
+}
+
+function mark(B, x0, y0, x1, y1) {
+  x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * W + x; if (!B.dirty[i]) { B.dirty[i] = 1; B.n++; } }
+}
+/* a square came into view or changed (world.markDirtyAround): the probes round it see something new */
+export function touchBounce(w, x, y) { const B = w.bounce; if (B) mark(B, x - TOUCH, y - TOUCH, x + TOUCH + 1, y + TOUCH + 1); }
+
+/* the lights that stay put, each by where it is: one that comes or goes, or brightens or dims by a third, marks the
+   probes in its reach. A torch's flicker, or a fade a little at a time, doesn't */
+function lightsChanged(w, B) {
+  const now = new Map();
+  const L = (l) => { if (l.intensity > .05) { const k = `${Math.round(l.position.x * 4)},${Math.round(l.position.y * 4)},${Math.round(l.position.z * 4)}`; now.set(k, [l.position.x, l.position.z, Math.min(9, l.distance || 9), l.intensity]); } };
   for (const r of w.roomLights || []) L(r.L);
   for (const f of w.fixLights || []) L(f.L);
   for (const f of w.fixShadow || []) L(f.L);
-  s += "|"; for (const c of w.chunks || []) s += (c.group ? c.group.id : 0) + ",";
-  return s;
+  const hit = (v) => mark(B, v[0] - v[2], v[1] - v[2], v[0] + v[2], v[1] + v[2]);
+  for (const [k, v] of now) { const o = B.lights.get(k); if (!o) { B.lights.set(k, v); hit(v); } else if (Math.abs(v[3] - o[3]) > Math.max(v[3], o[3]) / 3) { o[3] = v[3]; hit(v); } }
+  for (const [k, o] of B.lights) if (!now.has(k)) { B.lights.delete(k); hit(o); }
 }
 
 /* the level as the probes see it: stone, props and lights that stay put; nothing that moves, nothing cut away */
@@ -60,11 +106,12 @@ function bakeScene(w, fn) {
   for (const l of off) if (l && l.intensity) { dim.push([l, l.intensity]); l.intensity = 0; }
   const cut = w.cutU?.value, cx = cut ? cut.x : 0; if (cut) cut.x = 0;
   const k = bounceU.value; bounceU.value = 0;   // one bounce: the probes don't see the last bake's light
+  bakeGlowU.value = BAKE.glow;
   const sm = w.renderer.shadowMap;   // the shadow maps drawn for this frame still hold: don't draw them again
   Object.defineProperty(sm, "needsUpdate", { get: () => false, set: () => {}, configurable: true });
   try { fn(); } finally {
     delete sm.needsUpdate; sm.needsUpdate = false;
-    bounceU.value = k; if (cut) cut.x = cx;
+    bounceU.value = k; bakeGlowU.value = 1; if (cut) cut.x = cx;
     for (const [l, i] of dim) l.intensity = i;
     for (const o of hid) o.visible = true;
   }
@@ -73,30 +120,29 @@ function bakeScene(w, fn) {
 export function updateBounce(w, t, dt) {
   const B = w.bounce; if (!B) return;
   const want = w.look?.bounce ?? 16;
-  // a new level: what was baked is somewhere else
-  if (B.level !== w.ledger) { B.level = w.ledger; B.job = null; B.dirty = true; B.cx = null; B.k = 0; B.arriving = true; }
-  const ready = !!(B.live && B.live.texture);
-  B.k = ready ? Math.min(1, B.k + dt * 1.5) : 0;   // a grid fades in when it first arrives
+  B.k = B.ready ? Math.min(1, B.k + dt * 1.5) : 0;   // fades in once what's round the hero is baked
   bounceU.value = want * B.k;
-  if (!want || !w.active || !w.P || w.trans) return;
+  B.ms = 0;
+  if (!want || !w.active || !w.P || w.trans?.mode === "out") return;
+  if (!B.inScene) warmBounce(w);   // (no warm-up: ?nowarm)
+  lightsChanged(w, B);
+  if (!B.n) { B.ready = true; return; }
 
-  const px = w.P.x + .5, cx = Math.max(GW / 2, Math.min(W - GW / 2, Math.round(px)));
-  if (B.cx === null || Math.abs(px - B.cx) > RECENTRE) { if (!B.job || Math.abs(px - B.job.cx) > RECENTRE) { B.job = null; B.dirty = true; } B.want = cx; }
-  const sig = signature(w); if (sig !== B.sig) { B.sig = sig; B.dirty = true; }
-  if (!B.job && B.dirty) {
-    const g = B.grids[0] === B.live ? B.grids[1] : B.grids[0];
-    g.position.set(B.want ?? cx, TOP / 2, H / 2); g.updateMatrixWorld();
-    B.job = { g, i: 0, n: GW * LAYERS * H, cx: B.want ?? cx }; B.dirty = false;
-  }
-  const J = B.job; if (!J) return;
-  const moving = t - (w.P.lastMoveT || -9) < .6;
-  const per = B.arriving ? PER.arrive : moving ? PER.moving : PER.still;
-  const count = Math.min(per, J.n - J.i), t0 = performance.now();
-  bakeScene(w, () => J.g.bake(w.renderer, w.scene, { ...OPT, start: J.i, count }));
+  // nearest first: the dirty probe nearest the hero, and the dirty ones after it along its row, a run at a time
+  const hx = w.P.x, hy = w.P.y, D = B.dirty;
+  const moving = t - (w.P.lastMoveT || -9) < .6, budget = moving ? BUDGET.moving : BUDGET.still, t0 = performance.now();
+  let near = false;
+  bakeScene(w, () => {
+    while (B.n && performance.now() - t0 < budget) {
+      let best = -1, bd = 1e9;
+      for (let i = 0; i < D.length; i++) if (D[i]) { const dx = i % W - hx, dy = ((i / W) | 0) - hy, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
+      let n = 1; while (n < RUN && best + n < D.length && D[best + n] && (best + n) % W) n++;
+      B.g.bake(w.renderer, w.scene, { ...OPT, start: best, count: n });
+      for (let q = 0; q < n; q++) D[best + q] = 0;
+      B.n -= n;
+    }
+  });
   B.ms = performance.now() - t0;
-  J.i += count;
-  if (J.i >= J.n) {   // done: it takes over
-    if (B.live) w.scene.remove(B.live);
-    w.scene.add(J.g); B.live = J.g; B.cx = J.cx; B.job = null; B.arriving = false;
-  }
+  // ready (the bounce fades in) when nothing dirty is left near the hero
+  if (!B.ready) { near = false; for (let i = 0; i < D.length && !near; i++) if (D[i]) { const dx = i % W - hx, dy = ((i / W) | 0) - hy; if (dx * dx + dy * dy < NEAR * NEAR) near = true; } B.ready = !near; }
 }

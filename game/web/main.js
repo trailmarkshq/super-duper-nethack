@@ -49,13 +49,16 @@ if (mode3d && new URLSearchParams(location.search).has("rec")) {
     clearTimeout(idleTimer); idleTimer = setTimeout(() => document.body.classList.add("idle"), 1500);
   });
 }
-let world = null, view;
+let world = null, view, warming = Promise.resolve();
 if (mode3d) {
   const { World3D } = await import("./world3d.js");
   const { View3D } = await import("./view3d.js");
   world = new World3D(document.querySelector("#view"));
   if (!world.ok) document.querySelector("#nogl").hidden = false;
   view = new View3D(document.querySelector("#hud"), world);
+  /* the shaders, compiled behind the title while the engine loads, not on arriving (world3d warmUp): the gears
+     turn on the loading line until it's done */
+  if (world.ok) warming = world.warmUp();
 } else {
   view = new TextView(document.querySelector(".term"));
 }
@@ -377,7 +380,7 @@ const Module = {
     };
     if (DISK) DISK.onFlush(() => hangUp(this).then(() => { copyKept(this); return diskStore(this); }));
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);
-    loading.hidden = true;
+    warming.finally(() => { loading.hidden = true; });
     document.body.classList.add("ready");
   },
   print: (s) => console.log("[stdout]", s),

@@ -1,0 +1,39 @@
+{
+ "settle": {
+  "ms": 1743
+ },
+ "arrival": {
+  "calls": 188,
+  "js": 1.72,
+  "fps": 60,
+  "meshes": 82,
+  "programs": 100
+ },
+ "minetown": {
+  "calls": 452,
+  "js": 4.52,
+  "fps": 60,
+  "meshes": 395,
+  "programs": 100
+ },
+ "crowd": {
+  "calls": 615,
+  "js": 5.04,
+  "fps": 60,
+  "meshes": 509,
+  "programs": 100,
+  "creatures": 24
+ },
+ "arrive": {
+  "worst3": "217/17/17"
+ },
+ "walk": {
+  "frames": 869,
+  "over20": 2,
+  "over34": 0,
+  "over50": 0,
+  "worst": 33,
+  "programs": 100
+ },
+ "warmMs": 702
+}

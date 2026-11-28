@@ -58,6 +58,11 @@ export function initBounce(world) {
 export function warmBounce(w) {
   const B = w.bounce; if (!B || B.inScene) return;
   bakeScene(w, () => B.g.bake(w.renderer, w.scene, { ...OPT, start: 0, count: 1 }));
+  { // and the glow stand-in's shader, as a probe draws it (a probe beside one, in a scene of its own)
+    const sc = new THREE.Scene(), p = new THREE.Vector3(); B.g.getProbePosition(0, 0, 0, p);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(.3, .3, .3), glowFor({ emissive: new THREE.Color(.1, .2, .4), emissiveIntensity: .03 })); m.position.copy(p).add(new THREE.Vector3(.6, 0, 0)); sc.add(m);
+    B.g.bake(w.renderer, sc, { ...OPT, start: 0, count: 1 }); m.geometry.dispose();
+  }
   w.scene.add(B.g); B.inScene = true;
   clearGrid(w);
 }
@@ -123,11 +128,25 @@ function tinyPart(o) {
   }
   return o.userData.bakeR < .15;
 }
+/* clear water and glass, to a probe, are only their glow (the colour that spills on the stone round a fountain or
+   a pool): a plain glowing stand-in, emissive x intensity x the bake's boost, as the water's own shader gives
+   while baking. As themselves (transmission), every face of every probe that saw one drew the whole level round it
+   a second time, and needed shaders nothing had compiled: a stall the first time a probe near a well was baked */
+const glowStandIns = new Map();
+function glowFor(m) {
+  const e = m.emissive ? m.emissive.clone().multiplyScalar((m.emissiveIntensity ?? 1) * BAKE.glow) : new THREE.Color(0, 0, 0), k = e.getHexString();
+  let s = glowStandIns.get(k); if (!s) glowStandIns.set(k, s = new THREE.MeshBasicMaterial({ color: e }));
+  return s;
+}
 function bakeScene(w, fn) {
   const keep = new Set([w.levelRoot]); for (const [, p] of w.props) if (p.group) keep.add(p.group);
-  const hid = [], dim = [];
+  const hid = [], dim = [], swapped = [];
   for (const o of w.scene.children) if (!o.isLight && !keep.has(o) && o.visible) { o.visible = false; hid.push(o); }
-  for (const r of keep) r.traverseVisible((o) => { if (o !== r && (skipInBake(o) || (r !== w.levelRoot && tinyPart(o)))) hid.push(o); });
+  for (const r of keep) r.traverseVisible((o) => {
+    if (o === r) return;
+    if (skipInBake(o) || (r !== w.levelRoot && tinyPart(o))) hid.push(o);
+    else if (o.isMesh && o.material?.transmission > 0) { swapped.push([o, o.material]); o.material = glowFor(o.material); }
+  });
   for (const o of hid) o.visible = false;
   const off = [w.ambient, w.lampLight, w.nightLight, ...(w.candles || []).map((c) => c.L), ...(w.fxLights || [])];
   for (const l of off) if (l && l.intensity) { dim.push([l, l.intensity]); l.intensity = 0; }
@@ -141,6 +160,7 @@ function bakeScene(w, fn) {
     bounceU.value = k; bakeGlowU.value = 1; if (cut) cut.x = cx;
     for (const [l, i] of dim) l.intensity = i;
     for (const o of hid) o.visible = true;
+    for (const [o, m] of swapped) o.material = m;
   }
 }
 

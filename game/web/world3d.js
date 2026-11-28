@@ -758,7 +758,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   markDirtyAround(x, y) {
     for (const c of this.chunks) if (x >= c.x0 - 2 && x < c.x1 + 2 && y >= c.y0 - 2 && y < c.y1 + 2) c.dirty = true;
-    touchBounce(this, x, y);   // and the bounce light round it is baked again
+    // and the bounce light round it is baked again. Not for rock nobody has seen (a new level's first look at the map
+    // reads every square as changed: that queued every probe on the level, seconds of baking after each arrival);
+    // rock that comes into sight is marked then (poll: seenStone)
+    const i = y * W + x;
+    if (this.cls[i] !== K.STONE || this.seenStone[i] || this.stoneSeen?.[i]) touchBounce(this, x, y);
   }
 
   /* where water comes through: a few seeps per level, patches a few squares across, from a noise field of the
@@ -1641,6 +1645,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
       if (cur) { this.scene.remove(cur.group); cur.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.props.delete(i); }
       if (!key) continue;
+      this.props.set(i, this.makeProp(key, i, fruit));
+    }
+  }
+
+  /* a prop (door, fountain, stairs, trap, altar, throne, sink, grave, tree, bars) for the square i, in the scene. Also
+     how the warm-up makes one of every kind behind the title (warmGroup), so no prop's shader waits for play */
+  makeProp(key, i, fruit = null) {
+    {
       const x = i % W, y = (i / W) | 0, uSelf = { value: this.visCur[i], well: key === "stairs:down" || key === "ladder:down" || key.startsWith("trap:") ? new THREE.Vector2(x, y) : null };
       const g = new THREE.Group(); g.position.set(x + .5, 0, y + .5); this.scene.add(g);
       const p = { key, group: g, uSelf, i };
@@ -1723,7 +1735,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       /* its many little parts as a few meshes (merge.js): a door's planks and ironwork, a well-head's stones. What
          the prop's own fields hold, and whatever its animation moves, stays apart */
       if (!NOMERGE) { const mv = movedParts(g, p.tick); if (mv) { const live = heldParts(p, g); for (const o of mv) live.add(o); mergeStatic(g, live); } }
-      this.props.set(i, p);
+      return p;
     }
   }
 
@@ -2614,6 +2626,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const o of [{}, { flatShading: true }, { vertexColors: true, flatShading: true }, { roughness: .3 }]) put(box(this.propMat("#888888", o, well)));
     put(box(this.propMat("#888888", { roughness: .08, metalness: .1 }, { value: 1 }), true));   // a fountain's drops
     put(box(rippleWater(this.dissolve(waterMaterial(this.C, {}), "uni", { value: 1, well: null }), 1, 1)));   // and its water (fountains.js)
+    /* and one of every prop, made as the level makes them (makeProp): their materials differ in ways a sample box
+       doesn't (a well's shaft seen from inside, a bucket's band from both sides, a trap's in the dark of its well),
+       and the first of each to come into view compiled its own shaders, in play and in the bounce probes' bakes */
+    const keys = ["door:h", "door:v", "door:h:broken", "fountain:spring", "fountain:basement", "fountain:well", "fountain:castalia",
+      "stairs:up", "stairs:down", "ladder:up", "ladder:down", "throne", "sink", "grave", "tree:0", "tree:255", "bars:h",
+      ...Object.keys(ALTAR_STONE).map((k) => "altar:" + k), ...[...new Set(Object.values(TRAP_KIND))].map((k) => "trap:" + k)];
+    for (const k of keys) tryPut(() => this.makeProp(k, 0).group);
     return g;
   }
   /* a room and a tunnel, built as a level's chunks are (once as the basement, once deeper down), so the level's own

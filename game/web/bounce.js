@@ -50,7 +50,7 @@ bool isInsideLightProbeGrid`);
 export function initBounce(world) {
   const g = new LightProbeGridWebGL(W, TOP, H, W, LAYERS, H);
   g.position.set(W / 2, TOP / 2, H / 2); g.updateMatrixWorld();
-  world.bounce = { g, dirty: new Uint8Array(W * H), n: 0, lights: new Map(), k: 0, ready: false, ms: 0, inScene: false };
+  world.bounce = { g, dirty: new Uint8Array(W * H), n: 0, lights: new Map(), k: 0, ready: false, ms: 0, inScene: false, per: .75 };
 }
 
 /* the grid into the scene, baked once (one probe) so it has its texture: that compiles the bake's own shaders, and
@@ -84,24 +84,51 @@ function mark(B, x0, y0, x1, y1) {
 /* a square came into view or changed (world.markDirtyAround): the probes round it see something new */
 export function touchBounce(w, x, y) { const B = w.bounce; if (B) mark(B, x - TOUCH, y - TOUCH, x + TOUCH + 1, y + TOUCH + 1); }
 
-/* the lights that stay put, each by where it is: one that comes or goes, or brightens or dims by a third, marks the
-   probes in its reach. A torch's flicker, or a fade a little at a time, doesn't */
+/* the lights that stay put, each by itself (not by where it is: a torch's flame wanders a hair as it flickers, and
+   keyed by place it read as one light going out and another coming, over and over, so the probes round every
+   torch were baked again and again, a few milliseconds every frame for good, worst in Minetown's lit streets).
+   One that comes or goes, moves (a pooled light handed to another fixture), or brightens or dims by a third, marks
+   the probes in its reach. A torch's flicker, or a fade a little at a time, doesn't */
 function lightsChanged(w, B) {
-  const now = new Map();
-  const L = (l) => { if (l.intensity > .05) { const k = `${Math.round(l.position.x * 4)},${Math.round(l.position.y * 4)},${Math.round(l.position.z * 4)}`; now.set(k, [l.position.x, l.position.z, Math.min(9, l.distance || 9), l.intensity]); } };
+  const seen = new Set();
+  const hit = (v) => mark(B, v[0] - v[2], v[1] - v[2], v[0] + v[2], v[1] + v[2]);
+  const L = (l) => {
+    if (!(l.intensity > .05)) return;
+    seen.add(l);
+    const x = l.position.x, z = l.position.z, r = Math.min(9, l.distance || 9), o = B.lights.get(l);
+    if (!o) { const v = [x, z, r, l.intensity]; B.lights.set(l, v); hit(v); return; }
+    if ((x - o[0]) ** 2 + (z - o[1]) ** 2 > .25 || Math.abs(r - o[2]) > 1) { hit(o); o[0] = x; o[1] = z; o[2] = r; o[3] = l.intensity; hit(o); }
+    else if (Math.abs(l.intensity - o[3]) > Math.max(l.intensity, o[3]) / 3) { o[3] = l.intensity; hit(o); }
+  };
   for (const r of w.roomLights || []) L(r.L);
   for (const f of w.fixLights || []) L(f.L);
   for (const f of w.fixShadow || []) L(f.L);
-  const hit = (v) => mark(B, v[0] - v[2], v[1] - v[2], v[0] + v[2], v[1] + v[2]);
-  for (const [k, v] of now) { const o = B.lights.get(k); if (!o) { B.lights.set(k, v); hit(v); } else if (Math.abs(v[3] - o[3]) > Math.max(v[3], o[3]) / 3) { o[3] = v[3]; hit(v); } }
-  for (const [k, o] of B.lights) if (!now.has(k)) { B.lights.delete(k); hit(o); }
+  for (const [l, o] of B.lights) if (!seen.has(l)) { B.lights.delete(l); hit(o); }
 }
 
-/* the level as the probes see it: stone, props and lights that stay put; nothing that moves, nothing cut away */
+/* the level as the probes see it: stone, props and lights that stay put; nothing that moves, nothing cut away.
+   Nor the small bits that are drawn whatever the view (shadow-only stand-ins, cobweb threads and drips, flames,
+   sprites, specks): they add nothing a probe could see, and each probe drew every one of them six times, which
+   made a probe in a well-dressed town cost three times what it does without. In a prop, nor its little parts
+   either (a door's studs and hinges, a well-head's single stones): Minetown's doors and wells came to most of
+   what a probe there drew */
+const skipInBake = (o) => (o.isMesh || o.isPoints || o.isSprite) &&
+  (o.isSprite || o.isPoints || o.material?.colorWrite === false || o.renderOrder >= 4);
+const _s = new THREE.Vector3();
+function tinyPart(o) {
+  if (!o.isMesh) return false;
+  if (o.userData.bakeR === undefined) {   // its size in the world, once (a prop doesn't grow)
+    const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    o.getWorldScale(_s); o.userData.bakeR = g.boundingSphere.radius * Math.max(_s.x, _s.y, _s.z) * (o.isInstancedMesh ? 9 : 1);
+  }
+  return o.userData.bakeR < .15;
+}
 function bakeScene(w, fn) {
   const keep = new Set([w.levelRoot]); for (const [, p] of w.props) if (p.group) keep.add(p.group);
   const hid = [], dim = [];
   for (const o of w.scene.children) if (!o.isLight && !keep.has(o) && o.visible) { o.visible = false; hid.push(o); }
+  for (const r of keep) r.traverseVisible((o) => { if (o !== r && (skipInBake(o) || (r !== w.levelRoot && tinyPart(o)))) hid.push(o); });
+  for (const o of hid) o.visible = false;
   const off = [w.ambient, w.lampLight, w.nightLight, ...(w.candles || []).map((c) => c.L), ...(w.fxLights || [])];
   for (const l of off) if (l && l.intensity) { dim.push([l, l.intensity]); l.intensity = 0; }
   const cut = w.cutU?.value, cx = cut ? cut.x : 0; if (cut) cut.x = 0;
@@ -133,11 +160,17 @@ export function updateBounce(w, t, dt) {
   const moving = t - (w.P.lastMoveT || -9) < .6, budget = moving ? BUDGET.moving : BUDGET.still, t0 = performance.now();
   let near = false;
   bakeScene(w, () => {
-    while (B.n && performance.now() - t0 < budget) {
+    // (not another probe when what's left of the budget won't take one: a probe in town is a few milliseconds)
+    while (B.n && performance.now() - t0 < budget && !(B.ms > 0 && budget - (performance.now() - t0) < B.per * .6)) {
       let best = -1, bd = 1e9;
       for (let i = 0; i < D.length; i++) if (D[i]) { const dx = i % W - hx, dy = ((i / W) | 0) - hy, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
-      let n = 1; while (n < RUN && best + n < D.length && D[best + n] && (best + n) % W) n++;
+      // a run along the row, as long as the time left allows at what a probe has been costing (a town full of
+      // buildings costs several times a cave's)
+      const left = budget - (performance.now() - t0), cap = Math.max(1, Math.min(RUN, Math.floor(left / B.per)));
+      let n = 1; while (n < cap && best + n < D.length && D[best + n] && (best + n) % W) n++;
+      const tb = performance.now();
       B.g.bake(w.renderer, w.scene, { ...OPT, start: best, count: n });
+      B.per = B.per * .7 + .3 * (performance.now() - tb) / n; B.ms = performance.now() - t0;
       for (let q = 0; q < n; q++) D[best + q] = 0;
       B.n -= n;
     }

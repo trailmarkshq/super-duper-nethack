@@ -18,6 +18,8 @@ game/scripts/serve.sh          # then open http://localhost:8080/ (3D) or /text.
 
 To check it without a browser, run `node game/scripts/smoke.mjs 'Spike\nnvdy n#pray\nn'`. It plays a scripted key sequence against the real window port and prints what the player would see. In the script, `\n` is Enter, `\e` is Esc and `\t` is Tab. Set `TRACE=1` to log every window-port call, and `SAVE_DIR=dir` to carry saves between runs.
 
+To check performance, serve the game (`game/scripts/serve.sh 8091`) and run `node game/scripts/perf.mjs 8091`. It plays the same scenes on a fixed seed in its own headless Chrome (arrival, Minetown, a crowd of gnomes, a walk through town), prints draw calls, JavaScript ms, meshes, shader programs and long frames, and flags anything worse than `game/scripts/perf-baseline.json`. Run it before and after a change that adds things to draw; `--save` makes the current run the baseline, and `PERF_QUERY="&nomerge"` passes page options for an A/B.
+
 For staging scenes, open `http://localhost:8080/?wiz`: NetHack's wizard mode (^W wishes, ^G makes a monster, ^V level-teleports, ^X shows your state). It works only on localhost; the published page never has it.
 
 **Requirements:**

@@ -93,6 +93,7 @@ export function buildFountain(world, g, p, pm, x, y, kind, rnd, reduceMotion) {
     // the nymphs' stone: an upright slab at the back with a niche, and a worn face above it
     // (set square to the wall it backs on, in the gap the missing kerbstone leaves; lower when it's the south
     // wall, between us and the water)
+    let seep = null;
     { const a = backA, cx = Math.cos(a) * (Rm + .01), cz = Math.sin(a) * (Rm + .01), ry = -(a + Math.PI / 2);
       const st = new THREE.Group(); st.position.set(cx, 0, cz); st.rotation.y = ry; g.add(st);
       if (a === Math.PI / 2) st.scale.y = .62;
@@ -106,6 +107,15 @@ export function buildFountain(world, g, p, pm, x, y, kind, rnd, reduceMotion) {
       const face = sm(world.weather(new THREE.SphereGeometry(.06, 7, 5), -.06, .06, seed + 57, life * 1.4), stone, 0, .42, .06); face.scale.set(1, 1.2, .45);
       for (const ex of [-.022, .022]) sm(new THREE.BoxGeometry(.016, .008, .01), dark, ex, .435, .085);                                   // its eyes, worn shallow
       sm(new THREE.BoxGeometry(.02, .006, .01), dark, 0, .39, .085);
+      /* and the spring shows in the stone too: water seeps out of the foot of the niche and trickles down the
+         slab's face into the basin, leaving the stone under it dark and wet. Not a spout (there's no head of
+         water down here, and a spout is Delphi's lion): a thin run, a few beads sliding down it, rings where
+         it drips in */
+      const wet = sm(new THREE.BoxGeometry(.04, .06, .004), pm("#22231f", { roughness: .15, metalness: .1 }), 0, .135, .0615); wet.castShadow = false;
+      sm(new THREE.BoxGeometry(.11, .008, .012), dropMat, 0, .163, .055).castShadow = false;   // a film of water on the niche's sill
+      const beads = new THREE.InstancedMesh(new THREE.BoxGeometry(.012, .022, .01), dropMat, 5); beads.castShadow = false; beads.frustumCulled = false; st.add(beads);
+      const sn = Math.sin(ry), cs = Math.cos(ry), ys = st.scale.y;
+      seep = { beads, x: cx + sn * .085, z: cz + cs * .085, ys };   // where it drips in, in the fountain's own frame
     }
     // the water: nearly to the brim, welling in the middle
     const ws = flatRing(.004, .345, 32, 9), wm = add(ws, water, 0, .115, 0); wm.castShadow = false;
@@ -115,7 +125,13 @@ export function buildFountain(world, g, p, pm, x, y, kind, rnd, reduceMotion) {
     const film = add(new THREE.CircleGeometry(.13, 14).rotateX(-Math.PI / 2), pm("#2b2d2f", { roughness: .2, metalness: .1 }), nx * .47, .004, nz * .47); film.scale.set(1, 1, .7); film.rotation.y = -notchA; film.castShadow = false;
     const drops = new THREE.InstancedMesh(new THREE.BoxGeometry(.02, .04, .02), dropMat, NS * ND); drops.castShadow = false; drops.frustumCulled = false; g.add(drops);
     tickers.push((tt) => {
-      surf(ws, [[0, 0, -1], ...waders(0, 0)], .01, tt);
+      surf(ws, [[0, 0, -1], [seep.x, seep.z, .35], ...waders(0, 0)], .01, tt);
+      for (let d = 0; d < 5; d++) {   // beads down the slab's face, gathering speed, then the drip into the water
+        const u = (d / 5 + tt * .55 + (d % 2) * .07) % 1, yy = .162 - .047 * u * u * (1 + u) / 2, zz = .066 + .004 * Math.sin(u * 9 + d);
+        const sc = u > .85 ? 1 - (u - .85) / .15 : 1;
+        V.set(.004 * Math.sin(u * 7 + d * 2), yy, zz); S.set(sc, sc * (1 + u), sc); M4.compose(V, Q.identity(), S); seep.beads.setMatrixAt(d, M4);
+      }
+      seep.beads.instanceMatrix.needsUpdate = true;
       let n = 0;
       for (let s = 0; s < NS; s++) for (let d = 0; d < ND; d++) {
         const u = (d / ND + tt * .9 + s * .29) % 1, off = (s - 1) * .045;

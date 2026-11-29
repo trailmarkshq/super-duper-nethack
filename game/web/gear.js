@@ -169,7 +169,7 @@ function buildPeg(k, gear, lamp) {
       if (tour) part(Cy(.031, .031, .06, 6), sock, 0, -.12, 0, kn);
       th.userData.knee = kn; parts.legs2.push(th);
     }
-  } else part(Co(PEG.R0, H / (1 - PEG.Rt / PEG.R0), 8), cloth, 0, H / (1 - PEG.Rt / PEG.R0) / 2, 0, body).scale.y = 1;
+  } else part(clothCone(seed, female, robe), cloth, 0, 0, 0, body);
   // the cone's tip is hidden in the head, so its true height runs past the shoulders
   if (aloha) {   // deadpan: the only flowers this deep are on your shirt. An open collar, and the buttons down the front
     const cm = mat("#ffffff", { map: alohaPrint(), side: THREE.DoubleSide });
@@ -202,16 +202,37 @@ function buildPeg(k, gear, lamp) {
 
   // ---- the head: the hood, or a helmet over a face in shadow
   const hd = parts.head = grp(inner, 0, headY, 0);
-  const hoodUp = !helm && !/Samurai|Valkyrie|Wizard|Tourist/.test(role || ""), hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
+  const hoodUp = !helm && !/Samurai|Wizard|Tourist/.test(role || ""), furHood = hoodUp && role === "Valkyrie", hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
   const shade = mat("#120f0d", { roughness: 1 });
   if (hoodUp) {
     // a cowl open at the front, its brow a little over the face; inside it, the dark the eyes look out of
     const cw = part(cowlGeo(hr), hoodM, 0, 0, -hr * .04, hd); cw.rotation.x = .1; cw.scale.set(.97, 1.03, 1);
     part(Sp(hr * .8, 8, 6), shade, 0, -hr * .04, -hr * .12, hd);
     part(Sp(hr * .86, 8, 6), shade, 0, -hr * .12, hr * .38, hd).scale.set(1, 1.08, .5);   // the dark fills the whole opening, chin to brow: nothing below shows through
-    const tip = parts.hoodTip = grp(hd, 0, hr * .55, -hr * .55);   // the point of the hood, flopping back (a gnome's is tall)
-    const c = part(Co(hr * .62, hr * 1.5 * (race === "gnome" ? 1.75 : 1), 6), hoodM, 0, hr * .6 * (race === "gnome" ? 1.75 : 1), 0, tip); c.rotation.x = 0;
-    tip.rotation.x = race === "gnome" ? -.75 : -.95; tip.userData.rx = tip.rotation.x;
+    if (furHood) {
+      /* the Valkyrie's: a northern hood, rounded, no point, its opening trimmed with a thick ruff of pale fur that
+         stands round the face; her braids come out from under it (roles.js). Not a helmet: she starts with none,
+         and a helmet on the screen would say she wears one */
+      /* a pelt, not a ring: a thick roll round the opening, every point of it pushed about, and tufts of
+         guard hair standing out of it at odd angles, so its edge is ragged against the dark */
+      const fur = mat("#6a6152", { roughness: 1 }), rg = new THREE.TorusGeometry(hr * .84, hr * .22, 4, 15).toNonIndexed(), rp = rg.attributes.position;
+      const hsh = (x, y, z) => { const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return h - Math.floor(h); };   // the same push for the same point, so the faces stay closed
+      for (let v = 0; v < rp.count; v++) {
+        const x = rp.getX(v), y = rp.getY(v), z = rp.getZ(v), n = hsh(Math.round(x * 1e3), Math.round(y * 1e3), Math.round(z * 1e3)) - .5;
+        const l = Math.hypot(x, y) || 1, cx = x / l * hr * .84, cy = y / l * hr * .84, kk = 1 + 1.1 * n;   // pushed out from the roll's own core
+        rp.setXYZ(v, cx + (x - cx) * kk, cy + (y - cy) * kk, z * kk);
+      }
+      rg.computeVertexNormals();
+      part(rg, fur, 0, 0, hr * .84, cw).scale.set(1, 1, .8);
+      for (let q = 0; q < 11; q++) {
+        const a = q / 11 * PI * 2 + .3 * Math.sin(q * 3.1), rr = hr * 1.02, tf = part(Co(hr * .09, hr * (.26 + .12 * Math.abs(Math.sin(q * 2.3))), 3), fur, Math.cos(a) * rr, Math.sin(a) * rr, hr * .86, cw);
+        tf.quaternion.setFromUnitVectors(UP, new THREE.Vector3(Math.cos(a), Math.sin(a), .5 + .3 * Math.sin(q * 1.7)).normalize());
+      }
+    } else {
+      const tip = parts.hoodTip = grp(hd, 0, hr * .55, -hr * .55);   // the point of the hood, flopping back (a gnome's is tall)
+      const c = part(Co(hr * .62, hr * 1.5 * (race === "gnome" ? 1.75 : 1), 6), hoodM, 0, hr * .6 * (race === "gnome" ? 1.75 : 1), 0, tip); c.rotation.x = 0;
+      tip.rotation.x = race === "gnome" ? -.75 : -.95; tip.userData.rx = tip.rotation.x;
+    }
   } else {
     part(Sp(hr, 8, 6), shade, 0, 0, 0, hd);
     if (role !== "Tourist") { const col = part(k.To(hr * .62, hr * .22, 5, 10), hoodM, 0, -hr * 1.02, -hr * .1, hd); col.rotation.x = PI / 2 + .25; }   // the hood, down (a tourist never had one)
@@ -229,15 +250,35 @@ function buildPeg(k, gear, lamp) {
   // ---- a cloak: an open cone over the shoulders, longer behind than in front
   if (cloak && !robe && !/apron|smock|mummy/.test(cloak)) pegCloak(k, inner, cloak, cloakM, metal);
 
-  // ---- arms: short, from the shoulders, mittened
+  // ---- arms: short, from the shoulders, jointed at the elbow, mittened
   const shY = .56, shX = male ? .097 : female ? .078 : .085;   // a man's shoulders a little broader, a woman's a little narrower
   const sleeve = robe ? cloakM : /mail|plate|tanko|dou|mithril|dragon/.test(suit) ? (/dragon/.test(suit) ? mat(dragonCol(suit), { roughness: .5, metalness: .2 }) : metal(metalOf(suit), { roughness: .5 })) : /leather|jacket|studded/.test(suit) ? mat("#5b4630", { roughness: .7 }) : cloakM && !/apron|smock|mummy/.test(cloak) ? cloakM : cloth;
   const handM = g.gloves ? (/gauntlets/.test(g.gloves) ? mat("#4f4a44", { metalness: .3 }) : mat("#4a3a2a", { roughness: .7 })) : mat("#5e5246");
+  /* An upper arm and a forearm meeting at an elbow that always bends the way an elbow does: down, back and a
+     little out, so a lamp held out is held from a lowered elbow rather than on a stiff rod, and an arm at rest
+     hangs with a soft crook. The hand stays exactly where it was (weapons, shields and the lamp hang off that
+     point); only the path to it bends. Thick at the shoulder, thinner to the wrist, a cuff, a mitten with a thumb.
+     A free hand's forearm (parts.fores) lags behind the swing as you walk (pegIdle). */
   const arm = (sd, hand) => {
     const am = grp(inner, sd * shX, shY, 0), Hn = [hand[0] - sd * shX, hand[1] - shY, hand[2]];
-    k.limb(am, [0, 0, 0], Hn, .036, .03, sleeve, 6);
-    (parts.hands ||= []).push(part(Sp(g.gloves ? .04 : .036, 6, 4), handM, Hn[0], Hn[1], Hn[2], am));
-    am.userData.rx = 0; return { am, hand: Hn };
+    const S = new THREE.Vector3(), Hv = new THREE.Vector3(...Hn), L = Hv.length(), dir = Hv.clone().normalize();
+    const bend = new THREE.Vector3(sd * .6, -1, -.9); bend.addScaledVector(dir, -bend.dot(dir)).normalize();   // (back as much as down: from above, a dropped elbow alone doesn't show)
+    const E = S.clone().lerp(Hv, .42).addScaledVector(bend, L * .42);
+    const r0 = .037, rE = .031, rW = .025;
+    k.limb(am, [0, 0, 0], E.toArray(), r0, rE, sleeve, 7);
+    part(Sp(r0 * .98, 7, 5), sleeve, 0, 0, 0, am);   // the shoulder, rounded into the body
+    const fore = grp(am, E.x, E.y, E.z), Hf = Hv.clone().sub(E);
+    part(Sp(rE * 1.04, 7, 5), sleeve, 0, 0, 0, fore);   // the elbow
+    k.limb(fore, [0, 0, 0], Hf.toArray(), rE, rW, sleeve, 7);
+    const fd = Hf.clone().normalize(), cuff = part(Cy(rW * 1.25, rW * 1.15, .016, 7), sleeve, ...Hf.clone().addScaledVector(fd, -.012).toArray(), fore);
+    cuff.quaternion.setFromUnitVectors(UP, fd);
+    const hr_ = g.gloves ? .04 : .036, hm = part(Sp(hr_, 7, 5), handM, ...Hf.toArray(), fore);   // a mitten, longer than wide, along the forearm
+    hm.quaternion.setFromUnitVectors(UP, fd); hm.scale.set(.88, 1.12, .82);
+    const th = part(Sp(hr_ * .42, 5, 4), handM, 0, 0, 0, fore);   // the thumb, on the side toward the body and up
+    th.position.copy(Hf).addScaledVector(new THREE.Vector3(-sd, .6, .4).normalize(), hr_ * .82);
+    (parts.hands ||= []).push(hm);
+    (parts.fores ||= []).push(fore);
+    am.userData.rx = 0; return { am, hand: Hn, fore };
   };
   const wep = g.wep, wk = wep ? weaponKind(wep.n) : null, two = !!(wep && wep.two), shield = g.shield, off = g.off;
   const R = wep ? arm(-1, [-.21, .4, .14]) : arm(-1, [-.2, .33, .03]);
@@ -259,7 +300,7 @@ function buildPeg(k, gear, lamp) {
 
   // ---- who you are: your sex in the shoulders and the hem, your race in the doll's proportions and a few marks
   if (male) part(Sp(.1, 8, 5), sleeve, 0, .585, -.005, body).scale.set(1.38, .38, .92);   // a yoke of shoulder under the hood
-  if (female && !shirtShows) part(Cy(PEG.R0 * 1.0, PEG.R0 * 1.13, .075, 10), robe ? cloakM : cloth, 0, .0375, 0, body);   // the hem flares
+  // (a woman's hem flares: clothCone)
   const hair = mat(hairCol, { roughness: .7 }), skin = mat("#7a6656", { roughness: .8 });
   if (female && !/Caveman|Valkyrie|Samurai/.test(role || "")) {   // a lock of hair escaping the hood, the hat or the helmet
     if (hoodUp) k.limb(hd, [-hr * .74, hr * .12, hr * .62], [-hr * .84, -hr * .62, hr * .7], hr * .1, hr * .05, hair, 5);
@@ -273,6 +314,38 @@ function buildPeg(k, gear, lamp) {
     const doll = new THREE.Group(); while (inner.children.length) doll.add(inner.children[0]);
     inner.add(doll); doll.scale.set(sx, sy, sz); hd.scale.set(hs / sx, hs / sy, hs / sz); parts.doll = doll;
   }
+}
+
+/* The body cone, as cloth rather than turned wood. The same cone (rAt) where anything sits on it (armour, belts,
+   the apron), so nothing else moves, but below the waist it hangs in a few soft folds that deepen toward the hem,
+   the hem flares a touch and is lifted in front where the feet step out of it, and it dips where a fold hangs
+   lowest. A woman's hem flares more. The folds lie where the wearer's name puts them, like the wool's colour.
+   Still flat-shaded and few-sided enough to stay a peg doll at forty pixels. */
+const CONES = new Map();
+function clothCone(seed, female, robe) {
+  const key = (seed % 97) + (female ? "f" : "") + (robe ? "r" : "");
+  if (CONES.has(key)) return CONES.get(key);
+  const N = 14, ph = (seed % 97) / 97 * PI * 2, top = PEG.H / (1 - PEG.Rt / PEG.R0) * .9;
+  const YS = [0, .05, .12, .2, .3, .42, .55, .68, top];
+  const fold = (a) => .6 * Math.sin(5 * a + ph) + .4 * Math.sin(3 * a + ph * 1.7);   // -1..1: out where a fold hangs, in between
+  const pos = [], idx = [];
+  YS.forEach((y, j) => {
+    const low = Math.max(0, 1 - y / .3), deep = low * low, flare = 1 + (female ? .14 : .05) * Math.max(0, 1 - y / .12);
+    for (let i = 0; i < N; i++) {
+      const a = i / N * PI * 2, f = fold(a);
+      let yy = y, r = Math.max(.004, PEG.R0 - (PEG.R0 - PEG.Rt) * y / PEG.H) * (1 + .075 * deep * f) * flare;
+      if (j === 0) yy = Math.max(.002, .012 - .01 * f + .028 * Math.max(0, Math.cos(a)) ** 3);   // the hem: lifted in front, dipping under the folds
+      if (j === YS.length - 1) r = .006;
+      pos.push(Math.sin(a) * r, yy, Math.cos(a) * r);
+    }
+  });
+  for (let j = 0; j < YS.length - 1; j++) for (let i = 0; i < N; i++) {
+    const a = j * N + i, b = j * N + (i + 1) % N, c = a + N, d = b + N;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  g.computeVertexNormals();
+  CONES.set(key, g); return g;
 }
 
 /* body armour on the cone: a shell over its upper part, by family */
@@ -520,6 +593,7 @@ function pegIdle(e, t) {
     th.rotation.x = -(a + al); kn.rotation.x = PI - be;
   });
   if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = p.hangs[q] ? (q ? -.4 : .4) * sw : .05 * Math.sin(t * 1.3 + q); });
+  if (p.fores) p.fores.forEach((f, q) => { if (p.hangs[q]) f.rotation.x = -.12 * m - Math.max(0, (q ? 1 : -1) * Math.cos(W)) * .35 * m; });   // a free forearm folds a little as it swings forward
   if (p.cape) p.cape.rotation.x = .04 + .14 * m + .025 * Math.sin(t * 1.6);
   if (p.weapon) p.weapon.rotation.z = .03 * Math.sin(t * 1.1);
   // standing, the head turns now and then to look about; walking, it faces the way it goes

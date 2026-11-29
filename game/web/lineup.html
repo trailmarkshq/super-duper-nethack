@@ -81,7 +81,7 @@ const monIndex = (name, ch) => MONS.findIndex((m) => m[0] === name && m[1] === c
 
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+renderer.toneMapping = THREE.NoToneMapping;   // as the game shows it: no tone curve, straight to the screen and clipped at white (world3d post). ACES here bleached bright colours, so eyes looked white that the game shows in colour
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 // the game's camera: a 50 mm lens, looking down at 54°

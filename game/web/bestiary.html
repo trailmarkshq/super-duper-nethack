@@ -36,7 +36,7 @@ const PIX = 3, GAP = 1.7;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+renderer.toneMapping = THREE.NoToneMapping;   // as the game shows it: no tone curve, straight to the screen and clipped at white (world3d post). ACES here bleached bright colours, so eyes looked white that the game shows in colour
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
@@ -46,7 +46,7 @@ const ctx = { C, dissolve: (m) => m };
 // a worn stone floor, a lamp, and the pale sourceless light of a lit room (toggle)
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); scene.add(lamp);
+const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); lamp.shadow.bias = -.003; lamp.shadow.normalBias = .02; scene.add(lamp);   // the game's bias (world3d): without it thin skins (wings, hoods, hems) striped with acne here only
 const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
 const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
 
@@ -89,7 +89,7 @@ function show(ch) {
 }
 // the camera looks down at the game's angle; the wheel brings it closer, dragging slides it
 const view = { span: 5, zoom: 1, tx: 0, tz: 0 };
-window.bestiary = { view, show, lamp, get ents() { return ents; }, set lit(v) { lit = v; }, set walk(v) { walk = v; }, set strike(v) { strike = v; }, turn: (a) => { turn = a; }, imp: null, MOTIONS };   // for poking at from the console; turn(Math.PI / 2) is side on, imp = 1 freezes each first blow at its impact (.62 at the top of its wind-up)
+window.bestiary = { view, show, lamp, cam, scene, get ents() { return ents; }, set lit(v) { lit = v; }, set walk(v) { walk = v; }, set strike(v) { strike = v; }, turn: (a) => { turn = a; }, imp: null, MOTIONS };   // for poking at from the console; turn(Math.PI / 2) is side on, imp = 1 freezes each first blow at its impact (.62 at the top of its wind-up)
 function placeCam() { const s = view.span * view.zoom; cam.position.set(view.tx, s * 1.45, view.tz + s * 1.05); cam.lookAt(view.tx, 0, view.tz - .3); }
 addEventListener("wheel", (ev) => { ev.preventDefault();
   const before = hit.clone(); view.zoom = Math.min(1.6, Math.max(.12, view.zoom * Math.exp(ev.deltaY * .0015)));

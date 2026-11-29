@@ -79,6 +79,17 @@ export function dweller(k, o, help) {
   rings.push({ y: rel(1), z: fwd * .9, rx: w * .8, rz: d * .82 });
   rings.push({ y: rel(1) + H * .035, z: fwd, rx: w * .34, rz: d * .36 });
   mesh(loft(rings, sides, rnd, jit), robed ? cloth : o.cloth ? cloth : flesh, torso);
+  if (o.tunic && !robed) {   // a hem that flares over the thighs: a knight's surcoat, a hakama, a hide wrap, a dress
+    const tm = o.tunicCol ? mat(darkOf(o.tunicCol, .1), { roughness: .95, sheen: 1, side: THREE.DoubleSide }) : cloth, long = o.tunic === "long";
+    mesh(loft([{ y: y0 + legH * (long ? .12 : .5), z: fwd * .1, rx: w * (long ? 1.4 : 1.28), rz: d * (long ? 1.45 : 1.32), jy: o.ragged ? .03 : .008 },
+      { y: rel(.12), z: fwd * .25, rx: w * 1.06, rz: d * 1.06 }, { y: rel(.32), z: fwd * .4, rx: w * 1.0, rz: d * 1.0 }], sides + 1, rnd, o.ragged ? .14 : .05, [0, PI * 2]), tm, torso);
+  }
+  if (o.spines) {   // a ridge of spines down the back (barbed, ice and bone devils), and spurs at the shoulders
+    const sm = o.spines === "bone" ? bone : feat(o.spines === "ice" ? "#7a8288" : "#2c2721", .3, { roughness: o.spines === "ice" ? .2 : .45 });
+    for (let q = 0; q < 6; q++) { const y = rel(.18 + q * .14), z = -d * (.9 + .1 * Math.sin(q)) + fwd * q / 6, l = .035 + .02 * Math.sin(q * 1.3 + 1); L(torso, [[0, y, z + .01, .016], [0, y + l * .5, z - l, 0]], sm, 4); }
+    for (const sd of [-1, 1]) L(torso, [[sd * w * .85, rel(.92), fwd * .6, .018], [sd * w * 1.25, rel(.92) + .05, fwd * .4 - .02, 0]], sm, 4);
+    parts.spineMat = sm;
+  }
   const cx = look && { k, o, look, rnd, torso, rel, w, d, fwd, rings, mesh, L, parts, y0, legH };
   if (look) dressBody(cx);
   if (o.wrap) for (let q = 0; q < 4; q++) { const y = rel(.15 + q * .2); mesh(loft([{ y: y - .012, z: fwd * .5 * q / 3, rx: w * 1.06, rz: d * 1.06 }, { y: y + .012, z: fwd * .5 * q / 3, rx: w * 1.07, rz: d * 1.07 }], sides, rnd, .05), mat("#6e6654", { roughness: 1 }), torso); }
@@ -123,10 +134,13 @@ export function dweller(k, o, help) {
     // the features that say what it is
     if (o.ears === "pointy" || o.ears === "big") { const big = o.ears === "big"; for (const sd of [-1, 1]) L(hd, [[sd * r * .8, r * .1, -r * .05, r * (big ? .32 : .2)], [sd * r * (big ? 1.5 : 1.3), r * (big ? .45 : .35), -r * .15, r * (big ? .2 : .1)], [sd * r * (big ? 2.1 : 1.65), r * (big ? .7 : .55), -r * .25, 0]], hm, 4); }
     else if (o.ears === "round") for (const sd of [-1, 1]) L(hd, [[sd * r * .7, r * .55, -r * .05, r * .26], [sd * r * .85, r * .8, -r * .05, r * .2], [sd * r * .88, r * .95, -r * .05, 0]], hm, 5);
-    if (o.beard) L(hd, [[0, -r * .35, r * .55, r * .62], [0, -r * .95, r * .7, r * .55], [r * .05, -r * 1.55, r * .55, r * .3], [r * .1, -r * 1.95, r * .35, 0]], feat(o.beard === true ? "#3a3026" : o.beard, .4, { roughness: .9 }), 6);
+    if (o.beard) L(hd, [[0, -r * .35, r * .55, r * .62], [0, -r * .95, r * .7, r * .55], [r * .05, -r * 1.55, r * .55, r * .3], [r * .1, -r * 1.95, r * .35, 0]], feat(o.beard === true ? "#3a3026" : o.beard, o.beardTint ?? .4, { roughness: .9 }), 6);
     if (o.tusks) for (const sd of [-1, 1]) L(hd, [[sd * r * .3, -r * .5, r * .78, r * .1], [sd * r * .4, -r * .2, r * 1.0, r * .07], [sd * r * .45, r * .05, r * 1.02, 0]], bone, 4);
     if (o.horns) { const big = o.horns === "big", hm2 = feat("#2c2721", .35, { roughness: .45 }); for (const sd of [-1, 1]) L(hd, big ? [[sd * r * .6, r * .6, 0, r * .24], [sd * r * 1.25, r * .95, -r * .1, r * .15], [sd * r * 1.55, r * 1.55, -r * .3, 0]] : [[sd * r * .42, r * .7, 0, r * .15], [sd * r * .55, r * 1.1, -r * .15, r * .08], [sd * r * .62, r * 1.35, -r * .35, 0]], hm2); }
-    if (o.hair) L(hd, [[0, r * .55, -r * .1, r * .98], [0, -r * .1, -r * .6, r * .82], [r * .05, -r * .9, -r * .75, r * .5], [0, -r * 1.6, -r * .7, 0]], feat(o.hair === true ? "#2e2620" : o.hair, .35, { roughness: .9 }), 7);
+    const hairM = o.hair ? feat(o.hair === true ? "#2e2620" : o.hair, o.hairTint ?? .35, Object.assign({ roughness: .9 }, o.hairOpt || {})) : null;
+    if (o.hair) L(hd, [[0, r * .55, -r * .1, r * .98], [0, -r * .1, -r * .6, r * .82], [r * .05, -r * .9, -r * .75, r * .5], [0, -r * 1.6, -r * .7, 0]], hairM, 7);
+    if (o.hair && o.hairLong) for (const sd of [-1, 0, 1]) L(hd, [[sd * r * .55, -r * .2, -r * (sd ? .35 : .7), r * .42], [sd * r * .75, -r * 1.4, -r * (sd ? .45 : .85), r * .34], [sd * r * .7, -r * 2.6, -r * (sd ? .5 : .8), r * .2], [sd * r * .6, -r * 3.3, -r * .7, 0]], hairM, 6);   // down over the shoulders and back
+    if (o.hair && o.hat === "topknot") { const tk = mesh(knob(r * .32, rnd, 6), hairM, hd); tk.position.set(0, r * 1.05, -r * .3); }
     if (o.snakehair) for (let q = 0; q < 7; q++) { const a = q / 7 * PI * 2, cx = Math.sin(a), cz = Math.cos(a) * .8 - .15; L(hd, [[cx * r * .6, r * .6, cz * r, r * .12], [cx * r * 1.05, r * 1.0, cz * r * 1.3, r * .08], [cx * r * 1.35, r * 1.15, cz * r * 1.6, 0]], feat("#3a4a2a", .5), 4); }
     const hc = o.hatCol || null;
     switch (o.hat) {
@@ -156,19 +170,31 @@ export function dweller(k, o, help) {
 
   // ---- arms: heavy, jointed at shoulder, elbow and wrist, ending in a fist or claws. arms[i] is the
   // shoulder; its userData.fore the elbow and fore.userData.hand the wrist, each with its rest angle (rx).
-  const armL = H * (o.arms || .37) * .92, armM = o.sleeve || robed ? cloth : flesh;
+  const armL = H * (o.arms || .37) * .92, armM = o.bareArms ? face : o.sleeve || robed ? cloth : flesh;
+  const plate = o.pauldrons ? feat(o.pauldrons === true ? "#4a4c4e" : o.pauldrons, .15, { metalness: .6, roughness: .38 }) : null;
   parts.arms = [];
   const arm = (sd, y, z, sc, rz, q) => {
     const am = grp(torso, sd * w * 1.02, y, z);
     const r0 = .05 * bw * sc, uL = armL * .47, fL = armL * .53 - r0 * .55;
+    if (o.tentArms) {   // no hands: a tentacle from the shoulder, its loose end curling (Demogorgon's)
+      L(am, [[0, .012, 0, r0 * 1.05], [sd * .012, -uL * .5, .01, r0 * .95], [sd * .01, -uL, .006, r0 * .8]], armM, 6);
+      const fore = grp(am, sd * .01, -uL, .006);
+      L(fore, [[0, .006, 0, r0 * .8], [sd * .01, -fL * .6, .02, r0 * .6], [sd * .03, -fL * 1.15, .05, r0 * .4], [sd * .05, -fL * 1.45, .12, r0 * .22], [sd * .03, -fL * 1.5, .19, r0 * .1], [0, -fL * 1.38, .2, 0]], armM, 5);
+      const hand = grp(fore, sd * .03, -fL * 1.15, .05);
+      am.rotation.z = sd * (rz ?? (o.armOut || .3));
+      fore.userData.rx = fore.rotation.x = -.35; hand.userData.rx = hand.rotation.x = 0;
+      am.userData.fore = fore; fore.userData.hand = hand;
+      return am;
+    }
     L(am, [[0, .012, 0, r0], [sd * .01, -uL * .5, .004, r0 * .88], [sd * .006, -uL, 0, r0 * .76]], armM, blocky ? 4 : 6);
+    if (plate && q !== undefined && sc === 1) mesh(loft([{ y: -r0 * 1.3, rx: r0 * 1.55, rz: r0 * 1.45, jy: .004 }, { y: -r0 * .2, rx: r0 * 1.5, rz: r0 * 1.4 }, { y: r0 * .6, rx: r0 * 1.0, rz: r0 * .95 }, { y: r0 * .95, rx: 0, rz: 0 }], 7, rnd, .03), plate, am);   // a shoulder plate
     const fore = grp(am, sd * .006, -uL, 0);
     mesh(knob(r0 * .76, rnd, blocky ? 4 : 6), armM, fore);
     if (o.rolled) { const cf = mesh(knob(r0 * .98, rnd, 6), armM, fore); cf.scale.y = .8; }   // the sleeve rolled to the elbow
     if (look?.fem) { const pf = mesh(knob(r0 * 1.45, rnd, 7), armM, am); pf.position.y = -r0 * .3; }   // a puffed sleeve
     L(fore, [[0, .006, 0, r0 * .76], [0, -fL * .5, .005, r0 * .72], [0, -fL, 0, r0 * .66]], o.rolled ? face : armM, blocky ? 4 : 6);
     const hand = grp(fore, 0, -fL, 0);
-    L(hand, [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.claws || !o.sleeve ? armM : flesh, blocky ? 4 : 6);
+    L(hand, [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.claws || !o.sleeve ? (o.bareArms ? face : armM) : flesh, blocky ? 4 : 6);
     if (o.claws) for (const cx of [-.4, .4]) L(hand, [[cx * r0, -r0 * .55, .01, r0 * .3], [cx * r0 * 1.3, -r0 * .55 - .065, .035, 0]], feat("#2a241e", .2, { roughness: .35 }), 4);
     const out = Array.isArray(pose.out) ? pose.out[q] : pose.out;
     am.rotation.z = sd * (rz ?? (o.armOut || out || .14));
@@ -211,9 +237,13 @@ export function dweller(k, o, help) {
       parts.legs.push(lg);
     }
   }
-  if (o.snakeTail) L(inner, [[0, .12, 0, .1 * bw], [0, .07, -.12, .09 * bw], [.06, .05, -.3, .07 * bw], [-.04, .04, -.45, .04 * bw], [.02, .03, -.58, 0]], flesh, 7);
+  if (o.snakeTail) {   // a serpent's body from the waist: down to the floor, then a loop lying round behind (a marilith's, Geryon's)
+    const t = bw * 1.1;
+    L(inner, [[0, hipY + .03, 0, .1 * t], [0, .09, .03, .1 * t], [.05, .06, -.08, .095 * t], [.16, .055, -.2, .088 * t], [.15, .05, -.38, .078 * t], [0, .045, -.47, .066 * t],
+      [-.16, .04, -.38, .054 * t], [-.18, .035, -.2, .042 * t], [-.1, .03, -.08, .03 * t], [.02, .03, -.1, .018 * t], [.07, .04, -.16, 0]], flesh, 8);
+  }
   if (o.tail) { const tl = parts.tail = grp(inner, 0, hipY * .9 + .05, -d * .7); L(tl, [[0, 0, 0, .04 * bw], [0, -.05, -.13, .028 * bw], [.02, -.09, -.27, .012], [.05, -.08, -.34, 0]], flesh, 5); }
-  if (o.wings) parts.wings = help.wings(k, torso, w * .5, rel(.85), -d * .7, H * (o.wingK || .42), o.wingMat || mat(darkOf(o.wingCol || "#2a2420", .1), { side: THREE.DoubleSide }), o.wings === "feather");
+  if (o.wings) parts.wings = help.wings(k, torso, w * .5, rel(.85), -d * .7, H * (o.wingK || .42), o.wingMat || mat(darkOf(o.wingCol || "#2a2420", .1), { side: THREE.DoubleSide }), o.wings === "feather" ? true : o.wings === "insect" ? "insect" : false, o.wingStyle);
 
   if (o.float) parts.fall = "drop";
   parts.crumble = !o.ghost;   // at death it falls apart into shards (world3d)

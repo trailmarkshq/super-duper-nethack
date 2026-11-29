@@ -160,21 +160,28 @@ export function dressRole(k, c) {
       parts.stance = { lean: .05, drop: .015, roll: .7 };
       break;
     }
-    case "Valkyrie": {   // a full head of pale gold hair (the hood down), and braids over the shoulders, swinging
+    case "Valkyrie": {   // a fur-trimmed hood (gear.js) with pale gold braids coming out from under it, swinging
+      /* The face stays in the hood's dark like everyone's; what's lit is the hair: a strand at each temple
+         inside the fur, gathered into a braid that comes out under the ruff and hangs over the shoulder onto
+         the chest. A braid is plaited lobes leaning left and right in turn (the herringbone that says "braid"
+         even at a few pixels), tapering to a leather tie and a tuft. Under a helmet she has no hood, and the
+         braids come out under its rim instead. */
       const hair = mat("#c4ab72", { roughness: .55 }), tie = mat("#3a2a1c");
-      if (!g.helm) {
-        part(new THREE.SphereGeometry(hr * 1.09, 9, 6, 0, PI * 2, 0, PI * .56), hair, 0, hr * .04, -hr * .1, hd).rotation.x = -.4;
-        const back = part(Co(hr * .95, hr * 2.1, 8), hair, 0, -hr * .55, -hr * .45, hd); back.rotation.x = PI + .18;   // falling down the back
-        for (const sd of [-1, 1]) part(Sp(hr * .3, 6, 4), hair, sd * hr * .72, hr * .3, hr * .55, hd).scale.set(.8, 1.1, .7);   // swept back from the brow
-      }
+      const hooded = c.hoodUp;
       parts.braids = [];
       for (const sd of [-1, 1]) {
-        // the hair gathered over the ear and down into the braid, so the braid grows out of the hair, not the face
-        k.limb(hd, [sd * hr * .9, hr * .3, -hr * .02], [sd * hr * .78, -hr * .46, hr * .4], hr * .27, hr * .2, hair, 6);
-        const b = k.grp(hd, sd * hr * .76, -hr * .5, hr * .42); b.rotation.order = "XZY"; b.userData.rx = -.16; b.userData.rz = sd * .12;
-        for (let i = 0; i < 6; i++) part(Sp(hr * (.19 - i * .012), 5, 4), hair, 0, -i * hr * .3, 0, b).scale.set(1, 1.35, 1);
-        part(Cy(hr * .11, hr * .11, hr * .1, 5), tie, 0, -6 * hr * .3 + hr * .1, 0, b);
-        part(Co(hr * .12, hr * .32, 5), hair, 0, -6 * hr * .3 - hr * .08, 0, b).rotation.x = PI;
+        const from = hooded ? [sd * hr * .52, hr * .2, hr * .72] : [sd * hr * .9, hr * .3, -hr * .02];
+        const to = hooded ? [sd * hr * 1.0, -hr * .78, hr * .52] : [sd * hr * .78, -hr * .46, hr * .4];   // out under the fur at the jaw, over the shoulder
+        k.limb(hd, from, to, hr * .17, hr * .2, hair, 6);   // the hair drawn back from the brow, down past the cheek
+        const b = k.grp(hd, to[0], to[1] - hr * .05, to[2]); b.rotation.order = "XZY"; b.userData.rx = hooded ? -.22 : -.16; b.userData.rz = sd * (hooded ? .2 : .1);
+        const n = 8, step = hr * .24;
+        for (let i = 0; i < n; i++) {
+          const w = 1 - i / n * .45, alt = i % 2 ? 1 : -1;
+          const lobe = part(Sp(hr * .17 * w, 6, 4), hair, alt * hr * .045 * w, -i * step, 0, b);
+          lobe.scale.set(.78, 1.3, .8); lobe.rotation.z = alt * .5;
+        }
+        part(Cy(hr * .085, hr * .085, hr * .1, 6), tie, 0, -n * step + hr * .12, 0, b);
+        const tuft = part(Co(hr * .11, hr * .3, 5), hair, 0, -n * step - hr * .06, 0, b); tuft.rotation.x = PI;
         parts.braids.push(b);
       }
       parts.breath = true;

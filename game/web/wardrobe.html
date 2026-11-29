@@ -69,7 +69,7 @@ const SETS = {
 
 const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+renderer.toneMapping = THREE.NoToneMapping;   // as the game shows it: no tone curve, clipped at white (world3d post)
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
@@ -79,7 +79,7 @@ const PIX = 3, GAP = 1.15;
 
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); scene.add(lamp);
+const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = true; lamp.shadow.mapSize.set(1024, 1024); lamp.shadow.bias = -.003; lamp.shadow.normalBias = .02; scene.add(lamp);   // the game's bias (world3d): without it cloth striped with acne here only
 const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
 const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
 
@@ -117,7 +117,7 @@ function show(key) {
   lamp.position.set(0, 1.1, view.tz + .5);
 }
 const view = { span: 5, zoom: 1, tx: 0, tz: 0 };
-window.wardrobe = { view, show, lamp, SETS, MOTIONS, turn: (a) => { turn = a; } };   // turn(Math.PI / 2): see the strikes side on   // MOTIONS is live: tune a pose from the console
+window.wardrobe = { view, show, lamp, scene, get ents() { return ents; }, SETS, MOTIONS, turn: (a) => { turn = a; } };   // turn(Math.PI / 2): see the strikes side on   // MOTIONS is live: tune a pose from the console
 function placeCam() { const s = view.span * view.zoom; cam.position.set(view.tx, s * 1.1, view.tz + s * 1.3); cam.lookAt(view.tx, .3, view.tz - .2); }
 addEventListener("wheel", (ev) => { ev.preventDefault(); view.zoom = Math.min(1.6, Math.max(.12, view.zoom * Math.exp(ev.deltaY * .0015))); }, { passive: false });
 let drag = null;

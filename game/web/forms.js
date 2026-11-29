@@ -12,6 +12,23 @@ export function seeded(str) {
   return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
 
+/* Detail: the same chisel at any size. A body is built at one size and scaled up for its species, so a giant
+   built from the same seven sides and handful of rings as a hobbit got facets twice the size on screen: it
+   looked low-resolution, not big. While a big body is built (withDetail, from mkFigure), every piece gets
+   more sides and an extra ring between each pair, so its facets come out about the size of a small one's.
+   Four-sided pieces stay four-sided: those are made things (golems), and square is their look. */
+let DETAIL = 1;
+export function withDetail(d, fn) { const was = DETAIL; DETAIL = d > 1.05 ? d : 1; try { return fn(); } finally { DETAIL = was; } }
+const more = (sides) => (DETAIL > 1 && sides > 4 ? Math.round(sides * DETAIL) : sides);
+const finer = (list, mid) => {   // a midpoint between each pair, so the rings come as close as the sides do
+  if (DETAIL < 1.3 || list.length < 2) return list;
+  const out = [];
+  list.forEach((p, i) => { if (i) out.push(mid(list[i - 1], p)); out.push(p); });
+  return out;
+};
+const midRing = (a, b) => { const m = {}; for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) m[key] = ((a[key] || 0) + (b[key] || 0)) / 2; return m; };
+const midPt = (a, b) => a.map((v, i) => (v === undefined || b[i] === undefined ? v ?? b[i] : (v + b[i]) / 2));
+
 const geoOf = (pos, idx) => {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -20,6 +37,7 @@ const geoOf = (pos, idx) => {
 
 /* a solid lofted up through rings {y, x, z, rx, rz, jy}, bottom to top; arc [a0, a1] leaves it open */
 export function loft(rings, sides, rnd, jit, arc) {
+  sides = more(sides); rings = finer(rings, midRing);
   const pos = [], idx = [], open = !!arc, n = open ? sides + 1 : sides;
   for (const r of rings) for (let s = 0; s < n; s++) {
     const a = open ? arc[0] + (arc[1] - arc[0]) * s / sides : s / sides * PI * 2 + (r.rot || 0), j = 1 + (rnd() - .5) * jit * 2;
@@ -42,6 +60,7 @@ export function loft(rings, sides, rnd, jit, arc) {
 
 /* a bent, tapering, uneven limb along points [x, y, z, r], base to tip (r 0 makes a point) */
 export function lump(pts, sides, rnd, jit) {
+  sides = more(sides); pts = finer(pts, midPt);
   const V = (p) => new THREE.Vector3(p[0], p[1], p[2]);
   const P = pts.map(V), pos = [], idx = [];
   let u = null;
@@ -72,6 +91,7 @@ export function lump(pts, sides, rnd, jit) {
    body never twists), h the half-depth on the side the path turns away from (up, for a body lying along z;
    forward, for a neck rising), hb the other side (a deep chest, a hanging belly). w 0 makes a point. */
 export function tube(pts, sides, rnd, jit) {
+  sides = more(sides); pts = finer(pts, midPt);
   const P = pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])), pos = [], idx = [], X = new THREE.Vector3(1, 0, 0);
   P.forEach((p, i) => {
     const t = (i === 0 ? P[1].clone().sub(P[0]) : i === P.length - 1 ? p.clone().sub(P[i - 1]) : P[i + 1].clone().sub(P[i - 1])).normalize();

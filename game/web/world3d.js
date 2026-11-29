@@ -306,8 +306,8 @@ export class World3D {
     renderer.setClearColor(new THREE.Color(0.0016, 0.0016, 0.0024), 1);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // the post pass grades and gamma-encodes itself (r128's default)
     const halfOK = renderer.extensions.has("EXT_color_buffer_float");
-    const makeRT = (w, h, depth) => {
-      const t = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat, type: halfOK ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: !!depth });
+    const makeRT = (w, h, depth, samples = 0) => {
+      const t = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat, type: halfOK ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: !!depth, samples });
       if (depth) { t.depthTexture = new THREE.DepthTexture(w, h); t.depthTexture.type = THREE.UnsignedIntType; }
       return t;
     };
@@ -533,6 +533,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.camTarget = new THREE.Vector3(W / 2, 0, H / 2);
     this.camLook = new THREE.Vector3(); this.tmpV = new THREE.Vector3();
     this.fpCam = new THREE.PerspectiveCamera(); this.fpV = new THREE.Vector3();
+    this.aaMode = "msaa";   // how "smooth edges" smooths them (resize): "msaa", or "2x" for the old way
     this.camYaw = 0; this.zoom = 1; this.tension = 0;
     this.lampLevel = 0; this.lastT = now(); this.lastGrain = 0; this.lastMoveT = 0;
 
@@ -2290,11 +2291,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const rt = this.rt, aoRT = this.aoRT;
     this.postMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) },
-        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 } },
+        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
         uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3]; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
-        uniform sampler2D tPre; uniform float uStage,uHaze,uPhR,uPhZ,uFar; uniform int uSteps; uniform vec4 uPh; uniform vec3 uPhC;   // photo mode: in two stages (its lens comes between), air to catch the light, and its light
+        uniform sampler2D tPre,tFogLo; uniform float uStage,uHaze,uPhR,uPhZ,uFar,uFogPass,uFogLo; uniform int uSteps; uniform vec4 uPh; uniform vec3 uPhC;   // photo mode: in two stages (its lens comes between), air to catch the light, and its light
         uniform sampler2D tScene,tAO; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu; uniform vec3 uFlash; varying vec2 vUv;
         float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
@@ -2338,50 +2339,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           float n=vn3(p*vec3(1.7,1.3,1.7)+vec3(0.0,-uTime*0.3,uTime*0.1));
           return ar.b*4.2*exp(-max(p.y,0.0)/(0.2+1.0*ar.b))*(0.35+1.3*n)*(1.0-0.88*f.r);
         }
-        void main(){
-          vec2 px=floor(vUv*uRes);
-          vec3 c;
-          if(uStage>1.5) c=texture2D(tPre,(px+0.5)/uRes).rgb; else {
-          if(uSS>0.5){ // the scene was drawn at 2x: each big pixel is the average of its four, so edges get an in-between shade
-            vec2 r2=uRes*2.0, b=px*2.0+0.5;
-            c=0.25*(texture2D(tScene,b/r2).rgb+texture2D(tScene,(b+vec2(1.0,0.0))/r2).rgb+texture2D(tScene,(b+vec2(0.0,1.0))/r2).rgb+texture2D(tScene,(b+vec2(1.0,1.0))/r2).rgb);
-          } else c=texture2D(tScene,(px+0.5)/uRes).rgb;
-          float fogA=0.0; vec3 fogL=vec3(0.0);
-          if(uAO>0.5){
-            float zc=texture2D(tAO,(px+0.5)/uRes).g, s=0.0, ws=0.0;
-            for(int j=0;j<4;j++) for(int i=0;i<4;i++){
-              vec4 t=texture2D(tAO,(px+vec2(float(i)-2.0,float(j)-2.0)+0.5)/uRes);
-              float w=exp(-abs(t.g-zc)*3.0); s+=t.r*w; ws+=w;
-            }
-            c*=s/max(ws,1e-4);
-          }
-          float cauK=0.0, fogT=1.0; vec3 cauC=vec3(0.0);
-          {
-            /* caustics: where there's water (airTex A, from what the hero knows), the light off its ripples crawls
-               over the water, the floor and the walls round it. Only where light reaches it (the lamp, a lit room in
-               sight, the hero's own faint light), slow, and it brightens what's there rather than adding a colour. */
-            float dz=texture2D(tDepth,(px+0.5)/uRes).x;
-            if(dz<0.99999){
-              vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,dz*2.0-1.0,1.0); v/=v.w;
-              vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz;
-              float wet=texture2D(tAir,P.xz/uGrid).a;
-              if(wet>0.01 && P.y<1.6){
-                vec4 vv=texture2D(tVis,P.xz/uGrid);
-                float lk=uLampK*pow(clamp(1.0-length(P-uLamp)/uReach,0.0,1.0),1.5), nk=uNightK*pow(clamp(1.0-length(P-uNight)/3.2,0.0,1.0),1.5);
-                float L=clamp(lk*1.3+vv.a*vv.r*0.8+nk*0.6,0.0,1.2)*smoothstep(0.3,0.7,max(vv.r,lk));
-                if(L>0.01){
-                  vec2 q=(P.xz+vec2(0.0,P.y*0.8))*0.42;   // up a wall, the pattern climbs it
-                  float ca=caus(q,uTime*0.22)*0.7+caus(q*1.7+3.1,uTime*0.17)*0.45;
-                  cauK=ca*wet*L*mix(1.4,0.8,smoothstep(0.05,0.4,P.y)); cauC=c;   // added after the fog, which would bury it
-                }
-              }
-            }
-          }
-          if(uIn.z>0.001){   // swallowed: what's outside goes dark, from the hero's feet outward
-            float dz=texture2D(tDepth,(px+0.5)/uRes).x; vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,min(dz,0.99999)*2.0-1.0,1.0); v/=v.w;
-            vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz; c*=1.0-uIn.z*smoothstep(0.3,0.75,length(P.xz-uIn.xy));
-          }
-          if(uFog>0.5){
+        /* the fog for one pixel at px (of uRes): what it adds (rgb) and how much of what's behind still shows (a) */
+        vec4 fogAt(vec2 px){
             /* fog as a volume: the ray from the eye to what this pixel shows is marched through a low layer
                of drifting 3D noise. Each step absorbs what's behind it and adds the light that's there:
                the lamp's warmth (so the lantern has a halo in the air) and, in a lit room in sight, a cool
@@ -2443,9 +2402,61 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 p+=dn*ds;
               }
               acc*=1.0-0.8*pk_; T=mix(T,1.0,0.8*pk_);
-              c=c*max(T,0.38)+acc;   // never thicker than this: what's under it stays readable
-              fogT=max(T,0.38);
+              return vec4(acc,T);
             }
+            return vec4(0.0,0.0,0.0,1.0);
+        }
+        void main(){
+          if(uFogPass>0.5){ gl_FragColor=uFog>0.5?fogAt(floor(vUv*uRes)):vec4(0.0,0.0,0.0,1.0); return; }   // the fog alone, at the game's own grain
+          vec2 px=floor(vUv*uRes);
+          vec3 c;
+          if(uStage>1.5) c=texture2D(tPre,(px+0.5)/uRes).rgb; else {
+          if(uSS>0.5){ // the scene was drawn at 2x: each big pixel is the average of its four, so edges get an in-between shade
+            vec2 r2=uRes*2.0, b=px*2.0+0.5;
+            c=0.25*(texture2D(tScene,b/r2).rgb+texture2D(tScene,(b+vec2(1.0,0.0))/r2).rgb+texture2D(tScene,(b+vec2(0.0,1.0))/r2).rgb+texture2D(tScene,(b+vec2(1.0,1.0))/r2).rgb);
+          } else c=texture2D(tScene,(px+0.5)/uRes).rgb;
+          float fogA=0.0; vec3 fogL=vec3(0.0);
+          if(uAO>0.5){
+            float zc=texture2D(tAO,(px+0.5)/uRes).g, s=0.0, ws=0.0;
+            for(int j=0;j<4;j++) for(int i=0;i<4;i++){
+              vec4 t=texture2D(tAO,(px+vec2(float(i)-2.0,float(j)-2.0)+0.5)/uRes);
+              float w=exp(-abs(t.g-zc)*3.0); s+=t.r*w; ws+=w;
+            }
+            c*=s/max(ws,1e-4);
+          }
+          float cauK=0.0, fogT=1.0; vec3 cauC=vec3(0.0);
+          {
+            /* caustics: where there's water (airTex A, from what the hero knows), the light off its ripples crawls
+               over the water, the floor and the walls round it. Only where light reaches it (the lamp, a lit room in
+               sight, the hero's own faint light), slow, and it brightens what's there rather than adding a colour. */
+            float dz=texture2D(tDepth,(px+0.5)/uRes).x;
+            if(dz<0.99999){
+              vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,dz*2.0-1.0,1.0); v/=v.w;
+              vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz;
+              float wet=texture2D(tAir,P.xz/uGrid).a;
+              if(wet>0.01 && P.y<1.6){
+                vec4 vv=texture2D(tVis,P.xz/uGrid);
+                float lk=uLampK*pow(clamp(1.0-length(P-uLamp)/uReach,0.0,1.0),1.5), nk=uNightK*pow(clamp(1.0-length(P-uNight)/3.2,0.0,1.0),1.5);
+                float L=clamp(lk*1.3+vv.a*vv.r*0.8+nk*0.6,0.0,1.2)*smoothstep(0.3,0.7,max(vv.r,lk));
+                if(L>0.01){
+                  vec2 q=(P.xz+vec2(0.0,P.y*0.8))*0.42;   // up a wall, the pattern climbs it
+                  float ca=caus(q,uTime*0.22)*0.7+caus(q*1.7+3.1,uTime*0.17)*0.45;
+                  cauK=ca*wet*L*mix(1.4,0.8,smoothstep(0.05,0.4,P.y)); cauC=c;   // added after the fog, which would bury it
+                }
+              }
+            }
+          }
+          if(uIn.z>0.001){   // swallowed: what's outside goes dark, from the hero's feet outward
+            float dz=texture2D(tDepth,(px+0.5)/uRes).x; vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,min(dz,0.99999)*2.0-1.0,1.0); v/=v.w;
+            vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz; c*=1.0-uIn.z*smoothstep(0.3,0.75,length(P.xz-uIn.xy));
+          }
+          if(uFog>0.5){
+            /* far out, where the pixels are finer than the game's own, the fog was marched at the game's own grain
+               (fogPass, draw) and is only looked up here: it's soft, and marching it for every fine pixel cost most
+               of the frame */
+            vec4 F_=uFogLo>0.5?texture2D(tFogLo,vUv):fogAt(px);
+            c=c*max(F_.a,0.38)+F_.rgb;   // never thicker than this: what's under it stays readable
+            fogT=max(F_.a,0.38);
           }
           c+=cauC*cauK*3.5*mix(1.0,fogT,0.4);
           if(uHal>0.001){
@@ -5918,7 +5929,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const r = this.heroRing; r.visible = ovS > .03;
       if (r.visible) { const k = (t * .7) % 1; r.position.set(P.dx, .03, P.dz); r.scale.setScalar(.7 + 1.9 * k); r.material.opacity = ovS * (look.mark === "letter" ? .4 : .75) * (1 - k); }
     }
-    // far out, the pixels get finer so the whole map stays readable (in two steps; not all the way in a big window)
+    /* far out, the pixels get finer so the whole map stays readable (in two steps; not all the way in a big
+       window). Coarser looked blurry; what made it dear was the fog, now marched at the game's own grain (draw) */
     const px2 = Math.max(1, Math.round(look.px / 2));
     let pxEff = ovS > .2 ? (innerWidth * this.frameH < 1.8e6 ? 1 : px2) : ovS > .06 ? px2 : look.px;
     if (this.rec && pxEff !== look.px && !this.recFits(pxEff)) pxEff = look.px;   // recording: only whole screen pixels
@@ -5998,7 +6010,20 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     pm.uInvProj.value.copy(cam.projectionMatrixInverse); pm.uCamWorld.value.copy(cam.matrixWorld); pm.uCamPos.value.copy(cam.position);
     pm.uLamp.value.copy(this.lampLight.position); pm.uLampK.value = this.lampLevel * fl; pm.uReach.value = reach;
     pm.uNight.value.copy(this.nightLight.position); pm.uNightK.value = this.nightLight.intensity / 3.1;
+    pm.uFogLo.value = 0;
     if (ph) { ph.develop(); return; }   // photo mode: through its own lens, film and paper
+    /* far out the pixels are finer than the game's own (look.px), and the fog's march, done for every one of them,
+       was most of the frame. So it's marched once per pixel of the game's own size, into a small picture of its
+       own, and the post pass looks it up there (smoothly: fog is soft). Close in it's marched where it's used */
+    const pxNow = this.pxEff || this.look.px;
+    if (pm.uFog.value > .5 && pxNow < this.look.px && !this.fogFull) {
+      const k = pxNow / this.look.px, fw = Math.max(16, Math.ceil(this.rtW * k)), fh = Math.max(12, Math.ceil(this.rtH * k));
+      if (!this.fogLoRT) this.fogLoRT = new THREE.WebGLRenderTarget(fw, fh, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: renderer.extensions.has("EXT_color_buffer_float") ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false });
+      else if (this.fogLoRT.width !== fw || this.fogLoRT.height !== fh) this.fogLoRT.setSize(fw, fh);
+      pm.uFogPass.value = 1; pm.uRes.value.set(fw, fh);
+      renderer.setRenderTarget(this.fogLoRT); renderer.render(this.postScene, this.postCam);
+      pm.uFogPass.value = 0; pm.uRes.value.set(this.rtW, this.rtH); pm.tFogLo.value = this.fogLoRT.texture; pm.uFogLo.value = 1;
+    }
     renderer.setRenderTarget(this.postRT); renderer.render(this.postScene, this.postCam);
     renderer.setRenderTarget(null); renderer.render(this.upScene, this.postCam);
     renderer.autoClear = false; renderer.render(this.dustScene, cam); renderer.autoClear = true;
@@ -6024,8 +6049,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.renderer.setSize(w, h, false);
     this.rtW = Math.max(64, Math.ceil(fw / px)); this.rtH = Math.max(48, Math.ceil(fh / px));
     this.rt.dispose(); if (this.rt.depthTexture) this.rt.depthTexture.dispose();
-    const ss = (ph ? ph.s.ss : this.look.ss) ? 2 : 1;   // "smooth edges": the scene is drawn at twice the resolution and averaged down
-    this.rt = this.makeRT(this.rtW * ss, this.rtH * ss, true); this.aoRT.setSize(this.rtW, this.rtH);
+    /* "smooth edges": the scene drawn once with four coverage samples per pixel (multisampling): the edges of
+       things get their in-between shade but each pixel is shaded once, so it costs little. The old way ("2x",
+       and still photo mode's) drew everything at twice the resolution and averaged it down: four times the
+       shading, and four times the see-through pass that water and glass need (2026-11-29: about 45% more per
+       frame beside a fountain, multisampling about 8%) */
+    const smooth = ph ? ph.s.ss : this.look.ss, msaa = smooth && !ph && this.aaMode === "msaa", ss = smooth && !msaa ? 2 : 1;
+    this.rt = this.makeRT(this.rtW * ss, this.rtH * ss, true, msaa ? 4 : 0); this.aoRT.setSize(this.rtW, this.rtH);
     this.postRT.setSize(this.rtW, this.rtH);
     this.upMat.uniforms.uRes.value.set(this.rtW, this.rtH); this.upMat.uniforms.uScale.value.set(w / this.rtW, h / this.rtH);
     const pu = this.postMat.uniforms; pu.uSS.value = ss - 1;

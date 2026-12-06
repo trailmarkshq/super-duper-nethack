@@ -1,0 +1,504 @@
+diff --git a/include/extern.h b/include/extern.h
+index a3b8deb9e..e4c07b822 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4056,6 +4056,7 @@ extern void free_nhuuid(void);
+ #define RH_EV_WAND 12     /* a wand zapped, or its unseen beam's effect seen (patch 0022) */
+ #define RH_EV_BREAK 13    /* a potion's bottle breaks (patch 0028) */
+ #define RH_EV_TELE 14     /* someone teleports, on the level or off it (patch 0037) */
++#define RH_EV_SHIELD 15   /* NetHack's shield effect: someone resists (patch 0039) */
+ #define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
+ #define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
+ #define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+@@ -4084,6 +4085,12 @@ extern void sdnethack_tele(struct monst *, coordxy, coordxy, int, boolean);
+ #define SDNETHACK_TELE_SEEN(m) sdnethack_tele_seen(m)
+ #define SDNETHACK_TELE(m, x, y, s, g) sdnethack_tele((m), (x), (y), (s), (g))
+ extern void sdnethack_step(struct monst *, coordxy, coordxy);
++/* what a shield effect is against (patch 0039): 0 magic, 1 + ZT_* (magic missile,
++   fire, cold, sleep, death, lightning, poison gas, acid), 9 a reflection */
++extern int sdnethack_shield_kind;
++extern void sdnethack_shield(coordxy, coordxy, int);
++#define SDNETHACK_SHIELD_KIND(k) (sdnethack_shield_kind = (k))
++#define SDNETHACK_SHIELD(x, y, k) sdnethack_shield((x), (y), (k))
+ #define SDNETHACK_STEP(m, x, y) sdnethack_step((m), (x), (y))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+@@ -4098,6 +4105,8 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_TELE_SEEN(m) 0
+ #define SDNETHACK_TELE(m, x, y, s, g) do { } while (0)
+ #define SDNETHACK_STEP(m, x, y) do { } while (0)
++#define SDNETHACK_SHIELD_KIND(k) ((void) 0)
++#define SDNETHACK_SHIELD(x, y, k) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+ #define SDNETHACK_WAND(z, m, x, y, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+diff --git a/src/display.c b/src/display.c
+index aabc024d1..da3a24687 100644
+--- a/src/display.c
++++ b/src/display.c
+@@ -1112,10 +1112,18 @@ void
+ shieldeff(coordxy x, coordxy y)
+ {
+     int i;
++#ifdef __EMSCRIPTEN__
++    int rh_kind = sdnethack_shield_kind; /* sdnethack 0039: what it's against */
++
++    sdnethack_shield_kind = 0;
++#endif
+ 
+     if (!flags.sparkle)
+         return;
+     if (cansee(x, y)) { /* Don't see anything if can't see the location */
++#ifdef __EMSCRIPTEN__
++        SDNETHACK_SHIELD(x, y, rh_kind);
++#endif
+         for (i = 0; i < SHIELD_COUNT; i++) {
+             show_glyph(x, y, cmap_to_glyph(shield_static[i]));
+             flush_screen(1); /* make sure the glyph shows up */
+diff --git a/src/mcastu.c b/src/mcastu.c
+index 04952e9c5..e2fd0522b 100644
+--- a/src/mcastu.c
++++ b/src/mcastu.c
+@@ -260,7 +260,7 @@ castmu(
+     case AD_FIRE:
+         pline("You're enveloped in flames.");
+         if (Fire_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+             pline("But you resist the effects.");
+             monstseesu(M_SEEN_FIRE);
+             dmg = 0;
+@@ -274,7 +274,7 @@ castmu(
+     case AD_COLD:
+         pline("You're covered in frost.");
+         if (Cold_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(3), shieldeff(u.ux, u.uy); /* 0039 */
+             pline("But you resist the effects.");
+             monstseesu(M_SEEN_COLD);
+             dmg = 0;
+@@ -289,7 +289,7 @@ castmu(
+     case AD_MAGM:
+         You("are hit by a shower of missiles!");
+         if (Antimagic) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(1), shieldeff(u.ux, u.uy); /* 0039 */
+             pline_The("missiles bounce off!");
+             monstseesu(M_SEEN_MAGR);
+             dmg = 0;
+@@ -407,7 +407,7 @@ mcast_death_touch(struct monst *mtmp)
+         monstunseesu(M_SEEN_MAGR);
+     } else {
+         if (Antimagic) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(5), shieldeff(u.ux, u.uy); /* 0039 */
+             monstseesu(M_SEEN_MAGR);
+         }
+         pline("Lucky for you, it didn't work!");
+@@ -551,7 +551,7 @@ mcast_fire_pillar(struct monst *mtmp, int dmg)
+     pline("A pillar of fire strikes all around you!");
+     orig_dmg = dmg = d(8, 6);
+     if (Fire_resistance) {
+-        shieldeff(u.ux, u.uy);
++        SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+         monstseesu(M_SEEN_FIRE);
+         dmg = 0;
+     } else {
+@@ -580,7 +580,7 @@ mcast_lightning(struct monst *mtmp, int dmg)
+     reflects = ureflects("It bounces off your %s%s.", "");
+     orig_dmg = dmg = d(8, 6);
+     if (reflects || Shock_resistance) {
+-        shieldeff(u.ux, u.uy);
++        SDNETHACK_SHIELD_KIND(6), shieldeff(u.ux, u.uy); /* 0039 */
+         dmg = 0;
+         if (reflects) {
+             monstseesu(M_SEEN_REFL);
+diff --git a/src/mhitm.c b/src/mhitm.c
+index 1b1396a20..3b6c564a1 100644
+--- a/src/mhitm.c
++++ b/src/mhitm.c
+@@ -1236,7 +1236,7 @@ sleep_monst(struct monst *mon, int amt, int how)
+ 
+     if (resists_sleep(mon) || defended(mon, AD_SLEE)
+         || (how >= 0 && resist(mon, (char) how, 0, NOTELL))) {
+-        shieldeff(mon->mx, mon->my);
++        SDNETHACK_SHIELD_KIND(4), shieldeff(mon->mx, mon->my); /* 0039 */
+     } else if (mon->mcanmove) {
+         finish_meating(mon); /* terminate any meal-in-progress */
+         amt += (int) mon->mfrozen;
+diff --git a/src/mhitu.c b/src/mhitu.c
+index e90502071..ad2361f9a 100644
+--- a/src/mhitu.c
++++ b/src/mhitu.c
+@@ -1492,7 +1492,7 @@ gulpmu(struct monst *mtmp, struct attack *mattk)
+         if (!mtmp->mcan && rn2(2)) {
+             pline_The("air around you crackles with electricity.");
+             if (Shock_resistance) {
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(6), shieldeff(u.ux, u.uy); /* 0039 */
+                 You("seem unhurt.");
+                 monstseesu(M_SEEN_ELEC);
+                 ugolemeffects(AD_ELEC, tmp);
+@@ -1506,7 +1506,7 @@ gulpmu(struct monst *mtmp, struct attack *mattk)
+     case AD_COLD:
+         if (!mtmp->mcan && rn2(2)) {
+             if (Cold_resistance) {
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(3), shieldeff(u.ux, u.uy); /* 0039 */
+                 You_feel("mildly chilly.");
+                 monstseesu(M_SEEN_COLD);
+                 ugolemeffects(AD_COLD, tmp);
+@@ -1521,7 +1521,7 @@ gulpmu(struct monst *mtmp, struct attack *mattk)
+     case AD_FIRE:
+         if (!mtmp->mcan && rn2(2)) {
+             if (Fire_resistance) {
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+                 You_feel("mildly hot.");
+                 monstseesu(M_SEEN_FIRE);
+                 ugolemeffects(AD_FIRE, tmp);
+@@ -1839,7 +1839,7 @@ gazemu(struct monst *mtmp, struct attack *mattk)
+                           Monnam(mtmp));
+                 stop_occupation();
+                 if (Fire_resistance) {
+-                    shieldeff(u.ux, u.uy);
++                    SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+                     pline_The("fire doesn't feel hot!");
+                     monstseesu(M_SEEN_FIRE);
+                     ugolemeffects(AD_FIRE, d(12, 6));
+@@ -2567,7 +2567,7 @@ passiveum(
+             return M_ATTK_HIT;
+         case AD_COLD: /* Brown mold or blue jelly */
+             if (resists_cold(mtmp)) {
+-                shieldeff(mtmp->mx, mtmp->my);
++                SDNETHACK_SHIELD_KIND(3), shieldeff(mtmp->mx, mtmp->my); /* 0039 */
+                 pline_mon(mtmp, "%s is mildly chilly.", Monnam(mtmp));
+                 golemeffects(mtmp, AD_COLD, tmp);
+                 tmp = 0;
+@@ -2590,7 +2590,7 @@ passiveum(
+             break;
+         case AD_FIRE: /* Red mold */
+             if (resists_fire(mtmp)) {
+-                shieldeff(mtmp->mx, mtmp->my);
++                SDNETHACK_SHIELD_KIND(2), shieldeff(mtmp->mx, mtmp->my); /* 0039 */
+                 pline_mon(mtmp, "%s is mildly warm.", Monnam(mtmp));
+                 golemeffects(mtmp, AD_FIRE, tmp);
+                 tmp = 0;
+@@ -2600,7 +2600,7 @@ passiveum(
+             break;
+         case AD_ELEC:
+             if (resists_elec(mtmp)) {
+-                shieldeff(mtmp->mx, mtmp->my);
++                SDNETHACK_SHIELD_KIND(6), shieldeff(mtmp->mx, mtmp->my); /* 0039 */
+                 pline_mon(mtmp, "%s is slightly tingled.", Monnam(mtmp));
+                 golemeffects(mtmp, AD_ELEC, tmp);
+                 tmp = 0;
+diff --git a/src/trap.c b/src/trap.c
+index 6d41efde7..ec61b98c9 100644
+--- a/src/trap.c
++++ b/src/trap.c
+@@ -1756,7 +1756,7 @@ trapeffect_fire_trap(
+         }
+         if (resists_fire(mtmp)) {
+             if (in_sight) {
+-                shieldeff(mtmp->mx, mtmp->my);
++                SDNETHACK_SHIELD_KIND(2), shieldeff(mtmp->mx, mtmp->my); /* 0039 */
+                 pline("%s is uninjured.", Monnam(mtmp));
+             }
+         } else {
+@@ -4256,7 +4256,7 @@ dofiretrap(
+     pline("A %s %s from %s!", tower_of_flame, box ? "bursts" : "erupts",
+           the(box ? xname(box) : surface(u.ux, u.uy)));
+     if (Fire_resistance) {
+-        shieldeff(u.ux, u.uy);
++        SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+         monstseesu(M_SEEN_FIRE);
+         num = rn2(2);
+     } else if (Upolyd) {
+@@ -6447,7 +6447,7 @@ chest_trap(
+ 
+             You("are jolted by a surge of electricity!");
+             if (Shock_resistance) {
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(6), shieldeff(u.ux, u.uy); /* 0039 */
+                 You("don't seem to be affected.");
+                 monstseesu(M_SEEN_ELEC);
+                 dmg = 0;
+diff --git a/src/uhitm.c b/src/uhitm.c
+index 42a21d441..82f7867b4 100644
+--- a/src/uhitm.c
++++ b/src/uhitm.c
+@@ -2559,7 +2559,7 @@ mhitm_ad_fire(
+             if (!Blind)
+                 pline_The("fire doesn't heat %s!", mon_nam(mdef));
+             golemeffects(mdef, AD_FIRE, mhm->damage);
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(2), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             mhm->damage = 0;
+         }
+         mhm->damage += destroy_items(mdef, AD_FIRE, orig_dmg);
+@@ -2619,7 +2619,7 @@ mhitm_ad_fire(
+         if (resists_fire(mdef) || defended(mdef, AD_FIRE)) {
+             if (gv.vis && canseemon(mdef))
+                 pline_The("fire doesn't seem to burn %s!", mon_nam(mdef));
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(2), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             golemeffects(mdef, AD_FIRE, mhm->damage);
+             mhm->damage = 0;
+         }
+@@ -2644,7 +2644,7 @@ mhitm_ad_cold(
+         if (!Blind)
+             pline("%s is covered in frost!", Monnam(mdef));
+         if (resists_cold(mdef) || defended(mdef, AD_COLD)) {
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(3), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             if (!Blind)
+                 pline_The("frost doesn't chill %s!", mon_nam(mdef));
+             golemeffects(mdef, AD_COLD, mhm->damage);
+@@ -2678,7 +2678,7 @@ mhitm_ad_cold(
+         if (resists_cold(mdef) || defended(mdef, AD_COLD)) {
+             if (gv.vis && canseemon(mdef))
+                 pline_The("frost doesn't seem to chill %s!", mon_nam(mdef));
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(3), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             golemeffects(mdef, AD_COLD, mhm->damage);
+             mhm->damage = 0;
+         }
+@@ -2705,7 +2705,7 @@ mhitm_ad_elec(
+             if (!Blind)
+                 pline_The("zap doesn't shock %s!", mon_nam(mdef));
+             golemeffects(mdef, AD_ELEC, mhm->damage);
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(6), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             mhm->damage = 0;
+         }
+         mhm->damage += destroy_items(mdef, AD_ELEC, orig_dmg);
+@@ -2736,7 +2736,7 @@ mhitm_ad_elec(
+         if (resists_elec(mdef) || defended(mdef, AD_ELEC)) {
+             if (gv.vis && canseemon(mdef))
+                 pline_The("zap doesn't shock %s!", mon_nam(mdef));
+-            shieldeff(mdef->mx, mdef->my);
++            SDNETHACK_SHIELD_KIND(6), shieldeff(mdef->mx, mdef->my); /* 0039 */
+             golemeffects(mdef, AD_ELEC, mhm->damage);
+             mhm->damage = 0;
+         }
+@@ -3882,7 +3882,7 @@ mhitm_ad_deth(
+         case 1:
+         case 0:
+             if (Antimagic)
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(5), shieldeff(u.ux, u.uy); /* 0039 */
+             pline("Lucky for you, it didn't work!");
+             mhm->damage = 0;
+             return;
+@@ -5990,7 +5990,7 @@ passive(
+     case AD_MAGM:
+         /* wrath of gods for attacking Oracle */
+         if (Antimagic) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(1), shieldeff(u.ux, u.uy); /* 0039 */
+             monstseesu(M_SEEN_MAGR);
+             pline("A hail of magic missiles narrowly misses you!");
+         } else {
+@@ -6076,7 +6076,7 @@ passive(
+         case AD_COLD: /* brown mold or blue jelly */
+             if (monnear(mon, u.ux, u.uy)) {
+                 if (Cold_resistance) {
+-                    shieldeff(u.ux, u.uy);
++                    SDNETHACK_SHIELD_KIND(3), shieldeff(u.ux, u.uy); /* 0039 */
+                     You_feel("a mild chill.");
+                     monstseesu(M_SEEN_COLD);
+                     ugolemeffects(AD_COLD, tmp);
+@@ -6099,7 +6099,7 @@ passive(
+         case AD_FIRE:
+             if (monnear(mon, u.ux, u.uy)) {
+                 if (Fire_resistance) {
+-                    shieldeff(u.ux, u.uy);
++                    SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+                     You_feel("mildly warm.");
+                     monstseesu(M_SEEN_FIRE);
+                     ugolemeffects(AD_FIRE, tmp);
+@@ -6112,7 +6112,7 @@ passive(
+             break;
+         case AD_ELEC:
+             if (Shock_resistance) {
+-                shieldeff(u.ux, u.uy);
++                SDNETHACK_SHIELD_KIND(6), shieldeff(u.ux, u.uy); /* 0039 */
+                 You_feel("a mild tingle.");
+                 monstseesu(M_SEEN_ELEC);
+                 ugolemeffects(AD_ELEC, tmp);
+diff --git a/src/zap.c b/src/zap.c
+index 01cea7128..a96636672 100644
+--- a/src/zap.c
++++ b/src/zap.c
+@@ -2749,7 +2749,7 @@ zapyourself(struct obj *obj, boolean ordinary)
+             exercise(A_CON, FALSE);
+             monstunseesu(M_SEEN_ELEC);
+         } else {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(6), shieldeff(u.ux, u.uy); /* 0039 */
+             You("zap yourself, but seem unharmed.");
+             monstseesu(M_SEEN_ELEC);
+             ugolemeffects(AD_ELEC, orig_dmg);
+@@ -2767,7 +2767,7 @@ zapyourself(struct obj *obj, boolean ordinary)
+         learn_it = TRUE;
+         orig_dmg = d(12, 6);
+         if (Fire_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(2), shieldeff(u.ux, u.uy); /* 0039 */
+             You_feel("rather warm.");
+             monstseesu(M_SEEN_FIRE);
+             ugolemeffects(AD_FIRE, orig_dmg);
+@@ -2788,7 +2788,7 @@ zapyourself(struct obj *obj, boolean ordinary)
+         learn_it = TRUE;
+         orig_dmg = d(12, 6);
+         if (Cold_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(3), shieldeff(u.ux, u.uy); /* 0039 */
+             You_feel("a little chill.");
+             monstseesu(M_SEEN_COLD);
+             ugolemeffects(AD_COLD, orig_dmg);
+@@ -2804,7 +2804,7 @@ zapyourself(struct obj *obj, boolean ordinary)
+     case SPE_MAGIC_MISSILE:
+         learn_it = TRUE;
+         if (Antimagic) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(1), shieldeff(u.ux, u.uy); /* 0039 */
+             pline_The("missiles bounce!");
+             monstseesu(M_SEEN_MAGR);
+         } else {
+@@ -2865,7 +2865,7 @@ zapyourself(struct obj *obj, boolean ordinary)
+     case SPE_SLEEP:
+         learn_it = TRUE;
+         if (Sleep_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(4), shieldeff(u.ux, u.uy); /* 0039 */
+             You("don't feel sleepy!");
+             monstseesu(M_SEEN_SLEEP);
+         } else {
+@@ -4400,7 +4400,7 @@ zhitm(
+         break;
+     }
+     if (sho_shieldeff)
+-        shieldeff(mon->mx, mon->my);
++        SDNETHACK_SHIELD_KIND(damgtype + 1), shieldeff(mon->mx, mon->my); /* 0039 */
+     if (is_hero_spell(type) && (Role_if(PM_KNIGHT) && u.uhave.questart))
+         tmp *= 2;
+     if (tmp > 0 && type >= 0
+@@ -4427,7 +4427,7 @@ zhitu(
+     switch (abstyp % 10) {
+     case ZT_MAGIC_MISSILE:
+         if (Antimagic) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             pline_The("missiles bounce off!");
+             monstseesu(M_SEEN_MAGR);
+         } else {
+@@ -4439,7 +4439,7 @@ zhitu(
+     case ZT_FIRE:
+         orig_dam = d(nd, 6);
+         if (Fire_resistance) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             You("don't feel hot!");
+             monstseesu(M_SEEN_FIRE);
+             ugolemeffects(AD_FIRE, orig_dam);
+@@ -4458,7 +4458,7 @@ zhitu(
+     case ZT_COLD:
+         orig_dam = d(nd, 6);
+         if (Cold_resistance) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             You("don't feel cold.");
+             monstseesu(M_SEEN_COLD);
+             ugolemeffects(AD_COLD, orig_dam);
+@@ -4471,7 +4471,7 @@ zhitu(
+         break;
+     case ZT_SLEEP:
+         if (Sleep_resistance) {
+-            shieldeff(u.ux, u.uy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(u.ux, u.uy); /* 0039 */
+             You("don't feel sleepy.");
+             monstseesu(M_SEEN_SLEEP);
+         } else {
+@@ -4509,11 +4509,11 @@ zhitu(
+             if (uarmu)
+                 (void) disintegrate_arm(uarmu);
+         } else if (nonliving(gy.youmonst.data) || is_demon(gy.youmonst.data)) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             You("seem unaffected.");
+             break;
+         } else if (Antimagic) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             monstseesu(M_SEEN_MAGR);
+             You("aren't affected.");
+             break;
+@@ -4528,7 +4528,7 @@ zhitu(
+     case ZT_LIGHTNING:
+         orig_dam = d(nd, 6);
+         if (Shock_resistance) {
+-            shieldeff(sx, sy);
++            SDNETHACK_SHIELD_KIND(abstyp % 10 + 1), shieldeff(sx, sy); /* 0039 */
+             You("aren't affected.");
+             monstseesu(M_SEEN_ELEC);
+             ugolemeffects(AD_ELEC, orig_dam);
+@@ -4891,7 +4891,7 @@ dobuzz(
+                 if (mon_reflects(mon, (char *) 0)) {
+                     if (cansee(mon->mx, mon->my)) {
+                         hit(flash_str(fltyp, FALSE), mon, exclam(0));
+-                        shieldeff(mon->mx, mon->my);
++                        SDNETHACK_SHIELD_KIND(9), shieldeff(mon->mx, mon->my); /* 0039 */
+                         (void) mon_reflects(mon,
+                                             "But it reflects from %s %s!");
+                         gas_hit = FALSE;
+@@ -4990,7 +4990,7 @@ dobuzz(
+                     monstseesu(M_SEEN_REFL);
+                     dx = -dx;
+                     dy = -dy;
+-                    shieldeff(sx, sy);
++                    SDNETHACK_SHIELD_KIND(9), shieldeff(sx, sy); /* 0039 */
+                     gas_hit = FALSE;
+                 } else {
+                     /* flash_str here only used for killer; suppress
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 87307623a..2868dd57d 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1125,6 +1125,35 @@ sdnethack_tele(struct monst *mtmp, coordxy ox, coordxy oy, int was_seen,
+     e[7] = 0;
+ }
+ 
++/* sdnethack 0039: shieldeff() is showing NetHack's shield effect on a square
++   the hero can see: someone there resisted (kind: see extern.h).  Who: 0 the
++   hero, an m_id for a monster the hero can spot, else -1 (the shield still
++   shows where an unseen monster resists, as NetHack draws it). */
++int sdnethack_shield_kind = 0;
++
++void
++sdnethack_shield(coordxy x, coordxy y, int kind)
++{
++    struct monst *mtmp;
++    int *e, id = -1;
++
++    if (!program_state.in_moveloop || gi.in_mklev || rh_ev_n >= RH_EV_MAX)
++        return;
++    if (u_at(x, y))
++        id = 0;
++    else if ((mtmp = m_at(x, y)) != 0 && canspotmon(mtmp))
++        id = (int) mtmp->m_id;
++    e = rh_ev[rh_ev_n++];
++    e[0] = RH_EV_SHIELD;
++    e[1] = x;
++    e[2] = y;
++    e[3] = id;
++    e[4] = x;
++    e[5] = y;
++    e[6] = id;
++    e[7] = kind;
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,

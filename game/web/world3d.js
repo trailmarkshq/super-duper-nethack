@@ -19,16 +19,18 @@ import { CMAP_NAMES, OBJ_CLASS_NAMES, MON_CLASS_NAMES, MONS } from "./symnames.j
 import { mkFigure, planOf, idleBody } from "./bodies.js";
 import { restBeast } from "./beasts.js";
 import { growthFor, mossTint, buildFloraChunk } from "./flora.js";
-import { basementFor, buildBasementChunk } from "./basement.js";
+import { depthLook, washFor, wallFullFor } from "./depth.js";
+import { basementFor, buildBasementChunk, wellsFor } from "./basement.js";
 import { buildFountain, FOUNT_STAND, FOUNT_WET, springNotch } from "./fountains.js";
 import { buildDoor } from "./doors.js";
+import { buildStairs } from "./stairs.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
 import { mergeStatic, heldParts, movedParts, skinFigure } from "./merge.js";
 const NOMERGE = typeof location !== "undefined" && /[?&]nomerge\b/.test(location.search);   // A/B: every part its own mesh, as before
 import { initBounce, updateBounce, bounceU, bakeGlowU, warmBounce, resetBounce, touchBounce } from "./bounce.js";
 import { potionMaterial, glassMaterial, liquidMaterial, waterMaterial, rippleWater, waterT, CAUSTIC_GLSL } from "./finish.js";
-import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode } from "./fixtures.js";
+import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode, setFixtureReach } from "./fixtures.js";
 import { parseGear, gearKey, heroIdle } from "./gear.js";
 import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
 import { isSwallowSym, whirls, insideUniforms, buildFlesh, INSIDE_GLSL } from "./swallow.js";
@@ -44,12 +46,18 @@ const KILLCAM = false;
 /* the closest you can scroll in: as close as a fight brings you (FIGHT_ZOOM in frame). Nearer, the simple bodies
    are seen too well (their facets, joins and flat tops show), and bigger pixels don't hide that */
 const ZOOM_MIN = .8;
+const LEAN_FLOOR = .86;   // the tension lean never takes the camera nearer than this of the default view (a fight's is .8)
 /* the scroll wheel goes a little nearer than that (2026-11-26, user: "just a bit further"); ZOOM_MIN still sets
    the floors the camera's own lean-ins are measured from */
 const ZOOM_IN = .7;
 const TOP_THING = .66, TOP_MON = .76, TOP_FIG = .8;   // the overview's letters: things' as big as the remembered ones, creatures' a little bigger since a figure stands on them, and the figures sized to match
+/* how long a monster takes from square to square, by its species' speed (MONS[6]; 12 is a man's): NetHack has no
+   clock but the turn, so this isn't real time, only the character of it. A dog (18) takes two quick steps while you
+   take one; a slug's one step every fourth turn takes the longest that still reads as a step. */
+const stepDur = (spd) => Math.min(.7, Math.max(.11, .24 * Math.pow(12 / Math.max(1, spd), .75)));
 const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the eye, so they don't shift on screen): over walls and trees, with their letters between
-import { heroMotion, monMotion, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt } from "./motions.js";
+import { thinPatch } from "./skin.js";
+import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt, flinchAt } from "./motions.js";
 
 import * as THREE from "./three.js";
 // (the light loop's skip of lights that add nothing, and r128's light falloff: three.js)
@@ -90,7 +98,12 @@ function setRate(k) { const r = realT(); _aV = vt(r); _aR = r; _rate = k; }
 const IMPACT = .09;
 const STOP_MOTION = false;   // hostiles in held poses and few frames (see updateEnt)
 // sdnethack_events() types (include/extern.h, patch 0006)
-const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13 };
+const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13, TELE: 14, SHIELD: 15 };
+/* kept levels (depth.js care): the walls stand back from the rooms they face by this much, the room's floor running
+   on to their foot, so they read as walls and not as blocks of masonry a whole square thick (2026-12-03: the thick
+   white walls read as a prison) */
+const WALL_INSET = .22, ZERO2 = [0, 0];
+const TELE_OUT = .16, TELE_GAP = .34, TELE_IN = .4;   // a teleport: drawn in to nothing, gone a beat, back out of the air (teleport())
 const WAND = { ZAP: 0, TOOK: 1 }, FLY_BACK = -13;
 const CAST = { FIZZLE: 0, CURSE: 1, ASTRAY: 2, SELF: 3, AT: 4 };
 /* how long a monster's blow takes, by its size (MZ_TINY .. MZ_GIGANTIC): a newt snaps, a troll heaves */
@@ -253,7 +266,9 @@ export class World3D {
     if (typeof M._sdnethack_under === "function") this.underPtr = M._malloc(7 * 4 * 128);
     else console.warn("sdnethack_view() missing: rebuild with game/scripts/build.sh");
     if (typeof M._sdnethack_events === "function") { this.evPtr = M._malloc(128 * 8 * 4); this.monPtr = M._malloc(256 * 2 * 4); }
+    if (typeof M._sdnethack_steps === "function") this.stepPtr = M._malloc(256 * 3 * 4);   // each monster's steps in a turn (patch 0038)
     if (typeof M._sdnethack_where === "function") this.wherePtr = M._malloc(4 * 4);
+    if (typeof M._sdnethack_delphi === "function") this.delphiPtr = M._malloc(4 * 4);
     if (typeof M._sdnethack_worms === "function") this.wormPtr = M._malloc(64 * 4 * 4);
     else console.warn("sdnethack_events() missing: rebuild with game/scripts/build.sh");
   }
@@ -382,7 +397,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        still light from above, like a garden at dusk. What comes into sight warms into the lamp's light as ever. */
     const cutU = this.cutU = { value: new THREE.Vector2(0, 1) };
     const mem3U = this.mem3U = { value: 0 }, memLU = this.memLU = { value: 3 };
-    const MEMC = `vec3 dl_=normalize((viewMatrix*vec4(0.35,1.0,-0.45,0.0)).xyz); float nd_=max(dot(normal,dl_),0.0); vec3 mc_=diffuseColor.rgb*(0.16+0.34*nd_)*vec3(0.72,0.82,1.0)*uMemL;`;
+    /* (clear water and glass are white underneath, all their colour from what's seen through them: remembered, they
+       take the colour of their depth instead, or a moat out of sight came out white) */
+    const MEMC = `vec3 dl_=normalize((viewMatrix*vec4(0.35,1.0,-0.45,0.0)).xyz); float nd_=max(dot(normal,dl_),0.0);
+      vec3 mb_=diffuseColor.rgb;
+      #ifdef USE_TRANSMISSION
+        mb_=attenuationColor*0.22;
+      #endif
+      vec3 mc_=mb_*(0.16+0.34*nd_)*vec3(0.72,0.82,1.0)*uMemL;`;
     const MEMLOOK = (std) => std
       ? `if(mk_>0.001){ ${MEMC} gl_FragColor.rgb=mix(gl_FragColor.rgb,mc_,mk_); }`
       : `{ float mk_=memK(); if(mk_>0.001){ float l_=dot(gl_FragColor.rgb,vec3(0.3,0.59,0.11)); gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(l_)*vec3(0.5,0.57,0.7)*0.5,mk_); } }`;
@@ -404,10 +426,25 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           clearcoatRadiance*=el_;
         #endif
       }`;
+    const sinkU = this.sinkU = { value: 0 };
     const dissolve = this.dissolve = (mat, mode, uSelf) => {
       const rim = mode === "uni" && mat.isMeshStandardMaterial, well = mode === "uni" && !!uSelf.well;
       if (mat.isMeshStandardMaterial && !mat.envMap && (mat.metalness > .05 || mat.roughness < .45 || mat.roughnessMap || mode === "world")) { mat.envMap = envTex; mat.envMapIntensity = this.envI; }
       mat.onBeforeCompile = (sh) => {
+        const sinkWith = !!mat.userData.sinkWith;   // set in the rock (a tunnel's timber and iron): goes when the rock comes down in a photograph
+        if (sinkWith) sh.uniforms.uSink = sinkU;
+        if (mode === "rock") {
+          /* photographs (sinkU): where the rock stops being drawn (out of sight, or the camera's cut) it comes down to
+             the ground rather than being cut off: it's a surface, so cut it would be a hollow to look in by */
+          sh.uniforms.uSink = sinkU;
+          sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform sampler2D tVis; uniform vec2 uGrid,uCut; uniform float uMem3,uSink;")
+            .replace("#include <begin_vertex>", `#include <begin_vertex>
+              if(uSink>0.0){ vec3 sw_=(modelMatrix*vec4(transformed,1.0)).xyz; float sv_=1.0;
+                for(int k_=0;k_<5;k_++){ vec2 o_=k_==0?vec2(0.0):vec2(k_<3?-0.55:0.55,(k_&1)==1?-0.55:0.55);   // the least drawn close by: a thin ridge comes down as one, not one slope of it
+                  vec4 st_=texture2D(tVis,(sw_.xz+o_)/uGrid); sv_=min(sv_,max(st_.r,uMem3*st_.b)); }
+                float sk_=smoothstep(0.4,0.95,sv_);   // down before it starts to come apart (softVis, below .66)
+                transformed.y*=mix(1.0,sk_,uSink); }`);
+        }
         sh.uniforms.uBounce = bounceU; sh.uniforms.tVis = { value: visTex }; sh.uniforms.uGrid = { value: gridV }; sh.uniforms.uMem3 = mem3U; sh.uniforms.uMemL = memLU; sh.uniforms.uCut = cutU;
         if (mat.envMap) {
           Object.assign(sh.uniforms, envU);
@@ -419,6 +456,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (well) sh.uniforms.uWell = { value: uSelf.well };
         if (rim) {
           sh.uniforms.uRim = uSelf.rim || NO_RIM; sh.uniforms.uRimL = rimL; sh.uniforms.uPiece = uSelf.piece || NO_PIECE;
+          thinPatch(sh);   // a monster's ears and wings let the lamp through (skin.js)
           sh.fragmentShader = sh.fragmentShader
             .replace("#include <common>", "#include <common>\nuniform vec3 uRim,uRimL; uniform vec4 uPiece;")
             .replace("#include <dithering_fragment>", `#include <dithering_fragment>
@@ -432,12 +470,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
           .replace("#include <project_vertex>", "#include <project_vertex>\nvWPos=(modelMatrix*vec4(transformed,1.0)).xyz;");
         const pre = mode === "world" ? "vec2 cc_=floor(vWPos.xz); vec4 vv_=texture2D(tVis,(cc_+0.5)/uGrid); if(uCut.x>0.0&&vv_.g<0.2&&-(viewMatrix*vec4(vWPos,1.0)).z<uCut.x-uCut.y*bay8(gl_FragCoord.xy)) discard; bool lo_=vWPos.y<-0.03; if(lo_){ if(vv_.g<0.796||vv_.g>0.845||!pitIn_(vWPos.xz,cc_,vv_.g)) discard; } else if(vv_.g>0.5&&(vv_.g>0.94||pitIn_(vWPos.xz,cc_,vv_.g))) discard; float vis_=softVis(vWPos.xz,0.8,0.1,0.55);"
-          : mode === "rock" ? "float vis_=softVis(vWPos.xz,0.6,0.14,0.4)*cutK();"
-          : mode === "attr" ? "float vis_=softVis(vWPos.xz,0.34,0.08-0.07*clamp(vWPos.y,0.0,1.4),0.16)*cutK();"
+          : mode === "rock" ? "float vis_=softVis(vWPos.xz,0.6,0.14,0.4)*mix(cutK(),1.0,uSink);"   // (sunk instead, in a photograph)
+          : mode === "attr" ? "float vis_=softVis(vWPos.xz,0.34,0.08-0.07*clamp(vWPos.y,0.0,1.4),0.16)*cutK();" + (sinkWith ? " if(uSink>0.0){ float sv_=1.0; for(int k_=0;k_<5;k_++){ vec2 o_=k_==0?vec2(0.0):vec2(k_<3?-0.55:0.55,(k_&1)==1?-0.55:0.55); vec4 st_=texture2D(tVis,(vWPos.xz+o_)/uGrid); sv_=min(sv_,max(st_.r,uMem3*st_.b)); } vis_*=smoothstep(0.8,0.95,sv_); }" : "")   // (set in the rock: gone where the rock comes down, sinkU)
           : mode === "body" ? "float vis_=softVis(vWPos.xz,0.34,0.1,0.16)*uSelf;"
           : "float vis_=uSelf;" + (well ? " if(vWPos.y<-0.02&&cameraPosition.y>0.1){ vec2 ho_=mix(cameraPosition.xz,vWPos.xz,cameraPosition.y/(cameraPosition.y-vWPos.y)); if(floor(ho_)!=uWell) discard; }" : "");   // a hole is seen through its own opening, whether or not the floor round it is drawn
         sh.fragmentShader = sh.fragmentShader
-          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
+          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL : "") + (mode === "rock" || sinkWith ? "uniform float uSink;\n" : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
           .replace("void main() {", "void main() {\n" + pre + "\nif(vis_ < bay8(gl_FragCoord.xy)+0.002) discard;\n")
           .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n" + MEMLOOK(mat.isMeshStandardMaterial));
         // what's only remembered is lit by nothing of the moment, so none of the lights are worked out for it
@@ -446,7 +484,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (mode === "world") sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
           if(lo_){ float ld_=plateD_(vWPos.xz-cc_-0.5,vv_.g); diffuseColor.rgb*=0.6*mix(0.25,1.0,smoothstep(0.0,0.11,ld_)); }   // a sunk plate: dark along the foot of its sides`);
       };
-      mat.customProgramCacheKey = () => "dis_" + mode + (rim ? "_rim" : "") + (well ? "_well" : "") + (mat.envMap ? "_env" : "");
+      mat.customProgramCacheKey = () => "dis_" + mode + (mat.userData.sinkWith ? "_sink" : "") + (rim ? "_rim" : "") + (well ? "_well" : "") + (mat.envMap ? "_env" : "");
       return mat;
     };
     this.SURF = [];  // materials with relief maps, for the toggle
@@ -455,8 +493,102 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     R = mulberry32(1987);
     const bt = this.brickTex(), rk = this.rockTex();
     this.wallMat = dissolve(new THREE.MeshStandardMaterial({ map: bt.map, normalMap: bt.normal, roughnessMap: bt.rough, color: C("#c4bcb0"), roughness: 1, vertexColors: true }), "attr");
+    /* lime render (depth.js washFor): on the kept levels the walls are plastered and whitewashed, island-style: the
+       brick's colour and relief go under it, the surface is hand-trowelled (a soft unevenness of its own), matte, with
+       a darker painted band along the foot (uRender.y). Further down only stained remnants of it hold, flaking (aWash,
+       per vertex from buildWallChunk, is how much could still hold there; the flaking is worked out per pixel) */
+    /* the third level (washFor started): somebody began to whitewash and gave up. Whole stretches painted, from the
+       floor up as high as the brush reached that day (a ragged line), then bare brick or rock to the next */
+    const STARTED_GLSL = `float startedK_(vec3 p,float n){
+            float rg=wn_(vec3(p.x*0.31,0.0,p.z*0.31)+7.1)+(n-0.5)*0.05;
+            float hl=0.45+0.5*wn_(vec3(p.x*0.9,0.0,p.z*0.9)+2.3)+(wn_(p*vec3(23.0,7.0,23.0))-0.5)*0.06;
+            return smoothstep(0.47,0.49,rg)*(1.0-smoothstep(hl-0.012,hl+0.012,p.y)); }`;
+    this.washU = { value: C("#9c9a94") }; this.renderU = { value: new THREE.Vector4(0, 0, 0, 0) }; this.rockWashU = { value: new THREE.Vector4(0, 0, 0, 0) };
+    { const ob = this.wallMat.onBeforeCompile, wu = this.washU, ru = this.renderU;
+      this.wallMat.onBeforeCompile = (sh, r) => { ob(sh, r); sh.uniforms.uWashC = wu; sh.uniforms.uRender = ru;
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aWash; varying float vWash;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWash=aWash;");
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+          uniform vec3 uWashC; uniform vec4 uRender; varying float vWash;
+          float wh_(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
+          float wn_(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+            return mix(mix(mix(wh_(i),wh_(i+vec3(1,0,0)),f.x),mix(wh_(i+vec3(0,1,0)),wh_(i+vec3(1,1,0)),f.x),f.y),
+                       mix(mix(wh_(i+vec3(0,0,1)),wh_(i+vec3(1,0,1)),f.x),mix(wh_(i+vec3(0,1,1)),wh_(i+vec3(1,1,1)),f.x),f.y),f.z); }
+          ${STARTED_GLSL}`)
+          .replace("#include <color_fragment>", `#include <color_fragment>
+          float cov_=0.0, off_=0.0, rim_=0.0;
+          if(vWash>0.004){
+            float n_=wn_(vWPos*vec3(4.3,6.1,4.3))*0.5+wn_(vWPos*13.0+3.7)*0.35+wn_(vWPos*37.0)*0.15;
+            float th_=vWash*1.08-0.04;
+            cov_=smoothstep(n_-0.018,n_+0.018,th_);
+            if(uRender.z>0.5) cov_*=startedK_(vWPos,n_);
+            vec3 fn_=normalize(cross(dFdx(vWPos),dFdy(vWPos)));
+            if(uRender.x>0.5&&uRender.w<1.5&&abs(fn_.y)<0.6){   // the plaster come away here and there on the faces, the brick behind it (uRender.w: how rarely)
+              float sp_=wn_(vWPos*vec3(1.9,2.6,1.9)+5.3)*0.62+wn_(vWPos*vec3(6.5,8.0,6.5)+1.7)*0.26+wn_(vWPos*29.0)*0.12;
+              sp_+=(1.0-smoothstep(0.0,0.55,vWPos.y))*0.07;   // most low down, where the damp rises
+              off_=smoothstep(uRender.w,uRender.w+0.012,sp_); rim_=smoothstep(uRender.w-0.035,uRender.w,sp_)*(1.0-off_);
+              cov_*=1.0-off_;
+            }
+            float ed_=mix(smoothstep(0.0,0.06,abs(th_-n_)),1.0,uRender.x);   // a remnant's broken edge, a hair darker
+            float vl_=dot(vColor.rgb,vec3(0.33));
+            float sh_=mix(mix(1.0,vl_,0.55),mix(1.0,vl_,0.3),uRender.x);   // the wall's shade low down, its mottle (less on render)
+            float tr_=1.0+uRender.x*(wn_(vWPos*vec3(1.7,2.3,1.7))-0.5)*0.08;   // hand-laid: lighter and darker over a hand's width
+            vec3 wc_=uWashC*sh_*tr_*mix(0.86,1.0,ed_);
+            float pl_=uRender.y*(1.0-smoothstep(0.1,0.115,vWPos.y+(wn_(vWPos*vec3(9.0,0.0,9.0))-0.5)*0.008));   // the painted band at the foot
+            wc_=mix(wc_,wc_*vec3(0.42,0.44,0.47),pl_);
+            diffuseColor.rgb=mix(diffuseColor.rgb,wc_*mix(vec3(1.0),vColor.rgb/max(vl_,0.05),0.35*(1.0-uRender.x)),cov_);
+            diffuseColor.rgb*=1.0-0.16*rim_;   // the broken edge dirty
+            diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.42,1.1,0.86),off_);   // the brick behind: older, warmer brick than the dungeon's grey stone
+          }`)
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.9,cov_*uRender.x);")
+          .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          if(cov_*uRender.x>0.001){   // the render hides the stones' relief; its own is soft and broad
+            float h_=wn_(vWPos*vec3(3.1,4.2,3.1))*0.7+wn_(vWPos*11.0)*0.3-off_*0.9;   // (and a lip where it broke off)
+            vec3 sx_=dFdx(-vViewPosition), sy_=dFdy(-vViewPosition), N_=nonPerturbedNormal;
+            vec3 r1_=cross(sy_,N_), r2_=cross(N_,sx_); float det_=dot(sx_,r1_);
+            vec3 gr_=sign(det_)*(dFdx(h_)*r1_+dFdy(h_)*r2_);
+            vec3 pn_=normalize(abs(det_)*N_-gr_*0.012);
+            normal=normalize(mix(normal,pn_,cov_*uRender.x));
+          }`);
+      };
+      const ck = this.wallMat.customProgramCacheKey; this.wallMat.customProgramCacheKey = () => ck() + "_wash";
+    }
     this.rubbleMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#8f877b"), roughness: 1, flatShading: true, vertexColors: true }), "attr");
     this.rockMat = dissolve(new THREE.MeshStandardMaterial({ map: rk.map, normalMap: rk.normal, normalScale: new THREE.Vector2(.45, .45), color: C("#bdb4a6"), roughness: 1, flatShading: true, vertexColors: true }), "rock");
+    /* the tunnels' rock, limewashed on the kept levels, Santorini-style: the hewn shape and its pick marks stay, it
+       only turns white (rockWashU x: how much holds, worn low down; y: the third level's start that went nowhere) */
+    /* the rock's foot takes the tunnel floor's own colour, and turns its face up to the light as the floor does, so
+       where the rock comes down gently (a bend's worn inside, a low slope) it runs into the floor with no line; where
+       it stands up steep the blend is a hair wide and the edge stays. The colour: the average of the tunnel floor's
+       sides over the level's floor chunks (paintFloor keeps each chunk's in c.footSum; footSet), linear */
+    this.rockFootU = { value: new THREE.Vector4(0, 0, 0, 0) };
+    { const rm = this.rockMat, ob = rm.onBeforeCompile, wu = this.washU, rw = this.rockWashU, fu = this.rockFootU;
+      rm.onBeforeCompile = (sh, r) => { ob(sh, r); sh.uniforms.uWashC = wu; sh.uniforms.uRockW = rw; sh.uniforms.uFoot = fu;
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+          uniform vec3 uWashC; uniform vec4 uRockW; uniform vec4 uFoot;
+          float wh_(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
+          float wn_(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+            return mix(mix(mix(wh_(i),wh_(i+vec3(1,0,0)),f.x),mix(wh_(i+vec3(0,1,0)),wh_(i+vec3(1,1,0)),f.x),f.y),
+                       mix(mix(wh_(i+vec3(0,0,1)),wh_(i+vec3(1,0,1)),f.x),mix(wh_(i+vec3(0,1,1)),wh_(i+vec3(1,1,1)),f.x),f.y),f.z); }
+          ${STARTED_GLSL}`)
+          .replace("#include <color_fragment>", `#include <color_fragment>
+          if(uRockW.x>0.004){
+            float n_=wn_(vWPos*vec3(4.3,6.1,4.3))*0.5+wn_(vWPos*13.0+3.7)*0.35+wn_(vWPos*37.0)*0.15;
+            float th_=uRockW.x*(0.62+0.38*smoothstep(0.0,0.28,vWPos.y))*1.08-0.04;
+            float cv_=smoothstep(n_-0.018,n_+0.018,th_);
+            if(uRockW.y>0.5) cv_=startedK_(vWPos,n_);
+            float vl_=dot(vColor.rgb,vec3(0.33));
+            diffuseColor.rgb=mix(diffuseColor.rgb,uWashC*mix(1.0,vl_,0.45)*(0.95+0.1*wn_(vWPos*2.1)),cv_);
+          }`)
+          .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          if(uFoot.w>0.5){
+            float fk_=1.0-smoothstep(0.0,0.18,vWPos.y+(wn_(vWPos*vec3(7.0,0.0,7.0))-0.5)*0.07);
+            diffuseColor.rgb=mix(diffuseColor.rgb,uFoot.rgb,fk_*0.92);
+            normal=normalize(mix(normal,normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz),fk_*0.85));
+          }`);
+      };
+      const ck = rm.customProgramCacheKey; rm.customProgramCacheKey = () => ck() + "_wash";
+    }
     initTunnels(this);   // strata, pick marks, and what's left on the rock (tunnels.js)
     this.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
     this.waterMatOld = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
@@ -533,6 +665,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.camTarget = new THREE.Vector3(W / 2, 0, H / 2);
     this.camLook = new THREE.Vector3(); this.tmpV = new THREE.Vector3();
     this.fpCam = new THREE.PerspectiveCamera(); this.fpV = new THREE.Vector3();
+    this.msU = { value: 0 };   // 1 while the scene is multisampled (smooth edges): see-through edges go to coverage (basement.js decal)
     this.aaMode = "msaa";   // how "smooth edges" smooths them (resize): "msaa", or "2x" for the old way
     this.camYaw = 0; this.zoom = 1; this.tension = 0;
     this.lampLevel = 0; this.lastT = now(); this.lastGrain = 0; this.lastMoveT = 0;
@@ -561,16 +694,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (this.ownDist(m) < this.camDist) lo = m; else hi = m; }
     this.zoom = Math.max(ZOOM_MIN * .72, (lo + hi) / 2);
     if (this.fightK > .001 || this.haltK > .001) this.camFree = { t, quiet: t };
-    this.fightK = this.haltK = 0; this.halt = this.punch = null;
+    this.fightK = this.haltK = this.fkH = 0; this.fkUp = false; this.halt = this.punch = null;
     this.leanK = 0; this.leanOff = true; this.arrFree = this.arriveT; this.finFree = this.fin;
     // the angle and the aim come round by themselves, quickly, from where they are
     this.camFrom = { t, tilt: this.camTilt, x: this.camLook.x, z: this.camLook.z, ov: this.overview || 0, d: null };
   }
-  /* how far off the camera is at zoom z, when nothing pulls at it (frame's own sums) */
-  ownDist(z) {
+  /* how far off the camera is at zoom z, when nothing pulls at it but the lean (frame's own sums) */
+  ownDist(z, lean = 1) {
     const cam = this.cam, tanh = Math.tan(cam.fov * Math.PI / 360), asp = cam.aspect, ov = sm(Math.min(1, Math.max(0, (z - 1.5) / (this.zoomMax - 1.5))));
     const tilt = (this.look.tilt * (1 - ov) + 86 * ov) * Math.PI / 180, fit = Math.max((W + 1) / (asp * 2 * tanh), (H + 4) / (2 * tanh));
-    const n = z * Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
+    const n = Math.min(z, Math.max(z * lean, Math.min(z, LEAN_FLOOR), ZOOM_MIN * .72)) * Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
     return n + (fit * 1.02 - n) * ov;
   }
 
@@ -689,13 +822,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   /* the top of a wall: one continuous, broken line, never a row of identical blocks */
   wallTop(wx, wz, low, built, bare) {   // bare: without the corners and jambs standing proud (they follow what's seen)
+    const kept = (this.care || 0) > .5; if (kept) built = true;   // the kept levels (depth.js): walls looked after, tops whole
     const n = fbm2(wx * .5 + 3, wz * .5 + 7, 3), ru = built ? 0 : this.ruin || 0;
     const crumble = sm(Math.min(1, Math.max(0, (n - .54 + .16 * ru) / (.18 - .04 * ru)))) * (built ? .1 : 1);   // a town's houses are kept up
     const brick = h3(Math.floor(wx / .4), Math.floor(wz / .4), 21), brick2 = h3(Math.floor(wx / .4 + .5), Math.floor(wz / .4 + .5), 23);
-    let h = low ? .34 : 1.15;
+    let h = low ? .34 : this.wallFull || 1.15;   // (wallFull: the first level's walls stand a fifth taller, depth.js)
     h -= crumble * (low ? .1 + .06 * ru : .46 + .34 * ru);   // in the Mines whole stretches have come down to a third
-    if (brick > .7 - .22 * ru) h -= (low ? .05 : .11 + .1 * ru) * (built ? .3 : 1);   // and stones are gone from the top course
-    if (brick2 > .86 - .2 * ru) h -= low ? .04 : .08 + .08 * ru;
+    if (!kept && brick > .7 - .22 * ru) h -= (low ? .05 : .11 + .1 * ru) * (built ? .3 : 1);   // and stones are gone from the top course
+    if (!kept && brick2 > .86 - .2 * ru) h -= low ? .04 : .08 + .08 * ru;
     if (ru) { const b3 = h3(Math.floor(wx / .27 + .3), Math.floor(wz / .27 + .6), 25); if (b3 > 1 - .25 * ru) h -= low ? .04 : .09; }
     const fx = Math.floor(wx), fz = Math.floor(wz);
     if (!bare) for (let cy = fz - 1; cy <= fz + 1; cy++) for (let cx = fx - 1; cx <= fx + 1; cx++) {
@@ -736,6 +870,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const nb = new Uint8Array(N), old = this.lay; for (let i = 0; i < N; i++) nb[i] = M.getValue(this.layPtr + i, "i8") & 255;
     if (old && old.ledger === this.ledger) for (let i = 0; i < N; i++) if (old[i] !== nb[i]) this.markDirtyAround(i % W, (i / W) | 0);   // dug through, a wall fallen
     nb.ledger = this.ledger; this.lay = nb;
+    /* a new level's layout: the plants' habitat reads it (the window wells), and on arrival it was worked out a moment
+       before the layout came, so the first chunks grew without the windows' light and the plants popped in at the
+       first pause, steps later. Worked out again now, before anything is built */
+    if ((!old || old.ledger !== this.ledger) && this.habitat) this.updateHabitat();
   }
   /* the layout's answers, falling back to the hero's map where there's no layout (the review pages) */
   layTyp(x, y) { return inb(x, y) && this.lay ? this.lay[idx(x, y)] : -1; }
@@ -746,6 +884,31 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   trueFloorish(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.floorish(x, y) : t === 13 || t >= 16; }   // as floorish: anything not rock or wall
   trueOpen(x, y) { const t = this.layTyp(x, y); return t < 0 ? this.floorish(x, y) : t >= 16 && t !== 21; }   // not rock, wall or tree (lava walls aren't open)
   trueRoom(x, y) { const t = this.layTyp(x, y); return t < 0 ? [K.ROOM, K.FEAT, K.FOUNT].includes(this.kAt(x, y)) : t >= 25 && t <= 32; }   // floor, stairs, furniture
+  /* the walls' set-back (WALL_INSET): only where they're kept (Dlvl 1-2, the white walls) */
+  wallIns() { return (this.care || 0) > .5 && !this.soko ? WALL_INSET : 0; }
+  /* where a wall's corner point (grid point px, pz) goes: back from the room squares that touch it, on whichever
+     axes they lie (a straight run: straight back; a room's inside corner: back on both, mitred; a doorway's jamb:
+     only back from the room, the jamb itself staying put). Rooms only, not doorways or corridors, and from the
+     layout, so a wall never moves as more of the room is seen. Cached for the layout */
+  insetCorner(px, pz) {
+    const I = this.wallIns(); if (!I) return ZERO2;
+    const key = this.lay ? px * 64 + pz : -1;
+    if (this.lay && this.insC?.lay === this.lay && this.insC.I === I) { const v = this.insC.m.get(key); if (v) return v; }
+    else if (this.lay) this.insC = { lay: this.lay, I, m: new Map() };
+    let sx = 0, sz = 0;
+    if (this.trueRoom(px, pz)) { sx++; sz++; } if (this.trueRoom(px - 1, pz)) { sx--; sz++; }
+    if (this.trueRoom(px, pz - 1)) { sx++; sz--; } if (this.trueRoom(px - 1, pz - 1)) { sx--; sz--; }
+    const v = [-Math.sign(sx) * I, -Math.sign(sz) * I];
+    if (this.lay) this.insC.m.set(key, v);
+    return v;
+  }
+  /* the set-back at (u, v) in wall square (x, y): its four corners' (insetCorner), blended across the square, so
+     the face goes straight back and the stone behind it gives way evenly (never folds) */
+  insetAt(x, y, u, v) {
+    if (!this.wallIns()) return ZERO2;
+    const a = this.insetCorner(x, y), b = this.insetCorner(x + 1, y), c = this.insetCorner(x, y + 1), d = this.insetCorner(x + 1, y + 1);
+    return [(a[0] * (1 - u) + b[0] * u) * (1 - v) + (c[0] * (1 - u) + d[0] * u) * v, (a[1] * (1 - u) + b[1] * u) * (1 - v) + (c[1] * (1 - u) + d[1] * u) * v];
+  }
   /* lowWall, from the layout: a wall with floor to its north (the camera's side of a room) is drawn low */
   trueLowWall(x, y) {
     if (!this.lay) return this.lowWall(x, y);
@@ -778,7 +941,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      sink within a few squares, or a seep. Lit and wet is lush; lit and dry, a few tufts; dark and wet, only moss;
      dark and dry, nothing. Read smoothly between squares (habAt), so there's no square's edge in it */
   updateHabitat() {
-    const hab = this.habitat ||= new Float32Array(N), wet = [], up = [], shallow = !!this.growth?.surface;
+    const hab = this.habitat ||= new Float32Array(N), wet = [], up = [], shallow = !!this.growth?.surface, wells = this.base ? wellsFor(this, cellRng) : [];
     for (let i = 0; i < N; i++) {
       const k = this.cls[i];
       if (k === K.FOUNT || k === K.POOL || k === K.FEAT && this.typ[i] === TYP.SINK) wet.push([i % W + .5, ((i / W) | 0) + .5]);
@@ -786,9 +949,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     for (let i = 0; i < N; i++) {
       const x = i % W + .5, y = ((i / W) | 0) + .5;
-      let L = this.litEver?.[i] ? 1 : 0, Wt = this.seep(x, y);
+      let L = this.litEver?.[i] ? 1 - .75 * (this.care || 0) : 0, Wt = this.seep(x, y);   // (kept levels: weeded, but for what grows in the windows' light)
       if (shallow) for (const [ux, uy] of up) L = Math.max(L, 1 - Math.hypot(x - ux, y - uy) / 4);
       for (const [wx, wy] of wet) Wt = Math.max(Wt, 1 - Math.hypot(x - wx, y - wy) / 3.5);
+      // a window well (basement.js wellsFor): daylight, and the rain that comes down it, along the wall below and
+      // out across the floor where its light falls
+      for (const w of wells) { const d = Math.hypot((x - w.a) * .8, y - (w.y + 1.6)); L = Math.max(L, 1 - d / 3.2); Wt = Math.max(Wt, .75 * (1 - Math.hypot(x - w.a, y - w.y - .6) / 2.6)); }
       const dry = shallow ? .55 : .3;   // near the surface rain finds its way down everywhere, a little
       hab[i] = L > 0 ? L * (dry + (1 - dry) * Wt) + (1 - L) * .4 * Wt : .4 * Wt;
     }
@@ -858,7 +1024,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   buildChunk(c) {
     this.disposeChunk(c, false);
-    c.dirty = false; c.habDirty = false;
+    c.dirty = false; c.habDirty = false; c.floraDirty = false;
     const g = new THREE.Group();
     let any = false;
     for (let y = c.y0; y < c.y1 && !any; y++) for (let x = c.x0; x < c.x1; x++) if (this.cls[idx(x, y)] !== K.STONE) { any = true; break; }
@@ -883,6 +1049,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const { x0, y0, x1, y1 } = c, CP = 32;
     let anyFloor = false;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (this.floorish(x, y)) anyFloor = true;
+    // (a set-back wall, wallIns: the room's floor runs on to its foot, here even if the room is in the next chunk)
+    if (!anyFloor && this.wallIns()) for (let y = y0; y < y1 && !anyFloor; y++) for (let x = x0; x < x1; x++) if (this.isWallAt(x, y) && D8.some(([dx, dy]) => this.trueRoom(x + dx, y + dy) && this.floorish(x + dx, y + dy))) { anyFloor = true; break; }
     /* everything the floor reads: each square's kind and whether it's open, one square round the chunk (the
        shading at its edges), fountains two out, the town's paving, the plants' state. The same as last time
        (the chunk was rebuilt for rock or a wall a square or two off): the floor it made is reused, as it was */
@@ -894,9 +1062,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (edge) { kk.push(this.kAt(x, y) === K.FOUNT ? 1 : 0); continue; }
         kk.push(this.kAt(x, y), this.isSolid(x, y) ? 1 : 0, this.town && inb(x, y) ? this.town[idx(x, y)] || 0 : 0);
       }
-      key = kk.join(",") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + (this.oracleLv === this.ledger) + "|" + !!this.base + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
+      key = kk.join(",") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
     }
-    if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; return; }
+    if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; this.footSet(); return; }
     /* only the plants' habitat changed (light found nearby): that only tints the moss, so retint those pixels of the
        floor already painted rather than paint it again (a full floor is 20-60ms, which was a hitch on a step) */
     const base = (s) => s.slice(0, s.lastIndexOf("|"));
@@ -925,7 +1093,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.installFloor(c, r.value, group);
   }
   dropFloor(c) { if (c.floor) { c.floor.mesh.parent?.remove(c.floor.mesh); c.floor.mesh.geometry.dispose(); for (const r of c.floor.res) r.dispose(); c.floor = null; c.floorMat = null; } }
-  installFloor(c, f, group = c.group) { if (c.floor !== f) this.dropFloor(c); c.floor = f; c.floorMat = f.mesh.material; group?.add(f.mesh); }
+  installFloor(c, f, group = c.group) { if (c.floor !== f) this.dropFloor(c); c.floor = f; c.floorMat = f.mesh.material; group?.add(f.mesh); this.footSet(); }
   /* every few frames, a slice of the floors waiting to be painted (buildFloorChunk), nearest first */
   pumpFloors(budget) {
     if (!this.floorJobs?.size) return;
@@ -938,6 +1106,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   /* the floor's painting, a slice of rows at a time (a generator): returns what installFloor puts in place */
   *paintFloor(c, key) {
+    const footAcc = [0, 0, 0, 0];   // this chunk's tunnel sides (rockFootU, footSet)
     const { x0, y0, x1, y1 } = c, CP = 32;
     const cw = (x1 - x0) * CP, ch = (y1 - y0) * CP, mw = cw + 2, mh = ch + 2;
     const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
@@ -946,7 +1115,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const mIdx = [], mRgb = [], mL_ = [];   // the moss pixels, untinted, for a retint (above)
     /* the fountains near enough to wet this chunk's floor: what they spill gathers in the floor's own hollows,
        as more of the puddles found everywhere (below), mostly out of a spring's worn notch */
-    const founts = [];
+    const founts = [], care = this.care || 0;
     for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) if (this.kAt(x, y) === K.FOUNT) {
       const kind = this.fountKind(idx(x, y)), [amt, rSpill, rElse] = FOUNT_WET[kind], spills = rSpill !== rElse;
       const a = spills ? springNotch(this, x, y, cellRng(x, y, 67)) : 0;
@@ -977,18 +1146,36 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const m = a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
       return sm(Math.min(1, Math.max(0, (m + (fbm2(wx * 2.6 + 9, wz * 2.6 + 4, 3) - .5) * .7 - .4) / .2)));
     };
+    /* kept levels: the walls stand back from the rooms (WALL_INSET), and the room's floor runs on to their foot: a
+       wall square's pixels within the set-back of a room beside it (or, at a room's inside corner, diagonally) are
+       that room's floor. Only where that floor is known */
+    const INS = this.wallIns();
+    const freedOf = (wx, wz, x, y) => {
+      for (const [dx, dy] of ORTHO) {
+        const qx = x + dx, qy = y + dy; if (!this.trueRoom(qx, qy) || !this.floorish(qx, qy)) continue;
+        if ((dx > 0 ? qx - wx : dx < 0 ? wx - qx - 1 : dy > 0 ? qy - wz : wz - qy - 1) < INS) return [qx, qy];
+      }
+      for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const qx = x + dx, qy = y + dy; if (!this.trueRoom(qx, qy) || !this.floorish(qx, qy)) continue;
+        const cpx = dx > 0 ? x + 1 : x, cpz = dy > 0 ? y + 1 : y, c = this.insetCorner(cpx, cpz);
+        if (c[0] && c[1] && Math.abs(wx - cpx) < INS && Math.abs(wz - cpz) < INS) return [qx, qy];
+      }
+      return null;
+    };
+    const eI = (xx, yy, rx, ry) => INS && this.isWallAt(xx, yy) && this.trueRoom(rx, ry) ? INS : 0;   // how far back that wall's face stands
     for (let py = -1; py <= ch; py++) {
       if ((py & 15) === 15) yield;
-      const wz = y0 + (py + .5) / CP, cy = Math.floor(wz);
+      const wz = y0 + (py + .5) / CP, cy0 = Math.floor(wz);
       for (let px = -1; px <= cw; px++) {
-        const wx = x0 + (px + .5) / CP, cx = Math.floor(wx), k = this.kAt(cx, cy);
+        const wx = x0 + (px + .5) / CP; let cx = Math.floor(wx), cy = cy0, k = this.kAt(cx, cy);
+        if (INS && k === K.WALL) { const q = freedOf(wx, wz, cx, cy); if (q) { cx = q[0]; cy = q[1]; k = this.kAt(cx, cy); } }
         const inner = px >= 0 && py >= 0 && px < cw && py < ch, hi = (py + 1) * mw + (px + 1), i = (py * cw + px) * 4, ri = py * cw + px;
         if (!(k >= 2 && k !== 255) || k === K.POOL || k === K.LAVA) {
           if (inner) { d[i] = 4; d[i + 1] = 4; d[i + 2] = 5; d[i + 3] = 255; }
           continue;
         }
         const n = fbm2(wx * 3.1, wz * 3.1, 4), fine = vn2(wx * 22, wz * 22);
-        let r, gg, b, hh, rough = 235, seamK = 1;
+        let r, gg, b, hh, rough = 235, seamK = 1, footW = 0;
         if (k === K.CORR) {
           let dP = 9;
           { const m = corrMask(cx, cy), ccx = cx + .5, ccz = cy + .5;
@@ -996,12 +1183,33 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             if (!m) dP = Math.hypot(qx - ccx, qz - ccz);
             for (let bb = 0; bb < 8; bb++) if (m & (1 << bb)) dP = Math.min(dP, segDist(qx, qz, ccx, ccz, ccx + D8[bb][0] * .5, ccz + D8[bb][1] * .5)); }
           const tk = 1 - sm(Math.min(1, Math.max(0, (dP - .07) / .25))), edge = sm(Math.min(1, Math.max(0, (dP - .2) / .2)));
+          footW = dP > .38 ? 1 : 0;   // the tunnel's sides, where the rock comes down to it (rockFootU)
           let v = .17 + n * .17 + (fine - .5) * .06 * (1 - .5 * tk);
           const peb = vn2(wx * 9 + 3, wz * 9 + 11), pt = .7 + .18 * tk - .08 * edge; if (peb > pt) v += (peb - pt) * .8;
           v *= 1 - .12 * tk;
           r = v; gg = v * .9; b = v * .78;
           hh = .3 + n * .3 * (1 - .4 * tk) + (peb > pt ? (peb - pt) * 2.4 : 0) + (fine - .5) * .1 * (1 - .6 * tk) + .22 * sm(Math.min(1, dP / .5));
           rough = Math.round(255 * (.93 - .2 * tk));
+          if (care > 0 && !this.soko) {
+            /* kept levels: a pebble path down the tunnel, island-style (chochlaki), set in lime: river pebbles on end,
+               light and dark, packed tight; either side of it packed lime earth. On the second level worn, pebbles out */
+            const g = .062; let f1 = 9, f2 = 9, id = 0;
+            const gx = Math.floor(wx / g), gz = Math.floor(wz / g);
+            for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+              const qx2 = gx + ox, qz2 = gz + oz, px2 = (qx2 + .15 + .7 * h3(qx2, qz2, 131)) * g, pz2 = (qz2 + .15 + .7 * h3(qx2, qz2, 137)) * g;
+              const dd = Math.hypot((wx - px2) * (1 + .5 * h3(qx2, qz2, 139)), wz - pz2);
+              if (dd < f1) { f2 = f1; f1 = dd; id = h3(qx2, qz2, 141); } else if (dd < f2) f2 = dd;
+            }
+            const edge = sm(Math.min(1, (f2 - f1) / .016)), dome = Math.max(0, 1 - f1 / (g * .7));
+            const onPath = 1 - sm(Math.min(1, Math.max(0, (dP - .26) / .06))), lost = care < .9 && vn2(wx * 2.3 + 5, wz * 2.3 + 1) > .62 + .3 * care ? 1 : 0;
+            const dark = id < .38, pv = (dark ? .17 + id * .12 : .44 + (id - .38) * .18) * (.55 + .45 * edge);
+            const lime = .36 + (n - .5) * .08 + (fine - .5) * .04;
+            const mortar = .38 + (fine - .5) * .04, pav = lost ? lime * .92 : mortar + (pv - mortar) * edge;
+            const vv = lime + (pav - lime) * onPath;
+            r += (vv * .99 - r) * care; gg += (vv * .97 - gg) * care; b += (vv * .92 - b) * care;
+            hh += ((.3 + (lost ? 0 : .35 * dome * edge * onPath) + (n - .5) * .08) - hh) * care;
+            rough = Math.round(rough + (255 * (.8 - .12 * onPath * edge) - rough) * care);
+          }
         } else if (k === K.DOOR && !this.soko) {
           /* a doorway's sill: one long stone across the opening, the same stone as the floor (a paler step reads as
              something lying there), its middle worn down by every foot that went through */
@@ -1018,17 +1226,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           const rowH = .74, row = Math.floor(qz / rowH), off = h3(row, 3, 1) * .9, slabW = .9 + h3(row, 5, 2) * .55;
           const col = Math.floor((qx + off) / slabW), fu = (qx + off) / slabW - col, fv = qz / rowH - row;
           const e = Math.min(Math.min(fu, 1 - fu) * slabW, Math.min(fv, 1 - fv) * rowH);
-          let seam = sm(Math.min(1, e / .04));
+          // (kept levels, depth.js care: island paving, the joints pointed with lime, wider and white; no chips, no cracks)
+          const kp = this.soko || k === K.ICE ? 0 : care;
+          let seam = sm(Math.min(1, e / (.04 + .012 * kp)));
           { // a corner knocked off here and there: an angular chip, dark and low like the joint
-            const cid = (fu < .5 ? 0 : 1) + (fv < .5 ? 0 : 2), cr = h3(col * 4 + cid, row, 63) > .62 ? .05 + .08 * h3(col, row * 4 + cid, 65) : 0;
+            const cid = (fu < .5 ? 0 : 1) + (fv < .5 ? 0 : 2), cr = !kp && h3(col * 4 + cid, row, 63) > .62 ? .05 + .08 * h3(col, row * 4 + cid, 65) : 0;
             if (cr) { const dc = Math.min(fu, 1 - fu) * slabW + Math.min(fv, 1 - fv) * rowH; seam = Math.min(seam, sm(Math.min(1, Math.max(0, (dc - cr) / .03 + .5)))); }
           }
           seamK = seam;
-          let v = .31 + h3(col, row, 9) * .08 + (n - .5) * .13 + (fine - .5) * .045;
-          v *= .42 + .58 * seam;
-          hh = .22 + .55 * seam + (n - .5) * .2 + (fine - .5) * .07 + h3(col, row, 11) * .07;
-          if (Math.abs(vn2(wx * 4.3, wz * 4.3) - .5) < .012 && h3(col, row, 4) > .55) { v *= .55; hh -= .25; }
+          let v = .31 + h3(col, row, 9) * .08 * (1 - .4 * kp) + (n - .5) * .13 * (1 - .5 * kp) + (fine - .5) * .045;
+          const grout = .45 + (fine - .5) * .05 + (n - .5) * .05;
+          v *= (.42 + .58 * seam) * (1 - kp) + kp;
+          hh = .22 + .55 * seam + (n - .5) * .2 * (1 - .5 * kp) + (fine - .5) * .07 + h3(col, row, 11) * .07 - kp * .12 * (1 - seam);
+          if (!kp && Math.abs(vn2(wx * 4.3, wz * 4.3) - .5) < .012 && h3(col, row, 4) > .55) { v *= .55; hh -= .25; }
           r = v; gg = v * .955; b = v * .9;
+          if (kp) { const sl = v * .95, j = (1 - seam) * kp; r = sl + (grout - sl) * j; gg = sl * .97 + (grout * .985 - sl * .97) * j; b = sl * .92 + (grout * .95 - sl * .92) * j; }   // a warm grey stone
           rough = Math.round(255 * (.78 + h3(col, row, 13) * .16 + (1 - seam) * .06));
           /* where people cross the room (updateWear), worn: smoother and a touch darker, the slabs' edges and their
              tilt worn down. Elsewhere each slab sits a little out of level, so the lamp finds an edge here and there */
@@ -1085,7 +1297,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           }
         }
         { // large-scale grime, so no two stretches of floor look the same
-          const mac = .76 + .48 * fbm2(wx * .27 + 31, wz * .27 + 17, 3); r *= mac; gg *= mac; b *= mac * (.97 + .06 * fbm2(wx * .5, wz * .5 + 40, 2));
+          // (where the place is still kept, depth.js care: swept, so paler and more even)
+          const mac = (.76 + .48 * fbm2(wx * .27 + 31, wz * .27 + 17, 3)) * (1 - .25 * care) + .25 * care; r *= mac; gg *= mac; b *= mac * (.97 + .06 * fbm2(wx * .5, wz * .5 + 40, 2));
           let bias = 0;
           for (const [fx2, fz2, amt, rS, rE, nx, nz, spills] of founts) {
             const dx = wx - fx2, dz = wz - fz2, df = Math.hypot(dx, dz);
@@ -1097,29 +1310,34 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           // near a fountain, puddles of their own on a finer noise: several small ones in the floor's dips, more and
           // closer together near the source, whatever the level's own puddles happen to be doing here
           if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (fbm2(wx * 1.25 + 19, wz * 1.25 + 41, 2) - .66 + bias) / .07))));
+          wet *= 1 - .8 * care;   // (kept: swept and dry, but round a fountain)
+          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (fbm2(wx * 1.25 + 19, wz * 1.25 + 41, 2) - .66 + bias) / .07))) * care);
           if (wet > 0 && !this.soko) { r *= 1 - .4 * wet; gg *= 1 - .38 * wet; b *= 1 - .3 * wet; hh += (.45 - hh) * wet * .75 * (1 - cobK); rough = Math.min(rough, Math.round(255 * (.86 - .7 * wet * (1 - .7 * cobK)))); }   // wet cobbles would glitter
         }
         fh[hi] = hh;
         if (!inner) continue;
         const fx = wx - cx, fz = wz - cy; let ao = 1;
-        if (!fl(cx - 1, cy)) ao *= .45 + .55 * sm(Math.min(1, fx / .45));
-        if (!fl(cx + 1, cy)) ao *= .45 + .55 * sm(Math.min(1, (1 - fx) / .45));
-        if (!fl(cx, cy - 1)) ao *= .45 + .55 * sm(Math.min(1, fz / .45));
-        if (!fl(cx, cy + 1)) ao *= .45 + .55 * sm(Math.min(1, (1 - fz) / .45));
+        if (!fl(cx - 1, cy)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fx + eI(cx - 1, cy, cx, cy)) / .45));
+        if (!fl(cx + 1, cy)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fx + eI(cx + 1, cy, cx, cy)) / .45));
+        if (!fl(cx, cy - 1)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fz + eI(cx, cy - 1, cx, cy)) / .45));
+        if (!fl(cx, cy + 1)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fz + eI(cx, cy + 1, cx, cy)) / .45));
         const corner = (ox, oy, ux, uy) => { if (!fl(cx + ox, cy + oy) && fl(cx + ox, cy) && fl(cx, cy + oy)) ao *= .55 + .45 * sm(Math.min(1, Math.hypot(ux, uy) / .5)); };
         corner(-1, -1, fx, fz); corner(1, -1, 1 - fx, fz); corner(-1, 1, fx, 1 - fz); corner(1, 1, 1 - fx, 1 - fz);
         if (gro) { // moss creeps out from the foot of the walls and lives in the seams between slabs
           const patch = fbm2(wx * 1.1 + 13, wz * 1.1 + 5, 3), edge = Math.min(1, (1 - ao) * 1.8);
           let mL = sm(Math.min(1, Math.max(0, (patch - .7 + edge * .45) / .1)));
-          if (k !== K.CORR) mL = Math.max(mL, (1 - seamK) * sm(Math.min(1, Math.max(0, (patch - .42) / .16))));
+          if (k !== K.CORR) mL = Math.max(mL, (1 - seamK) * sm(Math.min(1, Math.max(0, (patch - .42) / .16))) * (1 - care));   // (kept: the joints are pointed, nothing grows in them)
+          mL *= 1 - .75 * care;   // (kept levels: scrubbed)
           if (mL > .002) { mIdx.push(ri); mRgb.push(r * 255 * ao, gg * 255 * ao, b * 255 * ao); mL_.push(mL); }
           const hb = Math.min(1, this.habAt(wx, wz) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb); r *= tt[0]; gg *= tt[1]; b *= tt[2];
         }
         d[i] = Math.min(255, r * 255 * ao); d[i + 1] = Math.min(255, gg * 255 * ao); d[i + 2] = Math.min(255, b * 255 * ao); d[i + 3] = 255;
+        if (footW && (px & 3) === 0 && (py & 3) === 0) { const fa = footAcc; fa[0] += d[i]; fa[1] += d[i + 1]; fa[2] += d[i + 2]; fa[3]++; }
         rg[ri] = rough;
       }
     }
     ctx.putImageData(img, 0, 0);
+    c.footSum = footAcc;
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     const nTex = heightToNormal(fh, mw, mh, 2.2, false, 1); nTex.anisotropy = 4;
     const rcv = document.createElement("canvas"); rcv.width = cw; rcv.height = ch;
@@ -1147,7 +1365,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   buildWallChunk(c, group) {
     const { x0, y0, x1, y1 } = c;
     const mk = () => ({ pos: [], uv: [], col: [], idx: [], nrm: [] });
-    const M = mk(), RB = mk();
+    const M = mk(), RB = mk(), WA = [], washAmt = this.washAmt || 0, washTop = this.washTop || 0, washFull = !!this.washFull, keptWall = (this.care || 0) > .5;
+    let faceRoom = false;   // (the face being built looks into a room: only those were whitewashed)
     /* the wall's normals come from its shape (the positions either side of each vertex), not from the triangles
        of the one square: each square is its own grid, so computeVertexNormals left a crease in the shading at
        every square's and chunk's edge where the stone runs on unbroken */
@@ -1168,6 +1387,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const sideOpen = (dx, dy) => !this.isWallAt(x + dx, y + dy);
       const sideDiff = (dx, dy) => this.isWallAt(x + dx, y + dy) && this.lowWall(x + dx, y + dy) !== low && low === false;
       const eW = sideOpen(-1, 0), eE = sideOpen(1, 0), eN = sideOpen(0, -1), eS = sideOpen(0, 1);
+      const IC = this.wallIns() ? [this.insetCorner(x, y), this.insetCorner(x + 1, y), this.insetCorner(x, y + 1), this.insetCorner(x + 1, y + 1)] : null;
       /* in the Mines, stretches of wall lean out over the floor (a smooth field, so neighbours stay joined) and
          stones are missing from the faces: dark gaps a stone deep, laid in courses */
       const leanAt = (wx, wz) => rw ? 1 + 2.6 * rw * sm(Math.min(1, Math.max(0, (fbm2(wx * .33 + 19, wz * .33 + 5, 2) - .55) / .15))) : 1;
@@ -1179,8 +1399,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const place = (u, v, yy) => {
         let ox = 0, oz = 0; const k = LEAN * yy * leanAt(x + u, y + v);
         const onW = eW && u < 1e-6, onE = eE && u > 1 - 1e-6, onN = eN && v < 1e-6, onS = eS && v > 1 - 1e-6;
-        if (onW) ox += k; if (onE) ox -= k; if (onN) oz += k; if (onS) oz -= k;
+        /* the batter: a point on the wall's edge leans away from the open ground it touches. Worked out from the
+           point, not the square: at an inside corner the corner square touches open ground only at its one corner,
+           and its two neighbours each leaned their own way, so the faces came apart up the corner (a slot into
+           the wall). Now every square sharing the point moves it alike */
+        const bu = u < 1e-6 ? 0 : u > 1 - 1e-6 ? 1 : -1, bv = v < 1e-6 ? 0 : v > 1 - 1e-6 ? 1 : -1;
+        if (bu >= 0 || bv >= 0) {
+          let sx = 0, sz = 0;
+          for (const cx of bu < 0 ? [x] : [x + bu - 1, x + bu]) for (const cz of bv < 0 ? [y] : [y + bv - 1, y + bv]) {
+            if (this.isWallAt(cx, cz)) continue;
+            sx += cx + .5 - (x + u); sz += cz + .5 - (y + v);
+          }
+          if (Math.abs(sx) > 1e-6) ox -= Math.sign(sx) * k; if (Math.abs(sz) > 1e-6) oz -= Math.sign(sz) * k;
+        }
         if ((onW || onE) && (onN || onS)) { ox += onW ? CHAMF : -CHAMF; oz += onN ? CHAMF : -CHAMF; }
+        if (IC) { ox += (IC[0][0] * (1 - u) + IC[1][0] * u) * (1 - v) + (IC[2][0] * (1 - u) + IC[3][0] * u) * v; oz += (IC[0][1] * (1 - u) + IC[1][1] * u) * (1 - v) + (IC[2][1] * (1 - u) + IC[3][1] * u) * v; }   // set back from the room (insetAt)
         const wx = x + u, wz = y + v, f = 2.0, a = .03;
         const jx = (vn3(wx * f, yy * f, wz * f) - .5) * 2 * a, jz = (vn3(wx * f + 17.3, yy * f, wz * f) - .5) * 2 * a;
         return [wx + ox + jx, yy, wz + oz + jz];
@@ -1197,9 +1430,30 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           const hb = Math.min(1, this.habAt(px, pz) * 1.4); [tr, tg, tb] = mossTint(gro, m * hb, m * .7 * hb);
         }
         M.col.push(b * (py < .3 ? .93 : 1) * tr, b * .97 * tg, b * .92 * tb);
+        // limewash (washU): on the faces, not the tops nor a missing stone's hollow; it lets go low down, where the
+        // damp rises and boots and mops knock it, and where water comes through
+        let wa = 0;
+        if (washAmt > 0 && !gap && (washTop || (!top && faceRoom))) wa = top || washFull ? washAmt : washAmt * (.45 + .55 * sm(Math.min(1, py / .32))) * (1 - .2 * this.seep(px, pz));
+        WA.push(wa);
       };
       const base = M.pos.length / 3, TW = NS + 3, tg = new Array(TW * TW);
-      const tp = (i, j) => { const q = (j + 1) * TW + i + 1; return tg[q] || (tg[q] = place(i / NS, j / NS, this.wallTop(x + i / NS, y + j / NS, low, bt))); };
+      /* kept levels (depth.js): the plaster turns over the wall's top edges, round, not cut square. The top's rim comes
+         down RND, its next row a little, and the faces stop where the rim starts; the normals (nrmOf) round it off */
+      const RND = keptWall ? (low ? .06 : .1) : 0;
+      /* by where the point is, not by which square asks: every square sharing a point (an inside corner's above
+         all, where the corner square faces no room but its neighbours do) lowers it the same, so the tops and faces
+         stay joined. Down RND on the edge of open ground, a little a step in from it */
+      const rimW = (wx, wz) => {
+        if (!RND) return 0;
+        let d = 9;
+        for (let cz = Math.floor(wz) - 1; cz <= Math.floor(wz) + 1; cz++) for (let cx = Math.floor(wx) - 1; cx <= Math.floor(wx) + 1; cx++) {
+          if (this.isWallAt(cx, cz)) continue;
+          const ex = Math.max(cx - wx, 0, wx - cx - 1), ez = Math.max(cz - wz, 0, wz - cz - 1); d = Math.min(d, Math.hypot(ex, ez));
+        }
+        return d < 1e-4 ? RND : d < 1 / NS + 1e-4 ? RND * .3 : 0;
+      };
+      const rimOf = (i, j) => rimW(x + i / NS, y + j / NS);
+      const tp = (i, j) => { const q = (j + 1) * TW + i + 1; return tg[q] || (tg[q] = place(i / NS, j / NS, this.wallTop(x + i / NS, y + j / NS, low, bt) - rimOf(i, j))); };
       for (let j = 0; j <= NS; j++) for (let i = 0; i <= NS; i++) {
         const p = tp(i, j);
         M.pos.push(p[0], p[1], p[2]); M.uv.push(p[0] / WALL_U, p[2]); tint(p[0], p[1], p[2], true);
@@ -1209,13 +1463,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const side = (dx, dy) => {
         if (!(sideOpen(dx, dy) || sideDiff(dx, dy))) return;
         const mrows = rw && !low ? 11 : 7, b0 = M.pos.length / 3, fi = dx ? (dx > 0 ? 1 : 2) : (dy > 0 ? 3 : 4);
+        { const nk = this.kAt(x + dx, y + dy); faceRoom = nk === K.ROOM || nk === K.FEAT || nk === K.FOUNT; }
         const uvOf = (t) => dx === -1 ? [0, t] : dx === 1 ? [1, 1 - t] : dy === -1 ? [1 - t, 0] : [t, 1];
         /* a point on this face by its column ti and row j (either may run a step past the square, into the
            next one's columns: the same stone, so the same point), with a missing stone's gap pushed in */
         const FW = NS + 3, fg = new Array(FW * (mrows + 1));
         const fp = (ti, j) => { const q = j * FW + ti + 1; return fg[q] || (fg[q] = fp0(ti, j)); };
         const fp0 = (ti, j) => {
-          const [u, v] = uvOf(ti / NS), top = this.wallTop(x + u, y + v, low, bt), yy = top * j / mrows, p = place(u, v, yy);
+          const [u, v] = uvOf(ti / NS), top = this.wallTop(x + u, y + v, low, bt) - rimW(x + u, y + v), yy = top * j / mrows, p = place(u, v, yy);
           const gp = j > 0 && j < mrows && ((ti % NS) + NS) % NS !== 0 ? gapAt(dx ? y + v : x + u, yy, fi) : 0;
           if (gp) { p[0] -= dx * .07; p[2] -= dy * .07; }
           p.gp = gp; return p;
@@ -1264,7 +1519,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const nk = this.kAt(x + dx, y + dy), rock = this.isRock(x + dx, y + dy); if (!(nk === K.WALL || rock)) continue;
         const brk = rock ? .3 : sm(Math.min(1, Math.max(0, (fbm2((x + dx + .5) * .5 + 3, (y + dy + .5) * .5 + 7, 3) - .5) / .2)));
         const wr = nk === K.WALL && !(town && town[idx(x + dx, y + dy)] === 3) ? ru : 0;
-        const n = Math.floor(rnd() * 2.2 + brk * 4 * (1 + wr));
+        const n = (this.care || 0) > .5 ? 0 : Math.floor(rnd() * 2.2 + brk * 4 * (1 + wr));   // (kept levels: swept)
         for (let q = 0; q < n; q++) {
           const along = (rnd() - .5) * .9, inw = .38 - rnd() * .22 * (1 + brk);
           const px = x + .5 + (dx ? dx * inw : along), pz = y + .5 + (dy ? dy * inw : along);
@@ -1288,6 +1543,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       gg.setAttribute("uv", new THREE.Float32BufferAttribute(M.uv, 2));
       gg.setAttribute("color", new THREE.Float32BufferAttribute(M.col, 3));
       gg.setAttribute("normal", new THREE.Float32BufferAttribute(M.nrm, 3));
+      gg.setAttribute("aWash", new THREE.Float32BufferAttribute(WA, 1));
       gg.setIndex(M.idx);
       const m = new THREE.Mesh(gg, this.wallMat); m.castShadow = m.receiveShadow = true; group.add(m);
     }
@@ -1415,6 +1671,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const LEAN = .075, k = LEAN * yy;
     const wx = dy ? a : x + (dx > 0 ? 1 : 0), wz = dy ? y + (dy > 0 ? 1 : 0) : a;
     let px = wx - dx * k + dx * o, pz = wz - dy * k + dy * o;
+    if (this.wallIns()) { const q = this.insetAt(x, y, wx - x, wz - y); px += q[0]; pz += q[1]; }   // (kept levels: set back from the room)
     if (wobble) { const f = 2.0, j = .03; px += (vn3(wx * f, yy * f, wz * f) - .5) * 2 * j; pz += (vn3(wx * f + 17.3, yy * f, wz * f) - .5) * 2 * j; }
     return [px, yy, pz];
   }
@@ -1433,11 +1690,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      set on the rock (plants, timber, webs, drips) asks this, so it sits on what's drawn */
   rockAt(px, pz, lay) {   // lay: the rock as it will be once all round it is seen (the layout's floors), not as drawn now
     const fl = lay ? (x, y) => this.trueFloorish(x, y) : (x, y) => this.floorish(x, y), rk = lay ? (x, y) => this.trueRock(x, y) : (x, y) => this.isRock(x, y);
-    let d = 9, qx = px, qz = pz;
+    const wl = lay ? (x, y) => this.trueWall(x, y) : (x, y) => this.isWallAt(x, y);
+    let d = 9, qx = px, qz = pz, wt = 9, dwl = 9;
     for (let cz = Math.floor(pz) - 2; cz <= Math.floor(pz) + 2; cz++) for (let cx = Math.floor(px) - 2; cx <= Math.floor(px) + 2; cx++) {
-      if (!fl(cx, cz)) continue;
+      const isF = fl(cx, cz); if (!isF && !wl(cx, cz)) continue;
       const nx = Math.min(Math.max(px, cx), cx + 1), nz = Math.min(Math.max(pz, cz), cz + 1), dd = Math.hypot(px - nx, pz - nz);
-      if (dd < d) { d = dd; qx = nx; qz = nz; }
+      if (isF) { if (dd < d) { d = dd; qx = nx; qz = nz; } continue; }
+      // a room's wall: where a tunnel comes up to a room the rock comes down onto the wall's top and rises away from it,
+      // never standing over the wall with its end open to look in by (a low wall, on the camera's side, most of all)
+      if (dd < 1.2) { const t = this.wallTop(nx, nz, this.lowWall(cx, cz), !!(this.town && this.town[idx(cx, cz)] === 3), true) - .03 + dd * 1.1; if (t < wt) wt = t; if (dd < dwl) dwl = dd; }
     }
     if (d > 1.5) return null;
     const south = d > 1e-3 ? (pz - qz) / d : 0;
@@ -1455,10 +1716,26 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // hollows: stretches where the face stands back from the floor
     const o = ((levelSeed >>> 0) % 991) * .37, hol = sm(Math.min(1, Math.max(0, (fbm2(px * .6 + o, pz * .6 - o, 2) - .54) / .14))) * .24;
     de = Math.max(0, de - hol);
-    return { d, de, south, qx, qz, h: this.rockSurf(px, pz, de, south) };
+    return { d, de, south, qx, qz, h: Math.min(this.rockSurf(px, pz, de, south), wt), onWall: dwl < 1e-3 };
   }
   /* the mesh's own wobble, so what's set on the rock can follow it */
   rockJit(px, pz) { return [(vn2(px * 3 + 5, pz * 3) - .5) * .16, (vn2(px * 3, pz * 3 + 9) - .5) * .16]; }
+  /* one of the rock mesh's points away from the floor, as buildRockChunk puts it: its height and wobble, and d as
+     rockAt's. photo.js's stone (unknownStone) meets the rock on these same points, so the two close up. null where
+     the rock mesh has none (well away from any floor) */
+  rockVert(px, pz) {
+    const ra = this.rockAt(px, pz); if (!ra) return null;
+    const rise = sm(Math.min(1, ra.de / .36)), [jx, jz] = ra.d > .02 && !ra.onWall ? this.rockJit(px, pz) : [0, 0];   // (held to the wall's face where it meets one)
+    let h = ra.h + (ra.de > 0 ? (vn2(px * 7, pz * 7) - .5) * .06 * rise : 0);
+    h = Math.max(h, .012);   // worn back to the floor (a bend's inside, a hollow): a hair over it, so the rock wins over the floor's plane (which runs under all, painted near black on stone) and the two don't fight as the camera turns
+    return { h, jx, jz, d: ra.d };
+  }
+  footSet() {
+    const a = [0, 0, 0, 0]; for (const c of this.chunks || []) if (c.floor && c.footSum) for (let k = 0; k < 4; k++) a[k] += c.footSum[k];
+    if (a[3] < 8) { this.rockFootU.value.w = 0; return; }
+    const lin = (v) => { v /= 255 * a[3]; return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); };
+    this.rockFootU.value.set(lin(a[0]), lin(a[1]), lin(a[2]), 1);
+  }
   buildRockChunk(c, group) {
     const S = 5, i0 = c.x0 * S, i1 = c.x1 * S, j0 = c.y0 * S, j1 = c.y1 * S, NX = i1 - i0, NZ = j1 - j0;
     const floorish0 = (x, y) => this.floorish(x, y);
@@ -1472,11 +1749,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       let touchRock = false, touchFloor = false;
       for (const cx of cxs) for (const cz of czs) { if (rock0(cx, cz)) touchRock = true; if (floorish0(cx, cz)) touchFloor = true; }
       if (!touchRock) continue;
-      let d = 0, de = 0, hgt = 0;
-      if (!touchFloor) { const ra = this.rockAt(px, pz); if (!ra) continue; d = ra.d; de = ra.de; hgt = ra.h; }
-      const rise = sm(Math.min(1, de / .36));
-      hgt += de > 0 ? (vn2(px * 7, pz * 7) - .5) * .06 * rise : 0;
-      const [jx, jz] = d > .02 ? this.rockJit(px, pz) : [0, 0];
+      let d = 0, hgt = 0, jx = 0, jz = 0;
+      if (!touchFloor) { const rv = this.rockVert(px, pz); if (!rv) continue; ({ d, jx, jz } = rv); hgt = rv.h; }
       vid[j * (NX + 1) + i] = pos.length / 3;
       pos.push(px + jx, hgt, pz + jz); uv.push((px + jx) * .8 + hgt * .35, (pz + jz) * .8 + hgt * .55);
       let b = (.55 + .5 * vn3(px * 1.4, hgt * 1.4, pz * 1.4)) * (1 - .85 * sm(Math.min(1, Math.max(0, (d - .55) / .9))));
@@ -1504,32 +1778,53 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* for photographs only (see photo.js): stone wherever nothing is known, so that what's known is hollowed out of
-     something. The same stone everywhere unknown, so it says nothing about what's really there. out: which squares */
+     something. The same stone everywhere unknown, so it says nothing about what's really there. out: which squares.
+     It also carries on the tunnels' rock: that mesh is only a face toward the tunnel and stops a square and a half
+     from the floor, an open lip seen from the side. So it covers all the stone the rock mesh doesn't, seen or not,
+     meets the rock on the rock's own points (the same grid: rockVert) and holds the rock's top out from it before it
+     settles to its own. What shows of it is up to photo.js (the sight texture), as for everything else. */
   unknownStone(out) {
-    const S = 4, NX = W * S, NZ = H * S, vid = new Int32Array((NX + 1) * (NZ + 1)).fill(-1), pos = [], uv = [], col = [], ix = [];
+    const S = 5, NX = W * S, NZ = H * S, NV = (NX + 1) * (NZ + 1), vid = new Int32Array(NV).fill(-1), onR = new Uint8Array(NV), pos = [], uv = [], col = [], ix = [];
     for (let i = 0; i < N; i++) out[i] = (this.cls[i] === K.STONE || this.cls[i] === 255) && !this.seenStone[i] ? 1 : 0;
-    const un = (x, y) => !inb(x, y) || out[idx(x, y)] === 1;
+    const un = (x, y) => !inb(x, y) || out[idx(x, y)] === 1, stoneSq = (x, y) => !inb(x, y) || this.cls[idx(x, y)] === K.STONE || this.cls[idx(x, y)] === 255;
+    const rockB = (px, pz, h, d) => (.55 + .5 * vn3(px * 1.4, h * 1.4, pz * 1.4)) * (1 - .85 * sm(Math.min(1, Math.max(0, (d - .55) / .9)))) * (.55 + .45 * Math.min(1, h / .35));   // as buildRockChunk shades it
+    const put = (v, x, h, z, b) => { vid[v] = pos.length / 3; pos.push(x, h, z); uv.push(x * .8 + h * .35, z * .8 + h * .55); col.push(b * .9, b * .96, b * 1.08); };
     for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) {
-      const px = i / S, pz = j / S, X0 = Math.floor(px - 1e-3), X1 = Math.floor(px + 1e-3), Z0 = Math.floor(pz - 1e-3), Z1 = Math.floor(pz + 1e-3);
-      let touch = false; for (const cx of [X0, X1]) for (const cz of [Z0, Z1]) if (un(cx, cz)) touch = true;
+      const v = j * (NX + 1) + i, px = i / S, pz = j / S, X0 = Math.floor(px - 1e-3), X1 = Math.floor(px + 1e-3), Z0 = Math.floor(pz - 1e-3), Z1 = Math.floor(pz + 1e-3);
+      let touch = false, onRock = false, onFloor = false;
+      for (const cx of [X0, X1]) for (const cz of [Z0, Z1]) { if (stoneSq(cx, cz)) touch = true; if (this.isRock(cx, cz)) onRock = true; if (this.floorish(cx, cz)) onFloor = true; }
       if (!touch) continue;
-      let d = 4, qz = pz, dw = 4;
+      // one of the rock mesh's own points: the same, exactly
+      if (onRock) {
+        if (onFloor) { onR[v] = 1; put(v, px, 0, pz, rockB(px, pz, 0, 0)); continue; }
+        const rv = this.rockVert(px, pz);
+        if (rv) { onR[v] = 1; put(v, px + rv.jx, rv.h, pz + rv.jz, rockB(px, pz, rv.h, rv.d)); continue; }
+      }
+      let d = 4, qz = pz, dw = 4, dr = 4, dwl = 4, wt = 9;
       for (let cz = Z0 - 3; cz <= Z1 + 3; cz++) for (let cx = X0 - 3; cx <= X1 + 3; cx++) {
         if (un(cx, cz)) continue;
         const nx = Math.min(Math.max(px, cx), cx + 1), nz = Math.min(Math.max(pz, cz), cz + 1), dd = Math.hypot(px - nx, pz - nz);
-        if (this.floorish(cx, cz)) { if (dd < d) { d = dd; qz = nz; } } else if (dd < dw) dw = dd;
+        if (this.floorish(cx, cz)) { if (dd < d) { d = dd; qz = nz; } } else {
+          if (dd < dw) dw = dd; if (dd < dr && this.isRock(cx, cz)) dr = dd;
+          if (dd < 1.2 && this.isWallAt(cx, cz)) { const t = this.wallTop(nx, nz, this.lowWall(cx, cz), !!(this.town && this.town[idx(cx, cz)] === 3)) + dd * 1.1; if (t < wt) { wt = t; dwl = dd; } }
+        }
       }
       const near = Math.min(d, dw), so = d > 1e-3 && d < 4 ? (pz - qz) / d : 0, up = sm(Math.min(1, Math.max(0, (near - .3) / 2.4)));
       const south = 1 - .66 * sm(Math.min(1, Math.max(0, (so - .2) / .6))) * (1 - sm(Math.min(1, Math.max(0, (d - 1.4) / 1.6))));
       const top = .86 + .42 * up + .55 * fbm2(px * .55, pz * .55, 3) * (.35 + .65 * up) + (vn2(px * 4.2, pz * 4.2) - .5) * .18;
-      const h = sm(Math.min(1, (d < .02 ? 0 : d) / .36)) * top * south;   // it banks up from open ground, and stays under the tops of walls
+      let h = sm(Math.min(1, (d < .02 ? 0 : d) / .36)) * top * south;   // it banks up from open ground, and stays under the tops of walls
+      const kr = d > .02 && d < 4 ? 1 - sm(Math.min(1, dr / 1.6)) : 0;   // near a tunnel's rock: its top held out, and its shade
+      if (kr > 0) h = Math.max(h, this.rockSurf(px, pz, 1, so) * kr);
+      if (wt < h) h = wt;   // beside a wall no higher than the wall's top (a low one, on the camera's side, most of all), rising away from it: never a gap over the wall to see in by
       const jx = near > .02 ? (vn2(px * 3 + 5, pz * 3) - .5) * .16 : 0, jz = near > .02 ? (vn2(px * 3, pz * 3 + 9) - .5) * .16 : 0;
-      vid[j * (NX + 1) + i] = pos.length / 3; pos.push(px + jx, h, pz + jz); uv.push((px + jx) * .8 + h * .35, (pz + jz) * .8 + h * .55);
-      const b = (.5 + .5 * vn3(px * 1.4, h * 1.4, pz * 1.4)) * (.62 - .3 * up) * (.5 + .5 * Math.min(1, h / .35)); col.push(b * .9, b * .96, b * 1.08);
+      const bf = (.5 + .5 * vn3(px * 1.4, h * 1.4, pz * 1.4)) * (.62 - .3 * up) * (.5 + .5 * Math.min(1, h / .35));
+      put(v, px + jx, h, pz + jz, bf + (rockB(px, pz, h, d) - bf) * kr);
     }
     for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-      if (!un(Math.floor(i / S), Math.floor(j / S))) continue;
-      const a = vid[j * (NX + 1) + i], b = vid[j * (NX + 1) + i + 1], c = vid[(j + 1) * (NX + 1) + i], d = vid[(j + 1) * (NX + 1) + i + 1];
+      if (!stoneSq(Math.floor(i / S), Math.floor(j / S))) continue;
+      const va = j * (NX + 1) + i, vb = va + 1, vc = va + NX + 1, vd = vc + 1;
+      if (onR[va] && onR[vb] && onR[vc] && onR[vd]) continue;   // the rock mesh has this bit
+      const a = vid[va], b = vid[vb], c = vid[vc], d = vid[vd];
       if (a < 0 || b < 0 || c < 0 || d < 0) continue; ix.push(a, c, b, b, c, d);
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
@@ -1679,35 +1974,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       } else if (kind === "stairs") {
         // built running north, then turned a quarter so the usual south-facing camera sees them
         // side on: up stairs climb to the east, down stairs drop east into their pit
-        // hewn, not cast: each tread a solid block, a little out of true, two stones' worth of shade
+        // an old wooden stair, once boarded over (stairs.js)
         const sg = new THREE.Group(); sg.rotation.y = -Math.PI / 2; g.add(sg);
-        const jit = (q, k) => hq(i * 7.3 + q * 3.1 + k) - .5;
-        if (sub === "down") {
-          // a well: seven treads cut down into the rock, past where the lamp can follow from above
-          const st = [pm("#6c665d", { flatShading: true }), pm("#625c54", { flatShading: true })], wl = pm("#57524b", { flatShading: true, roughness: 1 });
-          const D = 1.6;
-          for (let q = 0; q < 7; q++) {
-            const top = -.04 - q * .15, h = D + top;
-            const m = this.addMesh(sg, new THREE.BoxGeometry(.86, h, .16), st[q & 1], 0, top - h / 2 + jit(q, 1) * .015, .40 - q * .135);
-            m.rotation.y = jit(q, 2) * .05;
-          }
-          this.addMesh(sg, new THREE.BoxGeometry(.07, D, 1), wl, -.465, -D / 2, 0);
-          this.addMesh(sg, new THREE.BoxGeometry(.07, D, 1), wl, .465, -D / 2, 0);
-          this.addMesh(sg, new THREE.BoxGeometry(.86, D, .07), wl, 0, -D / 2, -.47);
-          // a worn kerb round the three sides you can't walk in from
-          const kb = pm("#4c4740", { flatShading: true, roughness: .95 });
-          this.addMesh(sg, new THREE.BoxGeometry(.09, .045, 1.02), kb, -.47, .0225, 0);
-          this.addMesh(sg, new THREE.BoxGeometry(.09, .045, 1.02), kb, .47, .0225, 0);
-          this.addMesh(sg, new THREE.BoxGeometry(.86, .045, .09), kb, 0, .0225, -.475);
-        } else {
-          // a flight of five, solid to the floor, climbing to where the ceiling would be
-          const st = [pm("#5a554e", { flatShading: true, roughness: .95 }), pm("#524d46", { flatShading: true, roughness: .95 })];
-          for (let q = 0; q < 5; q++) {
-            const h = .16 * (q + 1) + jit(q, 1) * .015, wq = .8 + jit(q, 3) * .04;
-            const m = this.addMesh(sg, new THREE.BoxGeometry(wq, h, .19), st[q & 1], 0, h / 2, .36 - q * .18);
-            m.rotation.y = jit(q, 2) * .05;
-          }
-        }
+        // the boards pried off a hatch lie beside it, on plain floor: behind it if they can, where they hide nothing
+        const floorAt = (dx, dy) => { const t = this.layTyp(x + dx, y + dy); return t < 0 ? this.kAt(x + dx, y + dy) === K.ROOM : t === 25; };   // from the layout: they don't move as more is seen
+        const beside = sub !== "down" ? null : floorAt(0, -1) ? 0 : floorAt(-1, 0) ? 1 : floorAt(1, 0) ? 3 : floorAt(0, 1) ? 2 : null;
+        buildStairs(this, sg, pm, sub, cellRng(x, y, 89), beside);
       } else if (kind === "ladder") {
         const wd = pm("#4e3a26", { flatShading: true });
         const lean = new THREE.Group(); g.add(lean); lean.rotation.x = sub === "up" ? -.25 : .25; lean.position.y = sub === "up" ? 0 : -.6;
@@ -1802,17 +2074,22 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     geo.setAttribute("color", new THREE.BufferAttribute(c, 3));
     return geo;
   }
-  /* which fountain this is (fountains.js): a town's well, the Oracle's spring at Delphi (known once you've seen
-     her: her four fountains stand round her), the basement's spring on the first level, or a spring */
+  /* which fountain this is (fountains.js): a town's well, the Oracle's spring at Delphi (the four in her own
+     room, readDelphi: so from the first sight of them, not only once she's been seen), the basement's spring on
+     the first level, or a spring */
   fountKind(i) {
     if (this.town && this.town.some((v) => v)) return "well";
-    if (this.oracleHere()) return "castalia";
-    return this.base ? "basement" : "spring";
+    const d = this.delphi, x = i % W, y = (i / W) | 0;
+    if (d && x >= d[0] && x <= d[2] && y >= d[1] && y <= d[3]) return "castalia";
+    return this.base >= 1 ? "basement" : "spring";
   }
-  oracleHere() {
-    if (this.oracleLv === this.ledger) return true;
-    for (const e of this.ents) if (e.seen && !e.dead && MONS[this.speciesOf(e.glyph)]?.[0] === "Oracle") { this.oracleLv = this.ledger; this.oraclePos = [e.x, e.y]; return true; }
-    return false;
+  /* the Oracle's room on her level (patch 0035), as built: its floor's corners, and its middle, where she sits
+     and the springs turn their basins (fountains.js). null anywhere else. */
+  readDelphi() {
+    const M = this.M, p = this.delphiPtr; this.delphi = this.oraclePos = null;
+    if (!p || !M._sdnethack_delphi(p)) return;
+    const d = this.delphi = [0, 4, 8, 12].map((o) => M.getValue(p + o, "i32"));
+    this.oraclePos = [(d[0] + d[2]) >> 1, (d[1] + d[3]) >> 1];
   }
   /* an altar: a horned table of hewn stone at the back (north) of a low step. Whoever is on the square stands on
      the step in front of it (ALTAR.sy, ALTAR.sz), and what lies on the square lies on the slab (setOnProp). */
@@ -2290,12 +2567,18 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   initPost() {
     const rt = this.rt, aoRT = this.aoRT;
     this.postMat = new THREE.ShaderMaterial({
-      uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) },
-        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null } },
+      uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaft: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaftB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
+        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
-        uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3]; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
-        uniform sampler2D tPre,tFogLo; uniform float uStage,uHaze,uPhR,uPhZ,uFar,uFogPass,uFogLo; uniform int uSteps; uniform vec4 uPh; uniform vec3 uPhC;   // photo mode: in two stages (its lens comes between), air to catch the light, and its light
+        uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3],uShaft[4],uShaftB[4]; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
+        uniform sampler2D tPre,tFogLo; uniform float uStage,uHaze,uPhR,uPhZ,uFar,uFogPass,uFogLo; uniform int uSteps; uniform vec4 uPh,uPhSub; uniform vec3 uPhC;   // photo mode: in two stages (its lens comes between), air to catch the light, and its light
+        /* the photograph's light in the air knows nothing of shadows, so round the light the lit air lay over the floor and
+           filled the subject's shadow in (a disc with none, the shadow carrying on only beyond it). The subject is what
+           stands nearest it: as a column (uPhSub: x, z, height, radius) it shades the air behind it */
+        float segD_(vec3 p1,vec3 q1,vec3 p2,vec3 q2){ vec3 d1=q1-p1,d2=q2-p2,r=p1-p2; float a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),c=dot(d1,r),b=dot(d1,d2),dn=a*e-b*b;
+          float s=dn>1e-6?clamp((b*f-c*e)/dn,0.0,1.0):0.0, t=(b*s+f)/e; if(t<0.0){t=0.0;s=clamp(-c/a,0.0,1.0);} else if(t>1.0){t=1.0;s=clamp((b-c)/a,0.0,1.0);} return length(p1+d1*s-p2-d2*t); }
+        float phSub_(vec3 p){ if(uPhSub.w<=0.0) return 1.0; return smoothstep(uPhSub.w*0.5,uPhSub.w*1.6,segD_(p,uPh.xyz,vec3(uPhSub.x,0.0,uPhSub.y),vec3(uPhSub.x,uPhSub.z,uPhSub.y))); }
         uniform sampler2D tScene,tAO; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu; uniform vec3 uFlash; varying vec2 vUv;
         float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
@@ -2306,6 +2589,22 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           return mix(mix(mix(h3(i),h3(i+vec3(1.0,0.0,0.0)),f.x),mix(h3(i+vec3(0.0,1.0,0.0)),h3(i+vec3(1.0,1.0,0.0)),f.x),f.y),
                      mix(mix(h3(i+vec3(0.0,0.0,1.0)),h3(i+vec3(1.0,0.0,1.0)),f.x),mix(h3(i+vec3(0.0,1.0,1.0)),h3(i+vec3(1.0,1.0,1.0)),f.x),f.y),f.z);}
         ${INSIDE_GLSL}
+        /* daylight down a window well (basement.js wellsFor, updateWells): uShaft x along the wall, z the wall's face, w
+           half the window's width, k how much; uShaftB its bottom and top. A point is in the light if, followed back
+           up the way the light came, it reaches the window; the bars' shadows sharp near it and softer further off */
+        const vec3 SD_=vec3(0.1,-0.6,0.794);
+        float shaftAt(vec3 p,float barK){
+          float s=0.0;
+          for(int q=0;q<4;q++){ vec4 a=uShaft[q]; if(a.z<0.003) continue; vec4 b=uShaftB[q];
+            float t=(p.z-a.y)/SD_.z; if(t<0.0||p.y<-0.02) continue;
+            vec3 o=p-SD_*t; float u=o.x-a.x, pe=0.02+0.07*t;
+            float m=smoothstep(a.w+pe,a.w-pe,abs(u))*smoothstep(b.x-pe,b.x+pe,o.y)*smoothstep(b.y+pe,b.y-pe,o.y);
+            float bf=abs(fract((u+a.w)/a.w*2.0+0.5)-0.5)*a.w*0.5;   // distance to the nearest bar (at -w/2, 0, w/2)
+            float bm=mix(0.35,1.0,smoothstep(0.004,0.016+0.05*t,bf));
+            float hb=abs(o.y-(b.x+b.y)*0.5); bm*=mix(0.45,1.0,smoothstep(0.003,0.012+0.04*t,hb));
+            s+=a.z*m*mix(1.0,bm,barK)*exp(-t*0.35); }
+          return s;
+        }
         #define FOG_STEPS 72
         #define FOG_TOP 2.0
         /* the fog's density at a point. uAir: x density, y height, z drift speed (w unused). f is the fog
@@ -2385,16 +2684,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 }
                 if(uHaze>0.0) sg+=uHaze*kn_*(0.3+0.9*vn3(p*vec3(0.7,0.9,0.7)+vec3(uDrift.x,-uTime*0.04,uDrift.y)))*smoothstep(FOG_TOP,0.5,p.y);
                 float ins=0.0, il=1.0; if(uIn.w>0.003) ins=insideD(p,il); sg*=uInFog; pd*=uInFog; cd*=uInFog;
-                float tot=sg+pd+cd+ins;
+                float shd_=0.0; if(uShaft[0].z+uShaft[1].z+uShaft[2].z+uShaft[3].z>0.003){ shd_=shaftAt(p,0.25)*kn_; if(shd_>0.0) shd_*=0.75*(0.45+1.1*vn3(p*vec3(5.0,3.0,5.0)+vec3(0.0,-uTime*0.06,uTime*0.04))); }   // dust turning in the daylight
+                float tot=sg+pd+cd+ins+shd_;
                 if(tot>0.002){
                   float dl=length(p-uLamp), lk=uLampK*pow(clamp(1.0-dl/uReach,0.0,1.0),2.0);
                   float dn2=length(p-uNight), nk=uNightK*pow(clamp(1.0-dn2/3.2,0.0,1.0),2.0);   // the dark's own faint light around the hero
                   float ck=0.0; for(int q=0;q<3;q++) ck+=uCand[q].w*pow(clamp(1.0-length(p-uCand[q].xyz)/2.3,0.0,1.0),2.0);   // someone else's candle: a small warm halo in the fog
                   lk+=ck*0.8;
-                  vec3 Lf=(vec3(1.0,0.55,0.22)*lk*0.75+vec3(0.32,0.36,0.46)*nk*0.35+vec3(0.40,0.46,0.56)*vv.a*vv.r*mix(0.55,0.3,uFogDark)+uPhC*uPh.w*pow(clamp(1.0-length(p-uPh.xyz)/uPhR,0.0,1.0),2.0)*mix(0.1,1.0,smoothstep(uPhZ-0.5,uPhZ+0.5,dot(p-uCamPos,-uCamWorld[2].xyz)))+vec3(0.40,0.46,0.56)*fg.g*0.9+vec3(0.006,0.006,0.008)*(1.0-uFogDark))*uAirTint*(1.0+1.6*fg.a);   // vapour catches the light
+                  vec3 Lf=(vec3(1.0,0.55,0.22)*lk*0.75+vec3(0.32,0.36,0.46)*nk*0.35+vec3(0.40,0.46,0.56)*vv.a*vv.r*mix(0.55,0.3,uFogDark)+uPhC*uPh.w*phSub_(p)*pow(clamp(1.0-length(p-uPh.xyz)/uPhR,0.0,1.0),2.0)*mix(0.1,1.0,smoothstep(uPhZ-0.5,uPhZ+0.5,dot(p-uCamPos,-uCamWorld[2].xyz)))+vec3(0.40,0.46,0.56)*fg.g*0.9+vec3(0.006,0.006,0.008)*(1.0-uFogDark))*uAirTint*(1.0+1.6*fg.a);   // vapour catches the light
                   vec3 cc=cb_>0.75?vec3(0.22,0.72,0.16):vec3(0.39,0.38,0.34);
                   vec3 Lc=cc*cl_*(0.3+lk*0.7+nk*0.3+vv.a*vv.r*0.5);
-                  vec3 Li=(Lf*sg+Lf*vec3(2.6,2.45,2.25)*pd+Lc*cd+uInCol*il*(0.42+lk*0.7+nk*0.9)*ins)/tot;   // thrown-up dust scatters the light far more than fog
+                  vec3 Li=(Lf*sg+Lf*vec3(2.6,2.45,2.25)*pd+Lc*cd+uInCol*il*(0.42+lk*0.7+nk*0.9)*ins+vec3(0.85,0.76,0.6)*2.4*shd_)/tot;   // thrown-up dust scatters the light far more than fog
                   float al=1.0-exp(-tot*ds);
                   acc+=T*al*Li; T*=1.0-al;
                   if(T<0.03) break;
@@ -2444,6 +2744,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                   cauK=ca*wet*L*mix(1.4,0.8,smoothstep(0.05,0.4,P.y)); cauC=c;   // added after the fog, which would bury it
                 }
               }
+              if(uShaft[0].z+uShaft[1].z+uShaft[2].z+uShaft[3].z>0.003){ float sk_=shaftAt(P+vec3(0.0,0.015,0.0),1.0); if(sk_>0.001) c*=1.0+sk_*vec3(1.55,1.4,1.15); }   // where the daylight falls
             }
           }
           if(uIn.z>0.001){   // swallowed: what's outside goes dark, from the hero's feet outward
@@ -2625,7 +2926,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     put(box(this.rockMat));
     const plans = new Set();
     for (let i = 0; i < MONS.length; i++) {
-      const p = planOf(i, MONS[i][1]), k = p.type + JSON.stringify(p.o || {});
+      const p = planOf(i, MONS[i][1]), k = p.type + JSON.stringify(p.o || {}) + (p.o?.coat ? JSON.stringify(p.o.coat) : "") + (p.o?.detail || "");   // (each coat once: its paint is kept, skin.js)
       if (plans.has(k)) continue; plans.add(k);
       tryPut(() => this.mkFigure(p.type, "#888888", p.o).group);
     }
@@ -2668,7 +2969,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       "rrrrrrrrrrrrrrrrrrrr",
     ];
     const T = { r: 0, a: 3, b: 4, c: 5, d: 6, "-": 2, "|": 1, "+": 23, "#": 24, ".": 25, "<": 26, ">": 26, "{": 28, s: 30, "}": 16, T: 13 };
-    const was = { base: this.base, depthLook: this.depthLook, lay: this.lay, growth: this.growth, habitat: this.habitat };
+    const was = { base: this.base, depthLook: this.depthLook, lay: this.lay, growth: this.growth, habitat: this.habitat, care: this.care, washAmt: this.washAmt, washTop: this.washTop, washFull: this.washFull };
     const out = [], lay = new Uint8Array(N);
     const fill = () => {
       for (let y = 0; y < MAP.length; y++) for (let x = 0; x < MAP[y].length; x++) {
@@ -2682,6 +2983,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     try {
       for (const pass of [{ base: 1, depth: 1 }, { base: 0, depth: 8 }]) {
         fill(); this.lay = lay; this.base = pass.base; this.depthLook = pass.depth; this.growth = growthFor("The Dungeons of Doom", pass.depth, 0); this.habitat = null;
+        this.care = pass.base; this.washAmt = pass.base ? 1 : 0; this.washTop = pass.base; this.washFull = !!pass.base;   // (the kept look: lime render, window wells)
         try { this.updateHabitat?.(); } catch (e) { /* (plants want their habitat: without, fewer) */ }
         for (const [x0, y0] of [[0, 0], [10, 0], [0, 7], [10, 7]]) {
           const c = { x0, y0, x1: x0 + this.CW, y1: y0 + this.CH, group: null, dirty: false, own: [] };
@@ -2693,6 +2995,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     } finally {
       this.cls.fill(255); this.typ.fill(0); this.vis.fill(0); this.visNow.fill(0); this.lit.fill(0); this.seenStone.fill(0); this.stoneSeen.fill(0);
       this.lay = was.lay; this.base = was.base; this.depthLook = was.depthLook; this.growth = was.growth; this.habitat = was.habitat;
+      this.care = was.care; this.washAmt = was.washAmt; this.washTop = was.washTop; this.washFull = was.washFull; this.wells = []; this.wellsLay = undefined;   // (the stand-in's window panes stay with its kept chunks)
     }
     return out;
   }
@@ -2710,18 +3013,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   /* a step from where it is to (nx, ny): a curve that keeps the speed it already has (so a run, or a key held
      down, flows from square to square instead of stopping dead on each) and settles at the end. A fresh step sets
-     off briskly. The hero is quickest; a monster's pace goes by its size; delay holds a monster back a moment,
-     so after a turn they don't all set off on the same frame. */
-  moveEnt(e, nx, ny, delay = 0) {
+     off briskly. The hero takes .2 s; a monster's pace goes by its species' speed (stepDur): a fast one snaps
+     across, a slow one rises late and takes its time. rush: a step left over from the turn before, hurried
+     through. delay holds a monster back a moment, so after a turn they don't all set off on the same frame. */
+  moveEnt(e, nx, ny, delay = 0, rush = false) {
     const t = now(), tx = nx + .5, tz = ny + .5;
     let vx = 0, vz = 0;
     if (e.anim) { const v = this.animVel(e.anim, t); vx = v[0]; vz = v[1]; }
-    const dur = e === this.P ? .2 : e.pet ? .24 : .26 + .022 * Math.min(7, e.size ?? 2);
+    const isP = e === this.P, spd = isP ? 12 : this.speedOf(e);
+    const dur = isP ? .2 : rush ? .1 : stepDur(spd);
     const L = Math.hypot(tx - e.dx, tz - e.dz), sp = Math.hypot(vx, vz);
-    if (sp < .5 * L / dur && L > 0) { const k = .9 * L / dur; vx = (tx - e.dx) / L * k; vz = (tz - e.dz) / L * k; }   // from still: a brisk start
+    if (sp < .5 * L / dur && L > 0) { const k = (isP ? .9 : Math.min(1.45, Math.max(.35, .2 + .052 * spd))) * L / dur; vx = (tx - e.dx) / L * k; vz = (tz - e.dz) / L * k; }   // from still: a brisk start
     if (e.anim && delay) delay = 0;   // already on the move: no waiting mid-stride
-    e.anim = { fx: e.dx, fz: e.dz, vx, vz, tx, tz, t0: t + delay, dur };
+    e.anim = { fx: e.dx, fz: e.dz, vx, vz, tx, tz, t0: t + delay, dur, made: t };
     if (nx !== e.x || ny !== e.y) e.faceT = Math.atan2(nx - e.x, ny - e.y);
+    if (isP && (nx !== e.x || ny !== e.y)) for (const o of this.ents) if (o !== e) this.hurry(o);   // you move on: nobody's still finishing last turn's step
     if (e === this.P && this.sfx && (nx !== e.x || ny !== e.y) && !this.trans) this.sfx.space(this.openAt(nx, ny));   // the room's size, for the reverb (the steps come from the feet: heroFeet)
     e.x = nx; e.y = ny; e.lastMoveT = now();
   }
@@ -2736,7 +3042,32 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const d00 = (6 * k2 - 6 * k) / a.dur, d10 = 3 * k2 - 4 * k + 1, d01 = (-6 * k2 + 6 * k) / a.dur;
     return [d00 * a.fx + d10 * a.vx + d01 * a.tx, d00 * a.fz + d10 * a.vz + d01 * a.tz];
   }
-  snapEnt(e, nx, ny) { e.anim = null; e.x = nx; e.y = ny; e.dx = nx + .5; e.dz = ny + .5; e.lastMoveT = now(); }
+  speedOf(e) { const s = MONS[this.speciesOf(e.glyph)]?.[6]; return s > 0 ? s : s === 0 ? 3 : 12; }   // (one that never moves itself, pushed: heavily)
+  /* a walk of several squares in one turn (a fast monster, patch 0038): each step in turn, the next setting off
+     before the last settles, so it flows; e.x, e.y is where the game has it, the end, from the start */
+  walkEnt(e, path, delay) {
+    if (e.path?.length) { path = [...e.path.map(([x, y]) => [x, y, true]), ...path]; e.x = e.walkAt[0]; e.y = e.walkAt[1]; }   // what's left of the last walk: hurried, then on
+    const [x0, y0, r0] = path[0];
+    this.moveEnt(e, x0, y0, delay, !!r0); e.walkAt = [x0, y0];
+    e.path = path.length > 1 ? path.slice(1) : null;
+    const end = path[path.length - 1]; e.x = end[0]; e.y = end[1];
+  }
+  walkOn(e, t) {   // per frame: the next square of a walk, once this step is most of the way
+    const a = e.anim; if (a && (t - a.t0) / a.dur < .72) return;
+    const [nx, ny, r] = e.path.shift(), ex = e.x, ey = e.y;
+    e.x = e.walkAt[0]; e.y = e.walkAt[1]; this.moveEnt(e, nx, ny, 0, !!r); e.walkAt = [nx, ny];
+    e.x = ex; e.y = ey; if (!e.path.length) e.path = null;
+  }
+  /* the turn has moved on and this one's step is still under way: it finishes within r seconds, on the same
+     curve, so the picture is never behind the game (a slow one's long step, cut short by your next move) */
+  hurry(e, r = .12) {
+    const a = e.anim, t = now(); if (!a || t - (a.made ?? -9) < .05) return;   // (not a step this same turn set off)
+    if (a.t0 > t) a.t0 = t;
+    const k = (t - a.t0) / a.dur; if (k >= 1 || (1 - k) * a.dur <= r) return;
+    const nd = r / (1 - k), s = a.dur / nd; a.vx *= s; a.vz *= s; a.dur = nd; a.t0 = t - k * nd;
+    if (e.path) for (const p of e.path) p[2] = true;
+  }
+  snapEnt(e, nx, ny) { e.anim = null; e.path = null; e.x = nx; e.y = ny; e.dx = nx + .5; e.dz = ny + .5; e.lastMoveT = now(); }
 
 
   /* monsters from the map, matched between turns by the engine's m_id (sdnethack_mons), or by
@@ -2752,11 +3083,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if ((seen || shine) && (c.flags & MG.PET)) this.lastPet = MONS[this.speciesOf(c.glyph)]?.[0] || this.lastPet;
       if (seen || shine) cands.push({ x, y, glyph: c.glyph, ch: c.ch, color: c.color, pet: !!(c.flags & MG.PET), seen, shine, taken: false, mid: ids.get(i) || 0 });
     }
+    // the squares each stepped through this turn, in order (patch 0038)
+    const steps = new Map();
+    if (this.stepPtr) { const n = M._sdnethack_steps(this.stepPtr, 256); for (let k = 0; k < n; k++) { const g = (q) => M.getValue(this.stepPtr + (k * 3 + q) * 4, "i32"), id = g(0), to = g(2); if (!steps.has(id)) steps.set(id, []); steps.get(id).push([g(1), to & 255, to >> 8]); } }
+    const routeOf = (e, c) => {   // from where we last drew it to where it is now, square by square, or null
+      const st = c.mid && steps.get(c.mid); if (!st) return null;
+      let at = e.x | (e.y << 8); const path = [];
+      for (const [from, x, y] of st) if (from === at) { path.push([x, y]); at = x | (y << 8); }
+      return path.length && at === (c.x | (c.y << 8)) && path.every((p, q) => cheb(p[0], p[1], q ? path[q - 1][0] : e.x, q ? path[q - 1][1] : e.y) === 1) ? path : null;
+    };
     const live = this.ents.filter((e) => !e.leaving), pairs = [], done = new Set(), movers = [];
     const take = (e, c, far) => {
       done.add(e); c.taken = true; e.pet = c.pet;
-      if (e.x !== c.x || e.y !== c.y) { if (cheb(e.x, e.y, c.x, c.y) <= far) movers.push([e, c.x, c.y]); else this.snapEnt(e, c.x, c.y); }
+      if (e.x !== c.x || e.y !== c.y) { const route = !e.tele && routeOf(e, c); if (route) movers.push([e, route]); else if (cheb(e.x, e.y, c.x, c.y) <= far && !e.tele) movers.push([e, [[c.x, c.y]]]); else this.snapEnt(e, c.x, c.y); }
       e.seen = c.seen; e.shine = c.shine;
+      if (e.tele && e.tele.in == null && e.tele.out != null) e.tele.in = e.tele.out + TELE_GAP;   // seen go, and it's still in sight after all
     };
     // the same monster: it may have walked up to a few squares (a fast one), anything further is a jump
     for (const c of cands) if (c.mid) {
@@ -2776,9 +3117,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     // they set off one after another, the nearest first, rippling out from the hero; never long after the turn
     movers.sort((a, b) => cheb(a[0].x, a[0].y, this.ux, this.uy) - cheb(b[0].x, b[0].y, this.ux, this.uy));
-    movers.forEach(([e, x, y], n) => this.moveEnt(e, x, y, Math.min(.2, n * .05) + .03 * hq(e.phase * 7 + n)));
+    movers.forEach(([e, path], n) => this.walkEnt(e, path, Math.min(.2, n * .05) + .03 * hq(e.phase * 7 + n)));
+    if (movers.length) { const mv = new Set(movers.map((m) => m[0])); for (const e of live) if (!mv.has(e)) this.hurry(e); }   // a turn went by: whoever is still mid-step catches up
     const t = now();
     for (const e of live) if (!done.has(e)) {
+      if (e.dying === undefined && this.flyCells.has(idx(e.x, e.y))) continue;   // a beam drawn over it hides its glyph, not it: it stands there in it
       if (e.dying !== undefined) { e.dead = true; e.deathT = e.dying; e.leaving = e.dying; }   // it falls where it died
       else { e.leaving = t; e.seen = false; e.shine = false; }
     }
@@ -2793,6 +3136,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (c.ch === "~" && this.wormPtr) { e.inner.visible = false; e.wormTail = true; }   // the worm's one body runs through it (updateWorms)
       e.face = e.faceT = Math.atan2(this.ux - c.x, this.uy - c.y);
       this.ents.push(e); e.born = now(); this.beesOut(e);
+    }
+    // one seen arriving that wasn't seen go: it comes out of the air where it lands
+    if (this.telePend?.length) {
+      for (const p of this.telePend) { const e = this.ents.find((o) => o.mid === p.mid && !o.leaving && !o.dead); if (e && !e.tele) { e.tele = { ox: null, oy: null, out: null, in: p.in, lx: p.lx, ly: p.ly }; p.done = true; } }
+      this.telePend = this.telePend.filter((p) => !p.done && t - p.t < 1);
     }
   }
 
@@ -2866,7 +3214,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const pl = planOf(this.speciesOf(c.glyph), c.ch), ec = nhc(c.color);
     const n = this.makeEnt(pl.type, e.x, e.y, ec, pl.o?.shop ? Object.assign({}, pl.o, { seed: c.mid, fem: femGlyph(c.glyph) }) : pl.o);
     Object.assign(n, { glyph: c.glyph, ch: c.ch, pet: c.pet, seen: c.seen, shine: c.shine, mid: c.mid, size: MONS[this.speciesOf(c.glyph)]?.[2] ?? 2, col: ec,
-      baseScale: pl.scale, face: e.face, faceT: e.faceT, anim: e.anim, dx: e.dx, dz: e.dz, lastMoveT: e.lastMoveT, vis: e.vis, popT: now() });
+      baseScale: pl.scale, face: e.face, faceT: e.faceT, anim: e.anim, path: e.path, walkAt: e.walkAt, dx: e.dx, dz: e.dz, lastMoveT: e.lastMoveT, vis: e.vis, popT: now() });
     n.inner.scale.multiplyScalar(pl.scale);
     if (c.ch === "~" && this.wormPtr) { n.inner.visible = false; n.wormTail = true; }
     this.dropEnt(e); e.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -3155,6 +3503,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const ax = new THREE.Vector3(dz / L, 0, -dx / L).applyAxisAngle(new THREE.Vector3(0, 1, 0), -ry);   // the roll's axis, in the stone's own frame
     const dur = (sink === "plug" ? .36 : .42) * (1 + .55 * (L - 1));   // set rolling, it goes on at about that pace
     ob.roll = { t0: now(), dur, fx: G.position.x, fz: G.position.z, dist: L, ax, q0: ob.rock ? ob.rock.quaternion.clone() : null, sink, dx: dx / L, dz: dz / L };
+    this.sfx?.boulder({ ...this.sfxXZ(null, ob.x, ob.y), dist: L });
     if (this.garden) {   // it ploughs a furrow through the raking as it goes
       const f = [ob.x + .5, ob.y + .5, ob.x + .5, ob.y + .5]; this.garden.furrows.push(f); ob.roll.furrow = f;
       this.garden.touched.add(ob.i); this.garden.touched.add(idx(tx, ty));
@@ -3236,6 +3585,24 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && open(x + dx, y + dy)) { s += raw[idx(x + dx, y + dy)]; n++; }
       pool[i] = Math.min(2, n ? raw[i] * .55 + s / n * .45 : raw[i]);
     }
+    /* where the place is still kept (depth.js care) the air is clear: the fog is what lies below, and it only
+       comes up the way down, breathing out round the down stairs (those the hero knows) and lying in the dead
+       ends. Everywhere else a trace of it */
+    const care = this.care || 0;
+    this.stairBreath = null;
+    if (care > 0) {
+      const dn = [];
+      for (let i = 0; i < N; i++) if (cls[i] === K.FEAT && /^(stairs|ladder):down$/.test(this.propKey(i) || "")) dn.push([i % W + .5, ((i / W) | 0) + .5]);
+      this.stairBreath = new Set(dn.map(([x, y]) => idx(Math.floor(x), Math.floor(y))));
+      for (let i = 0; i < N; i++) {
+        if (pool[i] === 1 && !OPEN.has(cls[i])) continue;
+        const x = i % W + .5, y = ((i / W) | 0) + .5;
+        let m = .05;
+        for (const [sx, sy] of dn) { const d = Math.hypot(x - sx, y - sy), b = Math.max(0, 1 - d / 6.5); m = Math.max(m, .05 + 1.15 * b * b); }
+        if (raw[i] >= 2) m = Math.max(m, .3);
+        pool[i] = Math.min(2, pool[i] * (1 - care * (1 - m)));
+      }
+    }
     /* near water, for the caustics (airTex A): light off water ripples over it and the floor and walls round it,
        fading over two squares. A fountain's basin is small, so its light is too. Ice doesn't move; lava isn't water. */
     const wet = this.wet || (this.wet = new Float32Array(N)); wet.fill(0);
@@ -3289,11 +3656,32 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // the Dungeons: there from the first level, thickening with depth. A lit room in sight keeps the haze it had
     // when the Dungeons started at 0.5 x 0.9 (the user likes that milky look; ask before changing it). The haze in
     // a column goes with density x height, so the hold covers both.
-    const g = Math.min(1, Math.max(0, (d - 1) / 14)), dd = 1.5 + .6 * g, hh = 1.45 + .3 * g;
+    const g = Math.min(1, Math.max(0, ((this.depthLook || d) - 1) / 14)), dd = 1.5 + .6 * g, hh = 1.45 + .3 * g;   // (the aged depth: depth.js)
     return [dd, hh, 1, 0, 1, 1, 1, 1, Math.min(1, (.5 + .7 * g) * (.9 + .3 * g) / (dd * hh)), 1];
   }
   /* the fog texture, every frame: where it parts, NetHack's clouds and the vapours */
+  /* the window wells' daylight (basement.js wellsFor): a window gives light while NetHack has the floor in front of
+     it lit and the hero can see it, coming and going softly; its pane glows with it. The three nearest the hero go
+     to the post pass (uShaft), which draws the beam in the air and lights what it falls on */
+  updateWells(dt) {
+    const pu = this.postMat?.uniforms; if (!pu) return;
+    const ws = this.base && this.care ? this.wells || [] : [], on = [];
+    for (const w of ws) {
+      const xa = Math.floor(w.a), i1 = idx(xa, w.y + 1), i2 = inb(xa, w.y + 2) ? idx(xa, w.y + 2) : i1;
+      const want = (this.lit[i1] || this.lit[i2]) && Math.max(this.visCur[i1] || 0, this.visCur[i2] || 0) > .5 ? 1 : 0;
+      w.k += (want - w.k) * Math.min(1, dt * 1.6);
+      if (w.mat) w.mat.emissiveIntensity = 1.7 * w.k;
+      if (w.k > .005) on.push(w);
+    }
+    on.sort((a, b) => Math.hypot(a.a - this.ux, a.y - this.uy) - Math.hypot(b.a - this.ux, b.y - this.uy));
+    for (let q = 0; q < 4; q++) {
+      const w = on[q];
+      if (w) { pu.uShaft.value[q].set(w.a, w.fz, w.k, w.hw); pu.uShaftB.value[q].set(w.y0, w.y1, 0, 0); }
+      else pu.uShaft.value[q].set(0, 0, 0, 0);
+    }
+  }
   updateFog(dt, t) {
+    this.updateWells(dt);
     const map = this.port?.map, fd = this.fogData, pa = this.parted; if (!map || !fd) return;
     const want = this.partWant || (this.partWant = new Float32Array(N));
     if (this.M?._sdnethack_known && this.where && !(t - (this.knownT || 0) < 1)) {
@@ -3329,6 +3717,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       else if (s >= 0 && s < SYM_O && SEEN_GLYPH_CMAP.has(s)) part = .8;               // traps, engravings, webs
       if (this.under && this.under.has(i)) part = Math.max(part, .85);
       if (s === 37) src = 1; else if (s === 33) src = .6; else if (s === 34) src = .22; else if (this.cls[i] === K.POOL || s === 38 || s === 48) src = .5;
+      if (this.stairBreath && this.stairBreath.has(i)) src = Math.max(src, .85);   // the kept levels' only fog: what's below, coming up the stairs (computePool)
       want[i] = part;
       fd[i * 4 + 2] = cloud; fd[i * 4 + 3] = src * 255;
     }
@@ -3744,7 +4133,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // the hero
     if (ux !== this.ux || uy !== this.uy) {
       const P = this.P;
-      if (cheb(ux, uy, P.x, P.y) <= 1) this.moveEnt(P, ux, uy); else { this.snapEnt(P, ux, uy); this.camSnap = true; }
+      if (cheb(ux, uy, P.x, P.y) <= 1 && !P.tele) this.moveEnt(P, ux, uy); else { this.snapEnt(P, ux, uy); this.camSnap = true; }
       this.uStep = { fx: this.ux, fy: this.uy, t };   // where the hero stepped from (a boulder push is told by it)
       this.ux = ux; this.uy = uy; this.lastMoveT = t;
       this.assignRoomLights();
@@ -3823,7 +4212,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.goingDown = this.viaStairs = undefined;
     levelSeed = Math.imul(ledger + 7, 2654435761) | 0; this.litEver = null; this.habitat = null;
     resetBounce(this);
-    this.readWhere(); this.regrow(); this.enterGarden(ledger); this.ruinFor();
+    this.readWhere(); this.readDelphi(); this.regrow(); this.enterGarden(ledger); this.ruinFor();
     this.builtOnce = false;
     for (const c of this.chunks) { this.disposeChunk(c); c.dirty = true; }
     for (const [, p] of this.props) this.scene.remove(p.group);
@@ -3951,7 +4340,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.ledger = -1; this.viaStairs = false; this.goingDown = undefined;
     this.newLevel(r >>> 16, r & 255, (r >>> 8) & 255);
     this.arriveT = undefined; this.camSnap = true;
-    this.hp = this.hpmax = undefined; this.shake = this.punch = this.fight = null; this.fightK = 0; this.camFree = this.camFrom = null; this.halt = this.trip = null; this.haltK = 0;
+    this.hp = this.hpmax = undefined; this.shake = this.punch = this.fight = null; this.fightK = this.fkH = 0; this.fkUp = false; this.camFree = this.camFrom = null; this.halt = this.trip = null; this.haltK = 0;
     this.stops = []; this.timed = []; this.evCursor = 0; this.msgSeen = new WeakSet();
     const P = this.P; P.lunge = P.kick = null; P.hurtT = -9;
     let el = document.getElementById("card");
@@ -3997,7 +4386,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* plants keep off any square where the map shows something lying or set there (an object, a
-     trap, an engraving), so nothing NetHack shows is ever hidden; the square's chunk regrows when that changes */
+     trap, an engraving), so nothing NetHack shows is ever hidden; the square's chunk regrows its plants when that
+     changes, the plants alone (regrowFlora): rebuilding the whole chunk for an object dropped or picked up remade its
+     walls, floor and lamps too, and the lamps' light flickered with it */
   floraRow(y) {
     const map = this.port?.map; if (!map || !this.growth || (this.growth.life <= 0 && this.growth.dead <= 0)) return;
     for (let x = 0; x < W; x++) {
@@ -4006,7 +4397,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (b === this.floraBlock[i]) continue;
       this.floraBlock[i] = b;
       const k = this.cls[i]; if (k !== K.ROOM && k !== K.CORR) continue;
-      for (const ch of this.chunks) if (x >= ch.x0 && x < ch.x1 && y >= ch.y0 && y < ch.y1) ch.dirty = true;
+      for (const ch of this.chunks) if (x >= ch.x0 && x < ch.x1 && y >= ch.y0 && y < ch.y1) ch.floraDirty = true;
+    }
+  }
+  regrowFlora() {
+    for (const c of this.chunks) {
+      if (!c.floraDirty) continue;
+      c.floraDirty = false;
+      if (!c.group || c.dirty) continue;   // (a whole rebuild coming grows them anyway)
+      const old = c.floraMesh; if (old) { c.group.remove(old); old.geometry.dispose(); }
+      buildFloraChunk(this, c, c.group, cellRng, K);
     }
   }
   /* where the hero is: the dungeon's name and the depth, which the status line and #overview show */
@@ -4025,8 +4425,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   regrow() {
     const w = this.where || {};
     this.growth = growthFor(w.dname, w.depth, this.look?.flora || 0);
-    this.base = basementFor(w.dname, w.depth, this.look?.flora || 0);   // the first level was somebody's basement (basement.js)
-    this.depthLook = this.look?.flora || w.depth || 1;
+    this.base = basementFor(w.dname, w.depth, this.look?.flora || 0);   // the first levels were somebody's basement (basement.js)
+    // how far down the look is (depth.js): the decline curves read the aged depth; the first two levels are kept
+    const dl = depthLook(w.dname, w.depth, this.look?.flora || 0);
+    this.depthReal = dl.depth; this.depthLook = dl.aged; this.care = dl.care; this.wallFull = wallFullFor(dl);
+    const wa = washFor(dl); this.washAmt = wa.amt; this.washTop = wa.top; this.washFull = wa.full; this.rockWashU.value.set(wa.rock, wa.started, 0, 0); this.washU.value.copy(this.C(wa.col)); this.renderU.value.set(wa.render, wa.plinth, wa.started, wa.spall);
   }
   /* a new level comes up out of black. The first time, a card says where you are: the depth the
      status line shows and the dungeon's name, which #overview already tells you. */
@@ -4049,6 +4452,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   rebuildChunks() {
     this.pumpFloors(5);
+    this.regrowFlora();
     /* light found nearby shifts where moss and plants grow, a square at a time as a lit room comes into view, and
        rebuilding the chunks round it on every step was a hitch in each step's glide (worst in big rooms). Those wait
        until the hero has stood still a moment, then go one a frame */
@@ -4087,17 +4491,32 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const n = fake ? fake.length : M._sdnethack_events(this.evPtr, 128); if (!n) return 0;
     const t = now(); let at = Math.max(t, this.evCursor || 0), lastAgr = null, lastDur = .2, lastImp = IMPACT, heroN = 0, blowN = 0;
     const sq = this.sfx ? [] : null;   // sounds for this exchange, played once it's all laid out (a kill takes over its blow's sound)
+    const rows = []; for (let k = 0; k < n; k++) { const v = fake ? fake[k] : []; if (!fake) for (let q = 0; q < 8; q++) v.push(M.getValue(this.evPtr + (k * 8 + q) * 4, "i32")); rows.push(v); }
+    // who shrugs something off in this exchange (0039): a ray that only meets their shield doesn't knock them back
+    const resisted = new Set(rows.filter((v) => v[0] === EV.SHIELD).map((v) => v[6] >= 0 ? "m" + v[6] : "s" + v[4] + "," + v[5]));
+    let lastA = null, lastD = null;
     for (let k = 0; k < n; k++) {
-      const v = fake ? fake[k] : []; if (!fake) for (let q = 0; q < 8; q++) v.push(M.getValue(this.evPtr + (k * 8 + q) * 4, "i32"));
+      const v = rows[k];
       const [type, ax, ay, aid, dx, dy, did, style] = v;
+      if (type === EV.SHIELD) {   // NetHack's shield effect (0039): on the blow it answers if there was one, else now (a ray, a trap)
+        const D = did >= 0 ? this.entFor(did, dx, dy) : null, blow = lastAgr && lastAgr !== "shot" && lastD && (lastD === D || (!D && lastD.x === dx && lastD.y === dy));
+        const src = blow && lastA ? [lastA.dx, lastA.dz] : style === 9 || this.flights.some((q) => q.kind === "ray" && !q.done) || lastAgr === "shot" ? this.flyFrom(dx, dy).map((q) => q + .5) : null;
+        this.shieldFx(D, dx, dy, style, blow ? at + lastImp : t, src);
+        continue;
+      }
       if (type >= EV.FLY_START && type <= EV.FLY_END) { this.flyEvent(v, t); continue; }
       if (type === EV.BREAK) { this.bottleBreaks(dx, dy, did, t); continue; }
+      if (type === EV.TELE) { this.teleport(ax, ay, aid, dx, dy, lastAgr !== null && lastAgr !== "shot" ? Math.max(t, at + lastImp + .12) : t); continue; }
       if (type === EV.SHOT || type === EV.SHOT_MISS) {
         // struck at range: knocked away from where the missile or ray came from, right now
         const D = this.entFor(did, dx, dy); if (!D) continue;
         const from = this.flyFrom(dx, dy);
+        if (type === EV.SHOT && resisted.has(did >= 0 ? "m" + did : "s" + dx + "," + dy)) { lastAgr = "shot"; continue; }   // it only met their shield (shieldFx)
         if (D !== this.P && cheb(D.x, D.y, this.P.x, this.P.y) <= 7) this.fight = { t, foe: D };
         if (sq && (D === this.P || D.seen !== false)) sq.push([type === EV.SHOT ? "hit" : "miss", { w: t, in: t, ...this.sfxXZ(D, dx, dy, null, from[0], from[1]), kind: "shot", onHero: D === this.P, mat: this.sfxMat(D), D }]);
+        const el = type === EV.SHOT ? this.rayFx() : 0;   // what the beam is made of (0040): it gets onto them (elemHit)
+        if (type === EV.SHOT && el === 5) { D.deathRay = t; if (D === this.P) { this.heroStruck = true; hitStop(.08); } else hitStop(.06); lastAgr = "shot"; continue; }   // a death ray: no knock; if it kills, deathRayFx
+        if (type === EV.SHOT && el) this.elemHit(D, el, [from[0] + .5, from[1] + .5], t);
         if (type === EV.SHOT) { D.hurtT = t; this.knock(D, from[0], from[1], .14, t - IMPACT); if (D === this.P) { this.heroStruck = true; hitStop(.06); this.heroHitQ = { at: t, ax: from[0] + .5, az: from[1] + .5 }; } else hitStop(.04); }
         else this.dodge(D, from[0], from[1], t - IMPACT * .6);
         lastAgr = "shot"; continue;
@@ -4110,7 +4529,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const mo = style === CAST.CURSE ? "point" : A === this.P ? "hcast" : "cast", sk = A === this.P ? 1 : SIZE_K[A.size ?? 2] || 1;
         const imp = impactOf(mo) * sk; lastDur = durOf(mo) * sk; lastImp = imp;
         const T = A === this.P ? null : this.P;
-        this.lunge(A, T ? T.x : A.x + Math.sin(A.face || 0), T ? T.y : A.y + Math.cos(A.face || 0), at, mo, 0); A.lunge.ts = sk;
+        this.lunge(A, T ? T.x : A.x + Math.sin(A.face || 0), T ? T.y : A.y + Math.cos(A.face || 0), at, mo, 0).ts = sk;
         if (T && cheb(A.x, A.y, T.x, T.y) <= 7) this.fight = { t: at, foe: A };
         if (style !== CAST.CURSE) this.castFx(A, style, at, imp);
         continue;
@@ -4125,7 +4544,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           if (lastAgr !== null && key !== lastAgr) at += Math.max(.2, lastDur * .7);
           lastAgr = key; lastDur = .3;
           const tx = dx === A.x && dy === A.y ? A.x + Math.sin(A.face || 0) : dx, ty = dx === A.x && dy === A.y ? A.y + Math.cos(A.face || 0) : dy;
-          this.lunge(A, tx, ty, at); A.lunge.small = true;
+          this.lunge(A, tx, ty, at).small = true;
           const L = Math.hypot(tx - A.x, ty - A.y) || 1, ux_ = (tx - A.x) / L, uz_ = (ty - A.y) / L;
           this.later(at + .12, () => { const x = A.dx + ux_ * .38, z = A.dz + uz_ * .38; this.sparkle(x, .45, z, 7, "spray", .2); this.flash(x, .45, z, "#e6eaf5", .5, .2, .45); });
         } else {
@@ -4143,6 +4562,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
       if (type === EV.DIE) {
         const D = this.entFor(did, dx, dy); if (D && D !== this.P) D.dying = at;
+        if (D && D !== this.P && D.deathRay !== undefined && t - D.deathRay < 1.5) {   // the death ray took it: it drops where it stands, or (disintegrated) goes to dust
+          const dust = (this.port?.messages || []).slice(-4).some((m) => / (?:is disintegrated|disintegrates)/.test(m.text || ""));
+          D.dying = t; this.deathRayFx(D, dust, t);
+        }
         if (sq && D && D !== this.P) {   // the blow that killed it becomes the kill; the hero's lands heaviest
           const big = (D.baseScale || 1) >= 1.25, last = [...sq].reverse().find((s) => s[0] === "hit" && s[1].D === D);
           if (last) { last[0] = "kill"; Object.assign(last[1], { big, byHero: last[1].byHero, hold: big ? .26 : .16 }); }
@@ -4159,17 +4582,27 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       /* each blow is its own motion (motions.js): a bite snaps, a sword is wound up and swept. The next
          attacker waits for most of it; the same attacker's next blow (claw, claw, bite) follows on. */
       const key = aid === 0 ? "hero" : aid > 0 ? "m" + aid : "at" + ax + "," + ay;
-      if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2, lastDur * .7) : lastDur * .62;
+      /* the same attacker's next blow (claw, claw, bite) is a combo: it winds up from where the last one's
+         follow-through left it, just after that one landed. Another attacker waits for most of the last blow */
+      if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2, lastDur * .58) : lastImp + .08;
       blowN = key === lastAgr ? blowN + 1 : 0;   // a monster's second claw comes from the other side
       lastAgr = key;
       const A = this.entFor(aid, ax, ay), D = this.entFor(did, dx, dy);
+      lastA = A; lastD = D;
       let imp = IMPACT, burst = false;
       const inner = this.swal && A === this.P && !D && dx === this.P.x && dy === this.P.y;   // swallowed, you strike what's round you
       const [ox, oy] = inner ? this.innerDir() : [0, 0];
+      let mo = "lunge";
       if (A) {
-        const mo = A === this.P ? heroMotion(style) : monMotion(style), sk = A === this.P ? 1 : SIZE_K[A.size ?? 2] || 1;
-        imp = impactOf(mo) * sk; lastDur = durOf(mo) * sk;
-        this.lunge(A, dx + ox, dy + oy, at, mo, A === this.P ? this.heroSide(mo, heroN++) : blowN); A.lunge.ts = sk;
+        const hero = A === this.P, sk = hero ? 1 : SIZE_K[A.size ?? 2] || 1;
+        mo = hero ? heroMotion(style) : forBody(monMotion(style), A.parts, A.type);
+        /* a creature of the dark (dwellers.js "dread") opening on you: sometimes it goes quite still first, its
+           head cocking over and its eyes brightening, then strikes too fast (motions.js, the beats) */
+        const fz = !hero && !A.pet && A.parts?.tilt && blowN === 0 && D === this.P && !reduceMotion && Math.random() < .55 ? .16 : 0;
+        const prev = blowN > 0 ? A.lastBlow : null, o = prev || fz ? { chain: !!prev, fz, fast: !!fz } : null;
+        if (prev) o.from = poseAt(prev.motion, (at - prev.t0) / (prev.ts || 1), prev.o);
+        imp = impactOf(mo, o) * sk; lastDur = durOf(mo, o) * sk;
+        const L = this.lunge(A, dx + ox, dy + oy, at, mo, hero ? this.heroSide(mo, heroN++) : blowN, o); L.ts = sk; A.lastBlow = L;
         if (mo === "burst") { burst = true; A.burstAt = at + imp; this.later(at + imp, () => this.burstFx(A)); }
       } else lastDur = .2;
       lastImp = imp;
@@ -4178,12 +4611,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         this.later(at + imp, () => { sw.dent = { t: now(), x: ox / L, z: oy / L, k: hit ? 1 : .3 }; if (hit) this.innerBits(ox / L, oy / L); });
         if (hit) this.stopAt(at + imp, .065);
       }
-      if (sq && D && (A === this.P || D === this.P || D.seen !== false)) sq.push([type === EV.HIT ? "hit" : "miss", { w: at, in: at + imp, ...this.sfxXZ(D, dx, dy, A, ax, ay), kind: A ? (A.lunge?.motion || "lunge") : "lunge", onHero: D === this.P, byHero: A === this.P, mat: this.sfxMat(D), D }]);
+      if (sq && D && (A === this.P || D === this.P || D.seen !== false)) sq.push([type === EV.HIT ? "hit" : "miss", { w: at, in: at + imp, ...this.sfxXZ(D, dx, dy, A, ax, ay), kind: mo, onHero: D === this.P, byHero: A === this.P, mat: this.sfxMat(D), D }]);
       const hitAt = at + imp - IMPACT;   // knock() and dodge() count IMPACT on from the time they're given
       if (A === this.P && D) this.fight = { t: at, foe: D }; else if (D === this.P && A) this.fight = { t: at, foe: A };
       if (type === EV.HIT) {
         if (D) { D.hurtT = at + imp; this.knock(D, ax, ay, D === this.P ? (burst ? .2 : .12) : .16, hitAt); }
-        if (D && !burst) { const mo = A ? (A.lunge?.motion || "lunge") : "lunge", fx = A ? A.x + .5 : ax + .5, fz = A ? A.y + .5 : ay + .5; this.later(at + imp, () => this.impactBits(D, mo, fx, fz)); }
+        if (D && !burst) { const fx = A ? A.x + .5 : ax + .5, fz = A ? A.y + .5 : ay + .5; this.later(at + imp, () => this.impactBits(D, mo, fx, fz)); }
         if (D === this.P) this.heroHitQ = { at: at + imp, ax: A ? A.x + .5 : ax + .5, az: A ? A.y + .5 : ay + .5 };
         if (D === this.P) { this.heroStruck = true; this.stopAt(at + imp, .08); }
         else if (A === this.P) this.stopAt(at + imp, .065);
@@ -4231,10 +4664,20 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     else if (/^You hear a slow drip\.$/.test(s)) S.heard("drip");
     else if (/^You hear a gurgling noise\.$/.test(s)) S.heard("gurgle");
     else if (/^You hear clanking from the pipes/.test(s)) S.heard("pipes");
+    else if (/^You hear (?:crashing rock|the sound of digging|digging)/.test(s)) S.heard("dig");
+    else if (/^You hear the chime of a cash register\.$/.test(s)) S.heard("register");
+    // locks, boxes, armour, setting things down, traps (generated sounds, sound.js SMP)
+    else if (/^You succeed in (?:unlocking|locking|forcing the lock)/.test(s)) S.act("unlock");
+    else if (/turns out to be locked\.$/.test(s)) S.door("locked", { x: 0, z: .1 });
+    else if (/loot it\? \[ynq\] \(q\) y$/.test(s) || /^You carefully open /.test(s)) S.act("chest");
+    else if (/^What do you want to (?:wear|put on|take off|remove)\? .* [a-zA-Z]$/.test(s)) S.act("wear");
+    else if (/bear trap closes on your /.test(s)) S.act("beartrap");
+    else if (/^(?:A trap door opens up under you|There's a gaping hole under you)!$/.test(s)) S.act("trapdoor");
     // things in the hands, from the messages: what you pick up ("f - a dagger.", "$ - 12 gold pieces."), gold
     // dropped, and the answer to "What do you want to drink/eat?" (or "...drink from it? / eat it?" answered y)
     else if (/^(?:You have (?:a little|much) trouble lifting )?\$ - \d+ gold pieces?/.test(s) || /^You drop \d+ gold pieces?\.$/.test(s)) S.act("coins");
     else if (/^(?:You have (?:a little|much) trouble lifting )?[a-zA-Z] - .+\.$/.test(s) && !this.port?.prompt) S.act("pickup");
+    else if (/^You drop /.test(s) || / lands? on the altar\.$/.test(s) || / hits? the altar\.$/.test(s)) S.act("drop");
     else if (/^What do you want to (?:drink|quaff)\? .* [a-zA-Z]$/.test(s) || /drink from (?:it|the fountain)\? \[ynq\] \(n\) y$/.test(s)) S.act("quaff");
     else if (/^What do you want to eat\? .* [a-zA-Z]$/.test(s) || /; eat (?:it|one)\? \[ynq\] \(n\) y$/.test(s)) S.act("eat");
   }
@@ -4306,7 +4749,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (id > 0) return this.ents.find((e) => e.mid === id && !e.dead) || null;
     return null;
   }
-  lunge(e, tx, ty, at, motion, side) { e.lunge = { dx: tx - e.x, dz: ty - e.y, t0: at, motion, side: side || 0 }; if (tx !== e.x || ty !== e.y) e.faceT = Math.atan2(tx - e.x, ty - e.y); }
+  /* a blow (or a nudge) from time at. A blow that starts while another of this one's is still to come or playing
+     follows it (updateEnt moves on to it), rather than replacing it: before, a claw-claw-bite showed only the bite */
+  lunge(e, tx, ty, at, motion, side, o) {
+    const L = { dx: tx - e.x, dz: ty - e.y, t0: at, motion, side: side || 0, o: o || null };
+    let c = e.lunge;
+    if (c && c.motion && motion && c.t0 < at) { while (c.next) c = c.next; c.next = L; } else e.lunge = L;
+    if (tx !== e.x || ty !== e.y) e.faceT = Math.atan2(tx - e.x, ty - e.y);
+    return L;
+  }
   /* a dog's, a pony's quiet: like the kitten's, it sits (a pony rests a hind leg) when you've stood still a while and lies
      down after longer (only beside you), looks up at what you face, and lifts its head at a threat */
   petRest(e, dt, t) {
@@ -4336,8 +4787,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (mo === "punch") return (this.punchSide = p.hangs?.[1] ? 1 - (this.punchSide || 0) : 0);
     return n % 2 === 1 && p.offWep ? 1 : 0;
   }
-  knock(e, fx, fy, amt, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1; e.kick = { x: dx / L * amt, z: dz / L * amt, t0: at + IMPACT }; }
-  dodge(e, fx, fy, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1, sd = Math.random() < .5 ? -1 : 1; e.kick = { x: -dz / L * .14 * sd, z: dx / L * .14 * sd, t0: at + IMPACT * .6 }; }
+  /* struck: shoved back, and the body snaps over and springs back (flinchAt); missed: a smaller step aside, and it
+     ducks the blow. Big things give less */
+  knock(e, fx, fy, amt, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1; e.kick = { x: dx / L * amt, z: dz / L * amt, t0: at + IMPACT }; e.flinch = { x: dx / L, z: dz / L, k: (e === this.P ? .16 : .24) / Math.sqrt(e.baseScale || 1), t0: at + IMPACT }; }
+  dodge(e, fx, fy, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1, sd = Math.random() < .5 ? -1 : 1; e.kick = { x: -dz / L * .1 * sd, z: dx / L * .1 * sd, t0: at + IMPACT * .6 }; e.flinch = { x: -dz / L * sd, z: dx / L * sd, k: .2 / Math.sqrt(e.baseScale || 1), duck: true, t0: at + IMPACT * .6 }; }
   stopAt(at, d) { (this.stops ||= []).push({ at, d }); }
   later(at, fn) { (this.timed ||= []).push({ at, fn }); }
 
@@ -4380,7 +4833,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.bitsAdd = mk(true); this.bitsNorm = mk(false); this.bitList = [];
   }
   impactBits(D, mo, fx, fz) {
-    const SPARK = ["slash", "great", "thrust", "chop", "reach", "mslash", "mthrust"], GRIT = ["smash", "flail", "staff", "bash", "punch", "kick", "mkick", "msmash", "butt", "hug"], FLECK = ["bite", "claw", "sting", "tent", "whip"];
+    const SPARK = ["slash", "great", "thrust", "chop", "reach", "mslash", "mthrust"], GRIT = ["smash", "flail", "staff", "bash", "punch", "kick", "mkick", "msmash", "butt", "hug", "slam"], FLECK = ["bite", "claw", "sting", "tent", "whip", "pounce", "peck", "rear", "coil"];
     const kind = SPARK.includes(mo) ? 0 : GRIT.includes(mo) ? 1 : FLECK.includes(mo) ? 2 : -1;
     if (kind < 0 || !D) return;
     let dx = D.dx - fx, dz = D.dz - fz; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
@@ -4477,6 +4930,42 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     });
     this.later(at + .15, () => this.sparkle(cx, .3, cz, anti ? 12 : 20, anti ? "sink" : "rise", .35, true));
   }
+  /* a teleport (patch 0037): from (fx, fy) where it was seen go (fx -1: it wasn't), to (tx, ty) where it's seen
+     arrive (tx -1: it isn't), from time at. It's drawn up into a thread and gone in a soft pale light, a ring of
+     motes and a breath of haze; a few motes stay hanging where it stood, so you can tell what happened after it
+     happened. Where it lands the motes gather first and it comes out of the air. The hero too. The same pale
+     motes as any magic: no colour of its own. */
+  teleport(fx, fy, fid, tx, ty, at) {
+    let e = fid >= 0 ? this.entFor(fid, fx >= 0 ? fx : tx, fx >= 0 ? fy : ty) : null; if (e && e.leaving) e = null;   // (one already fading out of sight is another sighting)
+    const isP = e === this.P;
+    const hy = () => isP ? .55 : e ? .14 + .36 * Math.min(1.6, e.baseScale || 1) : .4;
+    const seenGo = fx >= 0, seenCome = tx >= 0, out = seenGo ? at : null, inn = seenCome ? at + (seenGo ? TELE_GAP : .12) : null;
+    if (seenGo) this.later(at + TELE_OUT * .7, () => this.poof(fx + .5, fy + .5, hy(), true));
+    if (seenCome) this.later(inn - .12, () => this.poof(tx + .5, ty + .5, hy(), false));
+    const lx = seenCome ? tx : null, ly = seenCome ? ty : null;   // where it lands (by the end of the turn it may have moved on: a fast pet)
+    if (e && (seenGo || e.x !== tx || e.y !== ty)) e.tele = { ox: seenGo ? fx : null, oy: seenGo ? fy : null, out, in: inn, lx, ly };
+    else if (seenCome && fid > 0) (this.telePend ||= []).push({ mid: fid, in: inn, lx, ly, t: now() });
+  }
+  poof(x, z, h, going) {
+    const R = Math.random, L = this.bitList;
+    if (going) {
+      this.flash(x, h, z, "#e6eaf5", 1.5, .45, 1.1);
+      if (L) for (let k = 0; k < 22; k++) {   // a ring thrown out flat, slowing to a hover
+        const a = R() * Math.PI * 2, sp = 1.1 + R() * 1.1;
+        L.push({ x, y: h * (.4 + R() * .9), z, vx: Math.cos(a) * sp, vy: (R() - .3) * .5, vz: Math.sin(a) * sp, drag: 4.5, g: -.15, life: .7 + R() * .5, age: 0, c: [1.45, 1.5, 1.72], add: true, sz: R() < .6 ? 1 : 2, tw: 14 + R() * 18, ph: R() * 9 });
+      }
+      this.puff(Math.floor(x), Math.floor(z), .75, 0);
+    } else {
+      this.sparkle(x, h, z, 16, "gather", .7);
+      this.later(now() + .12, () => { this.flash(x, h, z, "#e6eaf5", 1.1, .4, .8); this.sparkle(x, h, z, 10, "spray", .25); });
+      this.puff(Math.floor(x), Math.floor(z), .4, 0);
+    }
+    if (L) for (let k = 0; k < (going ? 26 : 12); k++) {   // and some stay a while, drifting up where it stood
+      const a = R() * Math.PI * 2, r = .08 + R() * .32;
+      L.push({ x: x + Math.cos(a) * r, y: .08 + R() * h * 1.6, z: z + Math.sin(a) * r, vx: 0, vy: .05 + R() * .14, vz: 0, drag: 0, g: 0, cx: x, cz: z, sw: (R() < .5 ? -1 : 1) * (.5 + R() * .8), life: 1.8 + R() * 1.6, age: 0, c: [1.75, 1.8, 2.05], add: true, sz: R() < .55 ? 1 : 2, tw: 5 + R() * 8, ph: R() * 9 });
+    }
+    if (L && L.length > 600) L.splice(0, L.length - 600);
+  }
   /* a yellow light, a sphere: at its impact it's gone in a flash of its own colour, a spray, and a puff of dust */
   burstFx(A) {
     const col = A.col || "#ffffff", c = new THREE.Color(col), y = .3 + .25 * Math.min(1.6, A.baseScale || 1), R = Math.random;
@@ -4487,6 +4976,325 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.puff(Math.floor(A.dx), Math.floor(A.dz), .5, 1);
     if (cheb(A.x, A.y, this.P.x, this.P.y) <= 1) hitStop(.06);
+  }
+
+  /* ---------------- resisting (patch 0039) ----------------
+     NetHack flashes its shield effect over whoever shrugs something off (shieldeff: four frames in HI_ZAP).
+     Here it's a shell round the body that the blow breaks over: struck where it came from, its front racing
+     round to the far side in four pulses (NetHack's four frames), in NetHack's own shield blue; and what it
+     was against (kind, 0039) does what it would do, outside the shell: fire splits round it and streams off
+     behind, frost forms on the shell and drops, lightning crawls over it and into the floor, a death ray is
+     swallowed, a reflection glints and goes back. The body doesn't flinch; it leans into it. kind: 0 magic,
+     1 magic missile, 2 fire, 3 cold, 4 sleep, 5 death, 6 lightning, 7 poison, 8 acid, 9 reflected.
+     src: where it came from, in world x, z (null: from above, a spell or a trap) */
+  shieldFx(D, x, y, kind, at, src) {
+    if (D && D.leaving) D = null;
+    if (at > now() + .01) this.later(at, () => this.shieldNow(D, x, y, kind, src)); else this.shieldNow(D, x, y, kind, src);
+  }
+  shieldNow(e, x, y, kind, src) {
+    const t = now(), R = Math.random, L = this.bitList, isP = e === this.P;
+    // the shell: an ellipsoid round the body as it stands now (an unseen one: round its square)
+    let cx = x + .5, cz = y + .5, cy = .36, rxz = .34, ry = .4;
+    if (e) {
+      const b = (this.shBox ||= new THREE.Box3()).setFromObject(e.inner || e.group);
+      if (!b.isEmpty()) { const c = b.getCenter(this.shV ||= new THREE.Vector3()), sz = b.getSize(this.shS ||= new THREE.Vector3()); cy = c.y; ry = Math.min(1.5, Math.max(.28, sz.y * .62)); rxz = Math.min(.85, ry * 1.2, Math.max(.24, Math.max(sz.x, sz.z) * .58)); }   // round the body: a long tail or wide wings may reach out of it
+      cx = e.dx; cz = e.dz;
+    }
+    let dx = 0, dy = 1, dz = 0;   // toward where it came from
+    if (src) { const ux = src[0] - cx, uz = src[1] - cz, l = Math.hypot(ux, uz); if (l > .05) { dx = ux / l; dz = uz / l; dy = .12; const n = Math.hypot(dx, dy, dz); dx /= n; dy /= n; dz /= n; } }
+    const px = cx + dx * rxz, py = cy + dy * ry, pz = cz + dz * rxz;   // where it strikes the shell
+    const EL = { 0: [12, 3], 1: [12, 4], 2: [9, 8], 3: [15, 5], 4: [12, 3], 5: [0, 0], 6: [15, 7], 7: [11, 2], 8: [11, 3], 9: [15, 6] }[kind] || [12, 3];
+    const tint = kind === 5 ? "#e8ecf6" : nhc(EL[0]), dur = kind === 9 ? .34 : kind === 0 || kind === 4 ? .5 : .6;
+    // the shell itself
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uT: { value: 0 }, uK: { value: kind === 0 || kind === 4 ? .6 : .85 }, uDir: { value: new THREE.Vector3(dx, dy, dz) }, uBase: { value: this.C(nhc(12)) }, uEl: { value: this.C(tint) } },
+      vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vO;
+        void main(){ vO=normalize(position); vec4 mv=modelViewMatrix*vec4(position,1.0); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `uniform float uT,uK; uniform vec3 uDir,uBase,uEl; varying vec3 vN; varying vec3 vV; varying vec3 vO;
+        float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+        void main(){
+          float ang=acos(clamp(dot(vO,normalize(uDir)),-1.0,1.0))/3.14159;   // 0 where it struck, 1 the far side
+          float st=floor(uT*4.0), front=uT*1.3;
+          float ring=smoothstep(front-.17,front,ang)*(1.0-smoothstep(front,front+.035,ang));
+          float passed=1.0-smoothstep(front-.03,front,ang);
+          float fres=pow(1.0-abs(dot(normalize(vN),normalize(vV))),2.2);
+          float cell=.45+.55*h3(floor(vO*9.0)+st);   // facets that change with each of the four frames
+          float pulse=.7+.3*cos(uT*4.0*6.2832);
+          float hot=exp(-ang*ang*60.0)*pow(1.0-uT,2.0);
+          float fade=1.0-smoothstep(.5,1.0,uT);
+          float a=(ring*(1.2+cell)+passed*fres*cell*pulse*.35)*fade+hot*1.5;
+          gl_FragColor=vec4(mix(uBase,uEl,clamp(hot*1.6+ring+.25,0.0,1.0))*a*uK,1.0);
+        }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(this.shGeo ||= new THREE.SphereGeometry(1, 28, 18), mat);
+    m.scale.set(rxz, ry, rxz); m.position.set(cx, cy, cz); m.renderOrder = 7; m.frustumCulled = false; this.entRoot.add(m);
+    (this.shields ||= []).push({ m, e, oy: cy, t0: t, dur, rxz, ry });
+    // its light on everything round it, and the strike's own flash
+    const Lt = EL[1] && this.fxLights.find((q) => q.intensity === 0 && !(q.userData.busy > t));
+    if (Lt) { Lt.userData.busy = t + dur + .1; Lt.color.copy(this.C(tint)); Lt.position.set(px + dx * .3, Math.max(.5, py), pz + dz * .3); Lt.distance = 4.5; (this.shLs ||= []).push({ L: Lt, t0: t, peak: EL[1], dur: dur * .9, flick: kind === 6 }); }
+    if (kind !== 5) this.flash(px, py, pz, tint, kind === 9 ? .8 : 1, kind === 9 ? .2 : .32, kind === 9 ? 1.8 : .9);
+    this.flash(px, py, pz, "#ffffff", .3, .1, 1);
+    // the body stands its ground, leaning into it; the moment holds
+    if (e) e.kick = { x: dx * .045, z: dz * .045, t0: t };
+    hitStop(isP || rxz > .5 ? .09 : .06);
+    this.shieldJuice(e, x, y, kind, tint, cx, cy, cz, rxz, ry, dx, dz, t);
+    if (!L) return;
+    const tan = () => { let a = R() - .5, b = R() - .5, c = R() - .5; const k = a * dx + b * dy + c * dz; a -= dx * k; b -= dy * k; c -= dz * k; const l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l]; };
+    // a point on the shell within `spread` radians of where it struck, with its outward normal
+    const onShell = (spread) => { const [a, b, c] = tan(), u = Math.sqrt(R()) * spread, k = Math.cos(u), q = Math.sin(u), nx = dx * k + a * q, ny = dy * k + b * q, nz = dz * k + c * q; return [cx + nx * rxz, cy + ny * ry, cz + nz * rxz, nx, ny, nz]; };
+    // the way something flows over the shell from there: round it, away from where it came from
+    const flow = (nx, ny, nz) => { let a = -dx, b = -dy, c = -dz; const k = a * nx + b * ny + c * nz; a -= nx * k; b -= ny * k; c -= nz * k; const l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l]; };
+    const bit = (o) => L.push(Object.assign({ vx: 0, vy: 0, vz: 0, g: 0, drag: 0, age: 0, add: true, sz: 2 }, o));
+    const C = (h, k = 1.8, a = .2) => { const c = this.C(h); return [c.r * k + a, c.g * k + a, c.b * k + a]; };
+    const big = Math.min(2.2, Math.max(1, rxz / .34)), N = (n) => Math.round(n * big);   // a bigger body, more of it
+    if (kind === 2) {   // fire: it pours over the side facing it, round the shell and off behind, licking upward; smoke and embers after
+      const pour = (n) => { for (let k = 0; k < n; k++) { const [x0, y0, z0, nx, ny, nz] = onShell(1.7), [fa, fb, fc] = flow(nx, ny, nz), sp = 1.4 + R() * 1.6, hot = R() < .4;
+        bit({ x: x0, y: y0, z: z0, vx: fa * sp + nx * .3, vy: fb * sp + .5, vz: fc * sp + nz * .3, g: -2.6, drag: 2.4, life: .28 + R() * .32, c: hot ? [1.55, 1.15, .5] : [1.35, .52, .13], sz: hot ? 2 : 3 }); } };
+      pour(N(40)); this.later(t + .07, () => pour(N(34))); this.later(t + .15, () => pour(N(26)));
+      this.later(t + .22, () => this.puff(x, y, .5, 0));   // smoke, in the air's own haze
+      for (let k = 0; k < N(18); k++) { const [x0, y0, z0] = onShell(2.4); bit({ x: x0, y: y0, z: z0, vx: (R() - .5) * .4 - dx * .4, vy: .4 + R() * .6, vz: (R() - .5) * .4 - dz * .4, drag: .7, life: 1.0 + R() * 1.0, c: [1.5, .62, .15], sz: 1, tw: 8 + R() * 10, ph: R() * 9 }); }   // embers
+    } else if (kind === 3) {   // cold: a crust of frost forms on the shell where it struck, hangs a moment and drops; shards; a breath of mist along the floor
+      for (let k = 0; k < N(70); k++) { const [x0, y0, z0, nx, ny, nz] = onShell(1.6); bit({ x: x0 + nx * .02, y: y0 + ny * .02, z: z0 + nz * .02, vy: .04, g: .5 + R() * .6, drag: 2, life: .8 + R() * .7, c: R() < .5 ? [1.2, 1.35, 1.6] : [.8, .98, 1.35], sz: R() < .6 ? 1 : 2, tw: 16 + R() * 18, ph: R() * 9 }); }
+      for (let k = 0; k < N(26); k++) { const [a, b, c] = tan(), sp = 2 + R() * 2.2; bit({ x: px, y: py, z: pz, vx: a * sp + dx * .9, vy: b * sp + 1, vz: c * sp + dz * .9, g: 8, drag: .8, life: .3 + R() * .3, c: [1.5, 1.6, 1.85], sz: R() < .5 ? 1 : 2 }); }
+      this.puff(x, y, .6, 0);   // a breath of mist
+    } else if (kind === 6) {   // lightning: arcs crawl over the shell and run down into the floor, flickering, four times
+      const arcs = (n) => {
+        for (let a = 0; a < n; a++) {
+          let [qx, qy, qz] = onShell(.5);
+          const [ta, , tc] = tan(), steps = 9 + (R() * 6 | 0);
+          for (let s = 0; s < steps; s++) {   // over the shell, bending downward
+            qx += ta * .07 + (R() - .5) * .07; qy += -.045 - R() * .04 + (R() - .5) * .04; qz += tc * .07 + (R() - .5) * .07;
+            const l = Math.hypot((qx - cx) / rxz, (qy - cy) / ry, (qz - cz) / rxz) || 1; qx = cx + (qx - cx) / l; qy = cy + (qy - cy) / l; qz = cz + (qz - cz) / l;
+            bit({ x: qx, y: qy, z: qz, life: .05 + R() * .06, c: [1.8, 1.8, 2.15], sz: s % 3 ? 1 : 2 });
+            if (R() < .12) for (let b = 0, bx = qx, by = qy, bz = qz; b < 4; b++) { bx += (R() - .5) * .12; by -= R() * .06; bz += (R() - .5) * .12; bit({ x: bx, y: by, z: bz, life: .04 + R() * .04, c: [1.9, 2.0, 2.6], sz: 1 }); }   // a fork
+          }
+          for (let yy = qy; yy > .02; yy -= .045) bit({ x: qx + (R() - .5) * .06, y: yy, z: qz + (R() - .5) * .06, life: .04 + R() * .05, c: [2.3, 2.3, 2.8], sz: 1 });   // and down
+          for (let k = 0; k < 5; k++) bit({ x: qx, y: .03, z: qz, vx: (R() - .5) * 2.6, vy: .8 + R() * 1.6, vz: (R() - .5) * 2.6, g: 9, drag: 1, life: .2 + R() * .25, c: [2.4, 2.2, 1.8], sz: 1 });
+        }
+      };
+      arcs(N(6)); this.later(t + .07, () => arcs(N(4))); this.later(t + .16, () => { arcs(N(5)); this.flash(px, py, pz, tint, .8, .1, 1.1); }); this.later(t + .27, () => arcs(N(3)));
+    } else if (kind === 5) {   // death (or disintegration): the dark is swallowed where it struck, then the shell rings white
+      for (let k = 0; k < N(34); k++) { const [a, b, c] = tan(), r = .3 + R() * .55; bit({ x: px + a * r + dx * r * .7, y: py + b * r, z: pz + c * r + dz * r * .7, vx: -a * r * 3.4 - dx * r * 2.4, vy: -b * r * 3.4, vz: -c * r * 3.4 - dz * r * 2.4, drag: 1.4, life: .27 + R() * .08, c: [.008, .008, .012], add: false, sz: R() < .4 ? 3 : 2 }); }
+      this.later(t + .25, () => { this.flash(px, py, pz, "#e8ecf6", 1.3, .3, 1.5); for (let k = 0; k < N(26); k++) { const [a, b, c] = tan(), sp = 1.5 + R() * 1.2; bit({ x: px, y: py, z: pz, vx: a * sp, vy: b * sp, vz: c * sp, drag: 3, life: .3 + R() * .35, c: [2.1, 2.15, 2.4], sz: R() < .5 ? 1 : 2 }); } });
+    } else if (kind === 7) {   // poison gas: a yellow breath that parts round it and blows away
+      for (let k = 0; k < N(22); k++) { const [x0, y0, z0, nx, ny, nz] = onShell(1.5), [fa, fb, fc] = flow(nx, ny, nz), sp = .6 + R() * .9; bit({ x: x0, y: y0, z: z0, vx: fa * sp + nx * .2, vy: fb * sp * .5 + .1, vz: fc * sp + nz * .2, drag: 1.3, life: .5 + R() * .5, c: C(tint, .7, 0), add: false, sz: R() < .6 ? 1 : 2 }); }
+      this.puff(x, y, .8, 0);
+    } else if (kind === 8) {   // acid: splashes off the shell in drops that fall, and hiss where they land
+      for (let k = 0; k < N(22); k++) { const [a, b, c] = tan(), sp = 1 + R() * 1.6; bit({ x: px, y: py, z: pz, vx: a * sp + dx * 1, vy: b * sp + 1.1, vz: c * sp + dz * 1, g: 8, drag: .5, life: .45 + R() * .35, c: C(tint, 1.0, 0), add: false, sz: R() < .7 ? 1 : 2 }); }
+      this.later(t + .35, () => this.puff(x, y, .35, 0));
+    } else if (kind === 9) {   // reflected: a hard star of a glint, and a spray going back the way it came
+      for (let r = 0; r < 4; r++) { const an = r * Math.PI / 4 + .3, ex = Math.cos(an), ey = Math.sin(an); for (let q = -6; q <= 6; q++) if (q) bit({ x: px + ex * q * .035, y: py + ey * q * .035, z: pz, life: .1 + (6 - Math.abs(q)) * .02, c: [2.0, 2.0, 2.2], sz: Math.abs(q) < 3 ? 2 : 1 }); }
+      for (let k = 0; k < N(28); k++) { const [a, b, c] = tan(), sp = .5 + R() * .9, f = 2.4 + R() * 1.8; bit({ x: px, y: py, z: pz, vx: dx * f + a * sp, vy: dy * f + b * sp, vz: dz * f + c * sp, drag: 3, life: .2 + R() * .25, c: [1.8, 1.8, 2.0], sz: R() < .5 ? 1 : 2 }); }
+    } else if (kind === 4) {   // sleep: motes drift onto it, can't settle, and are shrugged off
+      this.sparkle(cx, cy, cz, N(26), "gather", rxz * 2.4);
+      this.later(t + .3, () => this.sparkle(cx, cy, cz, N(20), "spray", .3));
+    } else {   // magic, a magic missile: the motes break on the shell like water on glass
+      for (let k = 0; k < N(kind === 1 ? 40 : 22); k++) { const [x0, y0, z0, nx, ny, nz] = onShell(1.2), [fa, fb, fc] = flow(nx, ny, nz), sp = 1 + R() * 1.8; bit({ x: x0, y: y0, z: z0, vx: fa * sp + nx * .8, vy: fb * sp + .3, vz: fc * sp + nz * .8, drag: 3, g: -.3, life: .35 + R() * .5, c: [1.6, 1.65, 1.9], sz: R() < .5 ? 1 : 2, tw: 14 + R() * 18, ph: R() * 9 }); }
+      if (kind === 0) this.later(t + .2, () => this.sparkle(cx, cy, cz, 8, "crackle", rxz));
+    }
+    if (L.length > 600) L.splice(0, L.length - 600);
+  }
+  /* the weight of it (shieldNow): the camera leans in and jolts along the blow, the picture flashes its colour,
+     the body squashes and springs back with its silhouette lit, a ring runs out along the floor, and the
+     element lingers on it a moment and leaves its mark on the floor for a few seconds */
+  shieldJuice(e, x, y, kind, tint, cx, cy, cz, rxz, ry, dx, dz, t) {
+    const isP = e === this.P, bigK = Math.min(1.6, rxz / .34), R = Math.random, L = this.bitList, col = this.C(tint);
+    const at = kind === 5 ? t + .25 : t;   // the death ray: when it rings white
+    // camera: leans toward it and breathes in; the picture jolts a pixel or two along the blow
+    this.punch = { t: at, k: isP ? .55 : .3 + .15 * bigK, x: cx, z: cz };
+    const pl = Math.hypot(dx, dz);
+    if (!this.shake || t - this.shake.at > .2) this.shake = { at, T: isP ? .62 : .42 + .1 * bigK, dx: pl > .1 ? -dx / pl : 0, dz: pl > .1 ? -dz / pl : 1 };
+    // the whole picture takes a breath of its colour (the hero's own is stronger)
+    const fk = kind === 5 ? .1 : isP ? .2 : .1 + .04 * bigK;
+    this.scrFlash = { t0: at, d: kind === 9 ? .16 : .3, c: kind === 5 ? this.C("#dfe6ff") : col.clone(), k: fk };
+    // the body: squashed by it, springing back; its edges lit by it
+    if (e) { e.brace = { t0: at, k: isP ? .13 : .17 }; e.shRim = { t0: at, d: .5, c: col.clone(), k: kind === 5 ? 2.2 : 1.6 }; }
+    // a ring out along the floor from its feet
+    const ring = new THREE.Mesh(this.shRingGeo ||= new THREE.RingGeometry(.86, 1, 40), new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.5), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(cx, .03, cz); ring.renderOrder = 7; this.entRoot.add(ring);
+    (this.shRings ||= []).push({ m: ring, t0: at, d: .42, r0: rxz * .9, r1: rxz * .9 + .75 + .25 * bigK });
+    this.floorMark(kind, cx, cz, rxz * 1.15 + .2, at);   // a mark left on the floor
+    if (!L) return;
+    // the element lingers on it a moment after
+    const near = () => { const a = R() * Math.PI * 2, u = Math.acos(1 - 2 * R()); const ex = e ? e.dx : cx, ez = e ? e.dz : cz; return [ex + Math.sin(u) * Math.cos(a) * rxz * .9, cy + Math.cos(u) * ry * .9, ez + Math.sin(u) * Math.sin(a) * rxz * .9]; };
+    if (kind === 2) for (let w = 1; w <= 5; w++) this.later(at + w * .13, () => {   // it smoulders, untouched
+      for (let k = 0; k < 4; k++) { const [x0, y0, z0] = near(); L.push({ x: x0, y: y0, z: z0, vx: (R() - .5) * .2, vy: .5 + R() * .5, vz: (R() - .5) * .2, g: -1.2, drag: 1.5, life: .3 + R() * .3, age: 0, c: R() < .4 ? [1.5, 1.1, .45] : [1.3, .5, .12], add: true, sz: 2 }); }
+    });
+    else if (kind === 3) for (let k = 0; k < 16; k++) { const [x0, y0, z0] = near(); L.push({ x: x0, y: y0, z: z0, vx: 0, vy: 0, vz: 0, g: .15, drag: 2, life: 1.1 + R() * .9, age: -(.15 + R() * .3), c: [1.25, 1.4, 1.7], add: true, sz: 1, tw: 10 + R() * 12, ph: R() * 9 }); }   // frost glitters on it
+    else if (kind === 6) for (const w of [.42, .66, .95]) this.later(at + w, () => {   // stray crackles
+      let [qx, qy, qz] = near(); for (let s = 0; s < 6; s++) { qx += (R() - .5) * .09; qy -= R() * .07; qz += (R() - .5) * .09; L.push({ x: qx, y: qy, z: qz, vx: 0, vy: 0, vz: 0, g: 0, drag: 0, life: .04 + R() * .05, age: 0, c: [1.8, 1.8, 2.15], add: true, sz: 1 }); }
+    });
+    // (a particle with age < 0 waits that long before it shows)
+  }
+  /* the alpha of a mark on the floor: a ragged blot, darker in the middle; lightning's is a star of burns */
+  markTex(kind) {
+    const key = kind === 6 ? "star" : "blot"; (this.markTexs ||= {});
+    if (this.markTexs[key]) return this.markTexs[key];
+    const N = 64, cv = document.createElement("canvas"); cv.width = cv.height = N; const g = cv.getContext("2d"), im = g.createImageData(N, N), rnd = mulberry32(key === "star" ? 71 : 29);
+    const spokes = Array.from({ length: 9 }, () => [rnd() * Math.PI * 2, .55 + rnd() * .45]);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = (i + .5) / N * 2 - 1, y = (j + .5) / N * 2 - 1, r = Math.hypot(x, y), a = Math.atan2(y, x);
+      let v;
+      if (key === "star") { v = Math.max(0, 1 - r / .35); for (const [sa, sl] of spokes) { const d = Math.abs(((a - sa + Math.PI * 3) % (Math.PI * 2)) - Math.PI); v = Math.max(v, Math.max(0, 1 - d * r * 14) * Math.max(0, 1 - r / sl)); } }
+      else { const wob = .72 + .12 * Math.sin(a * 5 + 1.3) + .08 * Math.sin(a * 11 + .4); v = Math.max(0, 1 - r / wob) ** .6 * (.65 + .35 * rnd()); }
+      const o = (j * N + i) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = Math.round(Math.min(1, v) * 255); im.data[o + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    const tx = new THREE.CanvasTexture(cv); tx.magFilter = THREE.NearestFilter; return (this.markTexs[key] = tx);
+  }
+  updateShieldJuice(t) {
+    if (this.shRings?.length) this.shRings = this.shRings.filter((r) => {
+      const k = (t - r.t0) / r.d; if (k >= 1) { this.entRoot.remove(r.m); r.m.material.dispose(); return false; }
+      if (k < 0) return true;
+      const s = r.r0 + (r.r1 - r.r0) * (1 - Math.pow(1 - k, 2.2)); r.m.scale.set(s, s, 1); r.m.material.opacity = .9 * Math.pow(1 - k, 1.4); return true;
+    });
+    if (this.shMarks?.length) this.shMarks = this.shMarks.filter((m) => {
+      const k = (t - m.t0) / m.d; if (k >= 1) { this.entRoot.remove(m.m); m.m.material.dispose(); return false; }
+      if (k < 0) return true;
+      m.m.material.opacity = m.op * Math.min(1, k * m.d / .12) * (k < .55 ? 1 : 1 - sm((k - .55) / .45)); return true;
+    });
+  }
+  /* ---------------- beams and what they do (patch 0040) ----------------
+     A beam's glyph says what it's made of (sdnethack_glyph_fx: 1 + the beam type, the same numbers as the shield's
+     kinds: 1 magic missile, 2 fire, 3 cold, 4 sleep, 5 death or disintegration, 6 lightning, 7 poison gas, 8 acid;
+     16 + an explosion's kind). The beam carries it as it goes, and where it takes someone (no shield), it gets onto
+     them: they catch alight, frost over and stiffen, convulse, choke, hiss, sag, are struck by hard sparks, or drop
+     where they stand; disintegrated, they go to dust. All only where NetHack draws the beam and reports the hit. */
+  beamFx(glyph) { const M = this.M; return M?._sdnethack_glyph_fx ? M._sdnethack_glyph_fx(glyph) : 0; }
+  rayFx() { const f = this.flights.findLast((q) => q.kind === "ray" && !q.done && q.fx); return f ? f.fx : 0; }
+  /* the extent of a body as it stands: an ellipsoid round it (shieldNow's shell), for an unseen one its square */
+  bodyShell(e, x, y) {
+    let cx = x + .5, cz = y + .5, cy = .36, rxz = .34, ry = .4;
+    if (e) {
+      const b = (this.shBox ||= new THREE.Box3()).setFromObject(e.inner || e.group);
+      if (!b.isEmpty()) { const c = b.getCenter(this.shV ||= new THREE.Vector3()), sz = b.getSize(this.shS ||= new THREE.Vector3()); cy = c.y; ry = Math.min(1.5, Math.max(.28, sz.y * .62)); rxz = Math.min(.85, ry * 1.2, Math.max(.24, Math.max(sz.x, sz.z) * .58)); }
+      cx = e.dx; cz = e.dz;
+    }
+    return { cx, cy, cz, rxz, ry };
+  }
+  /* a point on (k < 1: inside) a body's ellipsoid, following it if it moves */
+  onBody(e, S, k = .8) {
+    const R = Math.random, a = R() * Math.PI * 2, u = Math.acos(1 - 2 * R()), x = e ? e.dx : S.cx, z = e ? e.dz : S.cz;
+    return [x + Math.sin(u) * Math.cos(a) * S.rxz * k, Math.max(.03, S.cy + Math.cos(u) * S.ry * k), z + Math.sin(u) * Math.sin(a) * S.rxz * k];
+  }
+  /* a mark left on the floor (shieldJuice's): 2 a scorch, 3 frost, 6 a star of burns, 8 a stain, 5 a dark ring */
+  floorMark(kind, cx, cz, size, at) {
+    const MARK = { 2: ["#140d08", .62, 4.5], 3: ["#d6e6ff", .5, 3.5], 6: ["#0d0c0e", .55, 4], 8: ["#9fa83c", .42, 4], 5: ["#050507", .5, 2.5] }[kind]; if (!MARK) return;
+    const m = new THREE.Mesh(this.shMarkGeo ||= new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: this.C(MARK[0]), roughness: kind === 3 ? .35 : 1, metalness: 0, transparent: true, opacity: 0, alphaMap: this.markTex(kind), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6.3; m.scale.set(size, size, 1); m.position.set(cx, .012, cz); m.receiveShadow = true; this.entRoot.add(m);
+    (this.shMarks ||= []).push({ m, t0: at, op: MARK[1], d: MARK[2] });
+  }
+  /* lightning crawling over a body and down into the floor: n arcs, each a jagged run of short-lived sparks */
+  arcsOver(S, n, ex, ez, c = [1.8, 1.8, 2.15]) {
+    const L = this.bitList, R = Math.random; if (!L) return;
+    for (let a = 0; a < n; a++) {
+      const th = R() * Math.PI * 2, ph = R() * 1.2; let qx = ex + Math.cos(th) * Math.sin(ph) * S.rxz, qy = S.cy + Math.cos(ph) * S.ry, qz = ez + Math.sin(th) * Math.sin(ph) * S.rxz;
+      const tx = Math.cos(th + 1.3), tz = Math.sin(th + 1.3);
+      for (let s = 0; s < 10; s++) {
+        qx += tx * .05 + (R() - .5) * .07; qy -= .04 + R() * .04; qz += tz * .05 + (R() - .5) * .07;
+        const l = Math.hypot((qx - ex) / S.rxz, (qy - S.cy) / S.ry, (qz - ez) / S.rxz) || 1; if (l > 1) { qx = ex + (qx - ex) / l; qy = S.cy + (qy - S.cy) / l; qz = ez + (qz - ez) / l; }
+        L.push({ x: qx, y: Math.max(.02, qy), z: qz, vx: 0, vy: 0, vz: 0, g: 0, drag: 0, life: .05 + R() * .06, age: 0, c, add: true, sz: s % 3 ? 1 : 2 });
+      }
+      for (let yy = qy; yy > .02; yy -= .045) L.push({ x: qx + (R() - .5) * .05, y: yy, z: qz + (R() - .5) * .05, vx: 0, vy: 0, vz: 0, g: 0, drag: 0, life: .04 + R() * .05, age: 0, c, add: true, sz: 1 });
+      for (let k = 0; k < 4; k++) L.push({ x: qx, y: .03, z: qz, vx: (R() - .5) * 2.4, vy: .7 + R() * 1.4, vz: (R() - .5) * 2.4, g: 9, drag: 1, life: .18 + R() * .2, age: 0, c: [2.2, 2.0, 1.6], add: true, sz: 1 });
+    }
+  }
+  /* where a beam takes someone with no shield: what it's made of gets onto them. el: the beam's kind */
+  elemHit(e, el, src, t) {
+    if (!e || !el || el > 8) return;
+    const isP = e === this.P, S = this.bodyShell(e, e.x, e.y), R = Math.random, L = this.bitList, tint = el === 5 ? "#e8ecf6" : nhc({ 1: 12, 2: 9, 3: 15, 4: 12, 6: 15, 7: 11, 8: 11 }[el]), col = this.C(tint);
+    if (el !== 5) e.shRim = { t0: t, d: el === 2 ? 1.1 : .7, c: col.clone(), k: el === 2 ? 2.4 : 1.8 };
+    e.hurtC = el === 2 ? this.C("#ff7a2a") : col.clone();
+    if (isP) this.scrFlash = { t0: t, d: .35, c: col.clone(), k: el === 5 ? 0 : .22 };
+    const hold = (o) => { (this.hits ||= []).push(Object.assign({ e, S, t0: t, el }, o)); };
+    const F = this.later.bind(this);
+    if (el === 2) {   // fire: it catches alight, flames running up it; then it smoulders; a scorch on the floor
+      hold({ d: 1.1, emit: (h, k) => { const n = Math.round(9 * (1 - k) + 1); for (let q = 0; q < n; q++) { const [x, y, z] = this.onBody(h.e, h.S, .85); L?.push({ x, y, z, vx: (R() - .5) * .2, vy: .6 + R() * .7, vz: (R() - .5) * .2, g: -1.6, drag: 1.6, life: .25 + R() * .3, age: 0, c: R() < .4 ? [1.55, 1.15, .5] : [1.35, .52, .13], add: true, sz: R() < .5 ? 3 : 2 }); } } });
+      F(t + .7, () => { this.puff(e.x, e.y, .45, 0); for (let q = 0; q < 12; q++) { const [x, y, z] = this.onBody(e, S, .8); L?.push({ x, y, z, vx: (R() - .5) * .3, vy: .4 + R() * .5, vz: (R() - .5) * .3, g: 0, drag: .7, life: 1 + R() * .9, age: 0, c: [1.5, .62, .15], add: true, sz: 1, tw: 8 + R() * 10, ph: R() * 9 }); } });
+      this.floorMark(2, S.cx, S.cz, S.rxz * 1.1 + .2, t);
+    } else if (el === 3) {   // cold: frost all over it, and it stiffens; then it shakes free, shedding ice
+      for (let q = 0; q < 60; q++) { const [x, y, z] = this.onBody(e, S, .9); L?.push({ x, y, z, vx: 0, vy: 0, vz: 0, g: 0, drag: 0, life: .75 + R() * .25, age: 0, c: R() < .5 ? [1.2, 1.35, 1.6] : [.8, .98, 1.35], add: true, sz: R() < .6 ? 1 : 2, tw: 14 + R() * 16, ph: R() * 9 }); }
+      e.frost = { t0: t, d: .7, at: t };
+      F(t + .7, () => { for (let q = 0; q < 26; q++) { const [x, y, z] = this.onBody(e, S, .9); L?.push({ x, y, z, vx: (R() - .5) * 1.4, vy: .4 + R() * .8, vz: (R() - .5) * 1.4, g: 7, drag: .8, life: .35 + R() * .3, age: 0, c: [1.5, 1.6, 1.85], add: true, sz: R() < .6 ? 1 : 2 }); } e.jolt = { t0: now(), d: .18, k: .5 }; });
+      this.puff(e.x, e.y, .45, 0); this.floorMark(3, S.cx, S.cz, S.rxz * 1.1 + .15, t);
+    } else if (el === 6) {   // lightning: it convulses, arcs crawling over it into the floor; a little smoke after
+      e.jolt = { t0: t, d: .5, k: 1 };
+      this.arcsOver(S, 5, S.cx, S.cz); for (const w of [.08, .17, .28, .4]) F(t + w, () => this.arcsOver(this.bodyShell(e, e.x, e.y), 3, e.dx, e.dz));
+      F(t + .55, () => { this.puff(e.x, e.y, .35, 0); for (let q = 0; q < 8; q++) { const [x, y, z] = this.onBody(e, S, .7); L?.push({ x, y, z, vx: 0, vy: .3 + R() * .3, vz: 0, g: 0, drag: .5, life: .9 + R() * .6, age: 0, c: [.2, .19, .18], add: false, sz: 2 }); } });
+      this.floorMark(6, S.cx, S.cz, S.rxz * 1.1 + .25, t);
+    } else if (el === 7) {   // poison gas: it chokes and hunches, the yellow clinging to it
+      e.choke = { t0: t, d: .9 };
+      for (let q = 0; q < 30; q++) { const [x, y, z] = this.onBody(e, S, 1.1); L?.push({ x, y, z, vx: 0, vy: .05, vz: 0, g: 0, drag: 0, cx: e.dx, cz: e.dz, sw: (R() < .5 ? -1 : 1) * (1 + R()), life: .7 + R() * .6, age: 0, c: this.C(tint).toArray().map((v) => v * .75), add: false, sz: R() < .6 ? 1 : 2 }); }
+      this.puff(e.x, e.y, .9, 0);
+    } else if (el === 8) {   // acid: it hisses and steams, drops running off it; a stain
+      hold({ d: .8, emit: (h, k) => { if (R() < .6) { const [x, y, z] = this.onBody(h.e, h.S, .9); L?.push({ x, y, z, vx: 0, vy: .35 + R() * .3, vz: 0, g: 0, drag: .6, life: .6 + R() * .5, age: 0, c: [.62, .62, .6], add: false, sz: 2 }); } if (R() < .5) { const [x, y, z] = this.onBody(h.e, h.S, .8); L?.push({ x, y, z, vx: 0, vy: 0, vz: 0, g: 6, drag: 0, life: .4, age: 0, c: this.C(tint).toArray(), add: false, sz: 1 }); } } });
+      this.puff(e.x, e.y, .4, 0); this.floorMark(8, S.cx, S.cz, S.rxz + .15, t + .3);
+    } else if (el === 4) {   // sleep: it sways and sags as it goes under (nothing that stays: NetHack doesn't show for how long)
+      e.slump = { t0: t, d: 1.3, sd: R() < .5 ? -1 : 1 };
+      this.sparkle(S.cx, S.cy, S.cz, 20, "gather", S.rxz * 2);
+    } else if (el === 1) {   // magic missile: hard bright sparks breaking on it, three quick ones, and a heavier knock
+      for (const w of [0, .06, .13]) F(t + w, () => { const [x, y, z] = this.onBody(e, this.bodyShell(e, e.x, e.y), .7); this.flash(x, y, z, "#dfe6ff", .55, .14, 1.4); this.sparkle(x, y, z, 10, "spray", .2); });
+      if (src) this.knock(e, src[0] - .5, src[1] - .5, .1, t);
+    }
+    if (L && L.length > 600) L.splice(0, L.length - 600);
+  }
+  /* a death ray takes someone (their death, from drainEvents): something dark leaves them and they drop where
+     they stood, not knocked back. Disintegrated (NetHack: "... is disintegrated!"): they go to dust, nothing left */
+  deathRayFx(e, dust, t) {
+    const S = this.bodyShell(e, e.x, e.y), R = Math.random, L = this.bitList;
+    for (const o of e.parts.eyes) o.visible = false;   // the light goes out of them at once
+    if (dust) { e.dust = t; this.puff(e.x, e.y, .9, 0); return; }
+    if (L) for (let q = 0; q < 26; q++) { const [x, y, z] = this.onBody(e, S, .6); L.push({ x, y, z, vx: 0, vy: .5 + R() * .6, vz: 0, g: -.2, drag: .4, cx: e.dx, cz: e.dz, sw: (R() < .5 ? -1 : 1) * (1.5 + R()), life: .9 + R() * .7, age: -R() * .25, c: [.01, .01, .015], add: false, sz: R() < .5 ? 2 : 3 }); }
+  }
+  /* dust: the body runs down into a heap of itself and is gone, its stuff blowing off as it goes */
+  dustAway(e, t) {
+    const u = t - e.dust, I = e.inner, bs = e.baseScale || 1, k = Math.min(1, u / .7);
+    if (!e.dustDone && u > 0) {
+      const S = this.bodyShell(e, e.x, e.y), R = Math.random, L = this.bitList, base = [.3, .27, .24];   // ash
+      const n = Math.round(20 * Math.min(1, (u - (e.dustT || 0)) / .05)); e.dustT = u;
+      if (L) for (let q = 0; q < n && k < .9; q++) { const [x, y, z] = this.onBody(e, S, .9 * (1 - k * .8)); L.push({ x, y: y * (1 - k * .7), z, vx: (R() - .5) * .5, vy: R() * .3, vz: (R() - .5) * .5, g: 3, drag: 1.2, life: .8 + R() * .8, age: 0, c: base.map((v) => v * (.7 + R() * .6)), add: false, sz: R() < .5 ? 1 : 2 }); }
+      if (k >= 1) e.dustDone = true;
+    }
+    I.scale.set(bs * (1 + .25 * k), bs * Math.max(.01, 1 - k), bs * (1 + .25 * k));
+    if (k >= 1) e.group.visible = false;
+  }
+  updateHits(t) {
+    if (!this.hits?.length) return;
+    this.hits = this.hits.filter((h) => { const k = (t - h.t0) / h.d; if (k >= 1 || h.e.dead && h.e.dust) return false; if (k >= 0) h.emit(h, k); return true; });
+  }
+  /* the beam itself, as it's drawn (addRaySeg): what it's made of, along it and off it */
+  beamEmit(f, sg, t, dt) {
+    const fx = f.fx, L = this.bitList, R = Math.random; if (!L || !fx || fx > 8) return;
+    const age = t - sg.t0, live = f.ended ? Math.max(0, 1 - (t - f.endT) / .3) : 1; if (live <= 0) return;
+    const rate = { 1: 30, 2: 46, 3: 26, 4: 16, 5: 22, 6: 18, 7: 26, 8: 22 }[fx] * live * dt * (age < .1 ? 2.5 : 1);
+    let n = Math.floor(rate) + (R() < rate % 1 ? 1 : 0); const { x0, z0, ux, uz, len } = sg;
+    while (n-- > 0) {
+      const s = (R() - .5) * len, x = x0 + ux * s, z = z0 + uz * s, y = .5 + (R() - .5) * .05;
+      if (fx === 2) L.push({ x, y, z, vx: (R() - .5) * .3, vy: .5 + R() * .8, vz: (R() - .5) * .3, g: -1.8, drag: 2, life: .2 + R() * .3, age: 0, c: R() < .45 ? [1.6, 1.2, .5] : [1.4, .55, .14], add: true, sz: R() < .5 ? 2 : 3 });
+      else if (fx === 3) L.push({ x, y, z, vx: (R() - .5) * .2, vy: -.1 - R() * .3, vz: (R() - .5) * .2, g: .6, drag: 1, life: .5 + R() * .5, age: 0, c: [1.25, 1.4, 1.7], add: true, sz: 1, tw: 14 + R() * 16, ph: R() * 9 });
+      else if (fx === 6) L.push({ x, y, z, vx: (R() - .5) * 2.2, vy: (R() - .3) * 1.6, vz: (R() - .5) * 2.2, g: 4, drag: 2, life: .08 + R() * .12, age: 0, c: [2.1, 2.1, 2.5], add: true, sz: 1 });
+      else if (fx === 4) L.push({ x, y, z, vx: (R() - .5) * .25, vy: (R() - .5) * .25, vz: (R() - .5) * .25, g: 0, drag: .8, cx: x, cz: z, sw: (R() < .5 ? -1 : 1) * 3, life: .6 + R() * .5, age: 0, c: [1.45, 1.5, 1.72], add: true, sz: 1, tw: 10 + R() * 12, ph: R() * 9 });
+      else if (fx === 1) L.push({ x, y, z, vx: ux * (5 + R() * 2) * sg.dir, vy: 0, vz: uz * (5 + R() * 2) * sg.dir, g: 0, drag: 0, life: .1 + R() * .08, age: 0, c: [1.7, 1.75, 2.1], add: true, sz: 2 });
+      else if (fx === 5) L.push({ x, y, z, vx: (R() - .5) * .2, vy: .1 + R() * .2, vz: (R() - .5) * .2, g: 0, drag: .5, life: .4 + R() * .4, age: 0, c: [.01, .01, .015], add: false, sz: R() < .5 ? 2 : 3 });
+      else if (fx === 7) L.push({ x, y, z, vx: (R() - .5) * .4, vy: (R() - .4) * .3, vz: (R() - .5) * .4, g: 0, drag: 1.2, life: .5 + R() * .5, age: 0, c: [.62, .58, .16], add: false, sz: R() < .6 ? 1 : 2 });
+      else if (fx === 8) L.push({ x, y, z, vx: 0, vy: 0, vz: 0, g: 7, drag: 0, life: .45, age: 0, c: [.75, .8, .2], add: false, sz: 1 });
+    }
+  }
+  updateShields(t) {
+    if (this.shields?.length) this.shields = this.shields.filter((s) => {
+      const k = (t - s.t0) / s.dur;
+      if (k >= 1 || (s.e && s.e.leaving && s.e.vis < .05)) { this.entRoot.remove(s.m); s.m.material.dispose(); return false; }
+      s.m.material.uniforms.uT.value = k;
+      if (s.e) s.m.position.set(s.e.dx, s.oy, s.e.dz);
+      const p = 1 + .08 * Math.sin(Math.min(1, k * 1.7) * Math.PI);   // it swells a little as the front goes round
+      s.m.scale.set(s.rxz * p, s.ry * p, s.rxz * p);
+      return true;
+    });
+    if (this.shLs?.length) this.shLs = this.shLs.filter((a) => {
+      const k = (t - a.t0) / a.dur; if (k >= 1) { a.L.intensity = 0; return false; }
+      a.L.intensity = a.peak * (k < .08 ? k / .08 : Math.pow(1 - (k - .08) / .92, 1.6)) * (a.flick ? .3 + .7 * Math.random() : 1); return true;
+    });
   }
 
   /* riding: the status line says Ride. The steed is no longer on the map (you are on its square), so it is
@@ -4878,7 +5686,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       /* a new flight at this depth means any older one at this depth or deeper is over in the engine, even if
          its end never reached us: left alone it would hang there, tumbling on the spot */
       for (const q of this.flights) if (!q.ended && q.depth >= depth) this.endFlight(q, t);
-      this.flights.push({ style, sym, color, glyph, kind: flyKind(sym), depth, steps: [], segs: [], t0: t, cmd: this.port?.cmdWaits || 0 });
+      this.flights.push({ style, sym, color, glyph, kind: flyKind(sym), fx: this.beamFx(glyph), depth, steps: [], segs: [], t0: t, cmd: this.port?.cmdWaits || 0 });
       return;
     }
     const f = this.flights.findLast((q) => !q.ended && q.depth === depth); if (!f) return;
@@ -4903,11 +5711,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         f.flat = /boomerang|throwing star/.test(looks);   // spins flat
         f.spin = !f.flat && (sym === 80 || sym === 81 || sym - SYM_O !== 2 || /axe|club|mace|hammer|morning star|flail/.test(looks));   // weapons with a point fly point first, the rest tumble
         f.from = [x + .5, y + .5];
+        this.sfx?.missile("fly", this.sfxXZ(null, x, y));
         // a faint streak behind it, so a small thing moving fast still reads
         f.trail = new THREE.Mesh(new THREE.PlaneGeometry(.06, 1), new THREE.MeshBasicMaterial({ color: this.C("#d8dde6"), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
         f.trail.rotation.x = -Math.PI / 2; f.trail.renderOrder = 7; this.entRoot.add(f.trail);
         // the hero's throw: a small lunge toward where it goes
-        if (cheb(x, y, this.ux, this.uy) === 1) { this.lunge(this.P, x, y, t); this.P.lunge.small = true; }
+        if (cheb(x, y, this.ux, this.uy) === 1) this.lunge(this.P, x, y, t).small = true;
         /* a tethered weapon (an aklys) stays on its cord: the one beside its first square who threw it holds the
            other end, out and back */
         if (f.style === DISP_TETHER) {
@@ -4919,8 +5728,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         }
       } else { const L = f.steps[f.steps.length - 2]; f.from = [L[0] + .5, L[1] + .5]; }
     } else if (f.kind === "ray") {
+      const st = f.steps, n = st.length;
+      if (n >= 3) {   // it bounced (NetHack: "The bolt of fire bounces!"): a flash where it turned, and a spray off it
+        const [ax, ay] = st[n - 3], [bx, by] = st[n - 2];
+        if ((bx - ax !== x - bx || by - ay !== y - by) && !(x === bx && y === by)) {
+          const tint = f.fx === 5 ? "#c8d0e0" : nhc(color); this.flash(bx + .5, .5, by + .5, tint, 1.1, .22, 1.4);
+          const c = this.C(tint); for (let q = 0; q < 14; q++) { const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 2; this.bitList?.push({ x: bx + .5, y: .5, z: by + .5, vx: Math.cos(a) * sp, vy: (Math.random() - .3) * 1.6, vz: Math.sin(a) * sp, g: 4, drag: 2, life: .2 + Math.random() * .25, age: 0, c: [c.r * 1.6 + .2, c.g * 1.6 + .2, c.b * 1.6 + .2], add: f.fx !== 5, sz: 1 }); }
+        }
+      }
       this.addRaySeg(f, x, y, sym, color, t);
-      if (first && cheb(x, y, this.ux, this.uy) === 1) { this.lunge(this.P, x, y, t); this.P.lunge.small = true; }
+      if (!f.origin && f.steps.length >= 2) this.beamOrigin(f, t);
+      if (first && cheb(x, y, this.ux, this.uy) === 1) this.lunge(this.P, x, y, t).small = true;
     } else if (f.kind === "blast" || f.kind === "spark") { this.addGlow(f, x, y, color, f.kind === "blast" ? (sym === 100 ? 1.9 : 1.35) : .7, t); if (f.kind === "blast") this.puff(x, y, .55, 0); }
     if (!f.light && (f.kind !== "missile")) f.light = this.fxLights.find((L) => !this.flights.some((q) => q.light === L && !q.done) && !(L.userData.busy > t)) || null;
   }
@@ -5057,14 +5875,46 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   fxMat(color, op) {
     return new THREE.MeshBasicMaterial({ color: this.C(nhc(color)).multiplyScalar(1.6), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false });
   }
+  /* where a beam comes from (once its second square gives its way): out of whoever loosed it, if you can see
+     them (the hero's wand, a monster's mouth: never the square of one you can't see), a flash there and the beam
+     growing out of a point over the half square to its first; its hot head is made here too (updateFlights) */
+  beamOrigin(f, t) {
+    const [x1, y1] = f.steps[0], [x2, y2] = f.steps[1], dx = Math.sign(x2 - x1), dy = Math.sign(y2 - y1);
+    f.origin = true; f.dir0 = [dx, dy];
+    if (!dx && !dy) return;
+    const sx = x1 - dx, sy = y1 - dy, P = this.P;
+    const src = sx === this.ux && sy === this.uy ? P : this.ents.find((e) => !e.dead && !e.leaving && e.seen && e.x === sx && e.y === sy);
+    if (!src) return;
+    const dark = f.fx === 5, tint = dark ? "#c8d0e0" : nhc(f.color);
+    const ax = src.dx + dx * .18, az = src.dz + dy * .18, bx = x1 + .5 - dx * .5, bz = y1 + .5 - dy * .5, len = Math.hypot(bx - ax, bz - az);
+    if (len < .05) return;
+    const g = new THREE.Group(); g.position.set((ax + bx) / 2, .5, (az + bz) / 2); g.rotation.y = Math.atan2(bx - ax, bz - az); g.renderOrder = 7;
+    const taper = (r0, r1, m) => { const geo = new THREE.CylinderGeometry(r1, r0, len, 4, 1); geo.rotateY(Math.PI / 4); geo.rotateX(Math.PI / 2); return new THREE.Mesh(geo, m); };   // narrow at the source, full where it meets the first square
+    const cm = new THREE.MeshBasicMaterial({ color: this.C(dark ? "#000000" : "#ffffff"), transparent: true, opacity: .9, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false });
+    const hm = dark ? new THREE.MeshBasicMaterial({ color: this.C("#c8d0e0"), transparent: true, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false }) : this.fxMat(f.color, .55);
+    g.add(taper(.004, dark ? .057 : .036, cm), taper(.01, .141, hm)); this.entRoot.add(g);
+    f.segs.unshift({ g, t0: t, mats: [cm, hm], base: [.9, dark ? .3 : .55], x0: (ax + bx) / 2, z0: (az + bz) / 2, ux: (bx - ax) / len, uz: (bz - az) / len, len, dir: 1 });
+    // the flash where it leaves them, and a spray along its way
+    this.flash(ax, .5, az, tint, 1, .2, 1.3); this.flash(ax, .5, az, "#ffffff", .35, .1, 1);
+    const c = this.C(tint); for (let q = 0; q < 10; q++) { const sp = 1.5 + Math.random() * 2; this.bitList?.push({ x: ax, y: .5, z: az, vx: dx / Math.hypot(dx, dy) * sp + (Math.random() - .5) * 1.2, vy: (Math.random() - .5) * 1, vz: dy / Math.hypot(dx, dy) * sp + (Math.random() - .5) * 1.2, g: 0, drag: 4, life: .15 + Math.random() * .15, age: 0, c: dark ? [.02, .02, .03] : [c.r * 1.7 + .2, c.g * 1.7 + .2, c.b * 1.7 + .2], add: !dark, sz: 1 }); }
+  }
   addRaySeg(f, x, y, sym, color, t) {
     // '|' along z, '-' along x, '\' and '/' on the diagonals (map y grows toward the viewer)
     const g = new THREE.Group(), rot = sym === 74 ? 0 : sym === 75 ? Math.PI / 2 : sym === 76 ? Math.PI / 4 : -Math.PI / 4;   // '\\' runs north-west to south-east
     const len = sym >= 76 ? 1.414 : 1;
-    const core = new THREE.Mesh(new THREE.BoxGeometry(.05, .05, len), new THREE.MeshBasicMaterial({ color: this.C("#ffffff"), transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const halo = new THREE.Mesh(new THREE.BoxGeometry(.2, .2, len), this.fxMat(color, .55));
+    const dark = f.fx === 5;   // a death ray: dark at its heart, a pale edge round it
+    const core = new THREE.Mesh(new THREE.BoxGeometry(dark ? .08 : .05, dark ? .08 : .05, len), new THREE.MeshBasicMaterial({ color: this.C(dark ? "#000000" : "#ffffff"), transparent: true, opacity: .9, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false }));
+    const halo = new THREE.Mesh(new THREE.BoxGeometry(.2, .2, len), dark ? new THREE.MeshBasicMaterial({ color: this.C("#c8d0e0"), transparent: true, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false }) : this.fxMat(color, .55));
     g.add(core, halo); g.position.set(x + .5, .5, y + .5); g.rotation.y = rot; g.renderOrder = 7;
-    this.entRoot.add(g); f.segs.push({ g, t0: t, mats: [core.material, halo.material], base: [.9, .55] });
+    const [ux, uz] = sym === 74 ? [0, 1] : sym === 75 ? [1, 0] : sym === 76 ? [.7071, .7071] : [.7071, -.7071];
+    const pv = f.steps[f.steps.length - 2], dir = pv ? Math.sign((x - pv[0]) * ux + (y - pv[1]) * uz) || 1 : 1;
+    const sg = { g, t0: t, mats: [core.material, halo.material], base: [.9, dark ? .3 : .55], x0: x + .5, z0: y + .5, ux, uz, len, dir };
+    if (f.fx === 6) {   // lightning: the core breaks into a jagged run that jumps about while it's lit
+      core.visible = false; sg.zig = [];
+      for (let q = 0; q < 4; q++) { const m = new THREE.Mesh(new THREE.BoxGeometry(.04, .04, len / 4 * 1.35), core.material); m.position.z = (q - 1.5) * len / 4; g.add(m); sg.zig.push(m); }
+    }
+    if (f.fx && f.fx <= 8) this.flash(x + .5, .5, y + .5, dark ? "#c8d0e0" : nhc(color), .6, .12, dark ? .6 : 1.1);   // its head flares as it goes
+    this.entRoot.add(g); f.segs.push(sg);
   }
   addGlow(f, x, y, color, size, t) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: this.C(nhc(color)).multiplyScalar(2.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -5097,6 +5947,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   endFlight(f, t) {
     f.ended = true; f.endT = t;
+    if (f.kind === "missile" && f.mesh && !f.crash && !f.back && f.steps.length) {   // it came down on an empty square: it lands (on someone, the blow is the sound)
+      const [x, y] = f.steps[f.steps.length - 1];
+      if (!(x === this.ux && y === this.uy) && !this.ents.some((e) => !e.dead && !e.leaving && e.x === x && e.y === y)) this.sfx?.missile("land", this.sfxXZ(null, x, y));
+    }
     if (f.kind === "roll" && f.steps.length) {   // where the stone started and where it ended up (rests, or fell in)
       const a = f.steps[0], b = f.steps[f.steps.length - 1];
       (this.rollsDone ||= []).push({ fx: a[0], fy: a[1], tx: b[0], ty: b[1], t: now() });
@@ -5110,6 +5964,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (f.mesh) { this.entRoot.remove(f.mesh.group); f.mesh.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose?.(); }); }
     for (const sg of f.segs) { this.entRoot.remove(sg.g); sg.g.traverse?.((o) => { if (o.geometry) o.geometry.dispose(); }); for (const m of sg.mats) m.dispose(); }
     if (f.light) f.light.intensity = 0;
+    for (const h of [f.head, f.headCore]) if (h) { this.entRoot.remove(h); h.material.dispose(); }
     f.done = true;
   }
   updateFlights(t) {
@@ -5163,22 +6018,42 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           f.cord.lookAt(b); f.cord.position.y -= Math.min(.12, L * .05);   // it sags a little
         }
       }
-      // rays and blasts: each square flares as it's drawn, holds, and everything fades after the end
+      // rays and blasts: each square flares as it's drawn, holds, and everything fades after the end. A ray goes
+      // out from the back: its light drains from where it came from toward its head, so it reads as having gone
       const fade = f.ended ? Math.max(0, 1 - (t - f.endT) / .35) : 1;
-      for (const sg of f.segs) {
+      const fdt = Math.min(.05, Math.max(0, t - (f.lastT ?? t)));
+      if (f.kind === "ray" && last) {   // its hot head: a round glow leading it, over the flat end of its last square
+        const st = f.steps, pv = st.length > 1 ? st[st.length - 2] : null, dr = pv && (pv[0] !== last[0] || pv[1] !== last[1]) ? [Math.sign(last[0] - pv[0]), Math.sign(last[1] - pv[1])] : f.dir0 || [0, 0];
+        if (!f.head) {
+          const dark = f.fx === 5;
+          f.head = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: this.C(dark ? "#c8d0e0" : nhc(last[4])).multiplyScalar(dark ? 1.2 : 2.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+          f.head.renderOrder = 8; this.entRoot.add(f.head);
+          f.headCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: this.C(dark ? "#000000" : "#ffffff").multiplyScalar(dark ? 1 : 1.6), transparent: true, opacity: 0, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false }));
+          f.headCore.renderOrder = 8; this.entRoot.add(f.headCore);
+        }
+        const hx = last[0] + .5 + dr[0] * .45, hz = last[1] + .5 + dr[1] * .45, ek = f.ended ? (t - f.endT) / .28 : 0;
+        const flare = f.ended ? (ek < .25 ? 1 + ek * 2.4 : Math.max(0, 1.6 * (1 - (ek - .25) / .75))) : 1;   // where it stops: a last flare, and out
+        const pulse = 1 + .12 * Math.sin(t * 38 + f.t0), sz = (f.fx === 6 ? .5 + .2 * Math.random() : .55) * pulse * Math.max(.3, flare);
+        f.head.position.set(hx, .5, hz); f.head.scale.setScalar(sz); f.head.material.opacity = Math.min(1, .85 * flare);
+        f.headCore.position.set(hx, .5, hz); f.headCore.scale.setScalar(sz * .42); f.headCore.material.opacity = Math.min(1, .9 * flare);
+      }
+      const nSeg = f.segs.length;
+      for (const [si, sg] of f.segs.entries()) {
+        const fade = f.ended ? (f.kind === "ray" ? Math.max(0, 1 - (t - f.endT - .24 * si / Math.max(1, nSeg - 1)) / .16) : Math.max(0, 1 - (t - f.endT) / .35)) : 1;
+        if (f.kind === "ray") { this.beamEmit(f, sg, t, fdt); if (sg.zig && t - (sg.zigT || 0) > .04) { sg.zigT = t; for (const m of sg.zig) { m.position.x = (Math.random() - .5) * .14; m.position.y = (Math.random() - .5) * .09; m.rotation.y = (Math.random() - .5) * .7; m.rotation.x = (Math.random() - .5) * .4; } } }
         const age = t - sg.t0, pop = sg.pop ? Math.min(1, age / .06) * (1 + .5 * Math.exp(-age * 8)) : 1 + 1.2 * Math.exp(-age * 14);
         sg.mats.forEach((m, q) => { m.opacity = Math.min(1, sg.base[q] * pop * fade); });
         if (sg.pop) sg.g.material.rotation = age * .6;
       }
       if (f.light && last) {
-        const flick = .85 + .15 * Math.sin(t * 40 + f.t0);
+        const flick = f.fx === 6 ? .4 + .9 * Math.random() : f.fx === 2 ? .75 + .25 * Math.random() : .85 + .15 * Math.sin(t * 40 + f.t0);
         f.light.color.copy(this.C(nhc(last[4]))).lerp(new THREE.Color(1, 1, 1), .25);
         f.light.position.set(last[0] + .5, .7, last[1] + .5);
         f.light.intensity = (f.kind === "blast" ? 9 : f.kind === "spark" ? 5 : 6) * fade * flick;
         f.light.distance = f.kind === "blast" ? 6 : 4.5;
       }
       f.lastT = t;
-      if (f.ended && t - f.endT > .4 && !(f.crash && t < f.crash.t0 + f.crash.dur + .1)) this.disposeFlight(f);
+      if (f.ended && t - f.endT > .45 && !(f.crash && t < f.crash.t0 + f.crash.dur + .1)) this.disposeFlight(f);
     }
     if (this.flights.some((f) => f.done)) this.flights = this.flights.filter((f) => !f.done);
   }
@@ -5190,19 +6065,26 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const stop = STOP_MOTION && !isP && !e.pet;
     const tq = stop ? Math.floor(t * 9) / 9 : t;
     let jx = 0, jz = 0;
+    if (e.path) this.walkOn(e, t);
     if (e.anim) {
       let k = (t - e.anim.t0) / e.anim.dur; if (k >= 1) k = 1; if (k < 0) k = 0;
       if (stop && k < 1) { const st = Math.floor(k * 4); k = st / 4; jx = (hq(e.phase * 31 + st + e.anim.t0) - .5) * .05; jz = (hq(e.phase * 17 + st + e.anim.t0) - .5) * .05; }
       const pp = this.animAt(e.anim, k); e.dx = pp[0]; e.dz = pp[1]; e.hop = Math.sin(Math.PI * k) * .07; if (k >= 1) e.anim = null;
     } else { e.hop = 0; e.dx = e.x + .5; e.dz = e.y + .5; }
+    const tp = e.tele;   // teleporting: it finishes what it was doing where it stood, and goes from there
+    const tpHere = tp && tp.ox != null && tp.out != null && t < tp.out + TELE_OUT;
+    if (tpHere) { e.dx = tp.ox + .5; e.dz = tp.oy + .5; }
+    else if (tp && tp.lx != null && (e.x !== tp.lx || e.y !== tp.ly)) { e.dx = tp.lx + .5; e.dz = tp.ly + .5; }   // it comes back where it landed, and goes on from there
+    e.teleHid = !!tp && !tpHere && (tp.in == null || t < tp.in);   // between the two: nowhere, not even its shadow
     let ox = 0, oz = 0, up = 0, lean = 0, roll = 0, sq = 0;
     e.pose = null;
+    while (e.lunge && e.lunge.next && t >= e.lunge.next.t0) e.lunge = e.lunge.next;   // a combo's next blow
     if (e.lunge && e.lunge.motion) {   // a blow: its motion's pose (motions.js); hostiles keep to stop-motion
       let u = (t - e.lunge.t0) / (e.lunge.ts || 1);
-      if (u >= durOf(e.lunge.motion)) e.lunge = null;
+      if (u >= durOf(e.lunge.motion, e.lunge.o)) e.lunge = e.lunge.next || null;
       else if (u > 0) {
         if (stop) u = Math.floor(u * 12) / 12;
-        const p = e.pose = poseAt(e.lunge.motion, u), L = Math.hypot(e.lunge.dx, e.lunge.dz) || 1, fx = e.lunge.dx / L, fz = e.lunge.dz / L;
+        const p = e.pose = poseAt(e.lunge.motion, u, e.lunge.o), L = Math.hypot(e.lunge.dx, e.lunge.dz) || 1, fx = e.lunge.dx / L, fz = e.lunge.dz / L;
         ox += fx * p.fwd + fz * p.side; oz += fz * p.fwd - fx * p.side; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq;
       }
     } else if (e.lunge) {   // a nudge: bumping into something
@@ -5214,6 +6096,28 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const kk = t - e.kick.t0;
       if (kk > .4) e.kick = null;
       else if (kk > 0) { let s = kk < .05 ? kk / .05 : Math.pow(Math.max(0, 1 - (kk - .05) / .33), 2); if (stop) s = Math.round(s * 3) / 3; ox += e.kick.x * s; oz += e.kick.z * s; }
+    }
+    e.flinchA = 0;
+    if (e.flinch) {
+      const fl = reduceMotion ? null : flinchAt(e.flinch, t - e.flinch.t0, e.face);
+      if (t - e.flinch.t0 > .7) e.flinch = null;
+      else if (fl) { lean += fl.lean; roll += fl.roll; sq += fl.sq; e.flinchA = fl.a; e.flinchS = fl.s; }
+    }
+    if (e.jolt) {   // lightning through it (elemHit): it convulses
+      const u = t - e.jolt.t0;
+      if (u > e.jolt.d) e.jolt = null; else if (u > 0 && !reduceMotion) { const k = e.jolt.k * (1 - u / e.jolt.d), R = Math.random; ox += (R() - .5) * .07 * k; oz += (R() - .5) * .07 * k; roll += (R() - .5) * .3 * k; sq += (R() - .5) * .12 * k; }
+    }
+    if (e.choke) {   // poison gas: it hunches over, choking
+      const u = (t - e.choke.t0) / e.choke.d;
+      if (u > 1) e.choke = null; else if (u > 0) { const k = Math.sin(Math.PI * Math.min(1, u * 1.3)); sq += .09 * k; lean += .18 * k + (reduceMotion ? 0 : .03 * Math.sin(t * 30) * k); }
+    }
+    if (e.slump) {   // sleep: it sways and sags as it goes under
+      const u = (t - e.slump.t0) / e.slump.d;
+      if (u > 1) e.slump = null; else if (u > 0) { const k = Math.sin(Math.PI * u); roll += e.slump.sd * .28 * k; sq += .1 * k; lean += .1 * k; }
+    }
+    if (e.brace) {   // it took something and shrugged it off (shieldJuice): squashed, and springing back
+      const u = t - e.brace.t0;
+      if (u > .6) e.brace = null; else if (u > 0 && !reduceMotion) sq += e.brace.k * Math.exp(-u * 8) * Math.cos(u * 24);
     }
     if (e.pet && !e.leaving) {
       // the pet notices what you notice, and leans on you when you are hurt
@@ -5261,7 +6165,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.footShadow(e, ox, oz, t);
     e.group.position.set(e.dx + ox + shake + jx, e.hop + up + e.stY + e.climb + (isP ? this.rideY || 0 : 0), e.dz + oz + jz);
     const qk = e.sqzK || 0;   // squeezed in: crouched low and broad
-    e.group.rotation.x = lean + .22 * qk; e.group.rotation.z = roll; e.group.scale.set((1 + sq * .5) * (1 + .1 * qk), (1 - sq) * (1 - .3 * qk), (1 + sq * .5) * (1 + .1 * qk));
+    e.group.rotation.x = lean + .22 * qk; e.group.rotation.z = roll; e.group.scale.set((1 + sq * .5) * (1 + .1 * qk), (1 - sq) * (1 - .3 * qk), (1 + sq * .5) * (1 + .1 * qk)).multiplyScalar(this.look.fig || 1);   // (Look > Figures: all of them a little larger)
     if (e.sitK > .01) { e.group.rotation.x -= .07 * e.sitK; e.group.scale.y *= 1 - .12 * e.sitK; }   // seated: lower, leaning back
     if (e.proudT !== undefined) { const k = (t - e.proudT) / .6; if (k >= 1) e.proudT = undefined; else if (k > 0 && !reduceMotion) e.group.position.y += Math.abs(Math.sin(k * Math.PI * 2)) * .13 * (1 - k * .5); }
     if (e.grow) { const k = (t - e.grow.t0) / .75; if (k >= 1) e.grow = null; else { const u = Math.max(0, k), g = e.grow.from + (1 - e.grow.from) * (1 - Math.pow(1 - u, 3)) + (reduceMotion ? 0 : Math.sin(u * Math.PI) * .12 * (1 - u)); e.group.scale.multiplyScalar(g); } }
@@ -5269,6 +6173,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const o = e.outOf, k = (t - o.t0) / .45, gp = e.group.position;
       if (k >= 1) e.outOf = null;
       else { const u = Math.max(0, k), s = 1 - (1 - u) * (1 - u); gp.set(o.x + (gp.x - o.x) * s, o.y + (gp.y - o.y) * s, o.z + (gp.z - o.z) * s); if (k < 0) e.group.scale.setScalar(.001); }
+    }
+    if (tp) {
+      const sc = e.group.scale;
+      if (tp.out != null && t < tp.out) { /* still here */ }
+      else if (tp.out != null && tp.ox != null && t < tp.out + TELE_OUT) { const k = (t - tp.out) / TELE_OUT, w = (1 - k) * (1 - k); sc.x *= w; sc.z *= w; sc.y *= 1 + .9 * k; }   // drawn up into a thread
+      else if (e.teleHid) sc.setScalar(.001);   // nowhere
+      else {   // out of a thread, and a little past itself
+        const k = (t - tp.in) / TELE_IN;
+        if (k >= 1) { e.tele = null; if (tp.lx != null && (e.x !== tp.lx || e.y !== tp.ly)) this.moveEnt(e, e.x, e.y); }
+        else { const u = Math.max(0, k), w = 1 - Math.pow(1 - u, 3) + Math.sin(u * Math.PI) * .14 * (1 - u); sc.x *= Math.max(.02, w); sc.z *= Math.max(.02, w); sc.y *= 1 + .9 * (1 - u) * (1 - u) - Math.sin(u * Math.PI) * .07; }
+      }
     }
     if (e.popT !== undefined) { const k = (t - e.popT) / .4; if (k >= 1) e.popT = undefined; else { const w = Math.sin(k * Math.PI * 2.5) * (1 - k) * .3; e.group.scale.x *= 1 - w * .6; e.group.scale.z *= 1 - w * .6; e.group.scale.y *= 1 + w; } }
     if (e.parts.watch) e.faceT = Math.atan2(P.dx - e.dx, P.dz - e.dz);
@@ -5287,12 +6202,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // the pet is the only other warm thing: it catches the lamp
     let wr = 0, wg = 0, wb = 0;
     if (e.pet) { const d = Math.hypot(e.dx - this.lampLight.position.x, e.dz - this.lampLight.position.z), w = this.lampLevel * Math.max(0, 1 - d / (this.lightRadius + 1.4)); wr = .16 * w; wg = .075 * w; wb = .025 * w; }
-    for (const m of e.bodyMats) m.emissive.setRGB(hk * .55 + wr, hk * .05 + wg, hk * .02 + wb);
-    const ph = e.phase, I = e.inner, tt = tq;
+    const hc = e.hurtC && t - e.hurtT < .5 ? e.hurtC : null;   // a beam's hurt flashes its own colour (elemHit), a blow's is red
+    for (const m of e.bodyMats) m.emissive.setRGB(hk * (hc ? hc.r * .4 : .55) + wr, hk * (hc ? hc.g * .4 : .05) + wg, hk * (hc ? hc.b * .4 : .02) + wb);
+    const ph = e.phase, I = e.inner;
+    if (e.frost && t - e.frost.t0 >= e.frost.d) e.frost = null;
+    const fzT = e.frost ? e.frost.at : null, tt = fzT ?? tq;   // frozen stiff (elemHit): it holds the pose it was in
     switch (e.type) {
       case "player":
         e.cond = this.grave || this.fallT !== undefined ? Object.assign({}, this.heroCond, { out: true, sleep: false, dead: true }) : this.heroCond || null;   // dead: down, the eyes shut
-        heroIdle(e, t); this.heroFeet(e, t);
+        heroIdle(e, fzT ?? t); this.heroFeet(e, t);
         if (e.sitK > .01 && e.parts.feet) for (const f of e.parts.feet) { f.position.z += .2 * e.sitK; f.position.y += .03 * e.sitK; }   // the feet stick out over the edge of the seat
         if (this.grave) this.tendGrave(e, t);
         this.rideSteed(e, t);
@@ -5335,12 +6253,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         break;
       }
       default:
-        idleBody(e, tt, t);
+        idleBody(e, tt, fzT ?? t);
         if ((e.pet || e.rested) && e.parts.kind === "quad") this.petRest(e, dt, t);
     }
-    if (!isP && (e.pose || e.accents)) accentBody(e);
+    if (!isP && (e.pose || e.accents || e.flinchA)) accentBody(e);
     if (isP) return;
-    const tv = e.dead ? (e.seen && t - e.deathT < (e.pet ? 1.5 : .9) ? 1 : 0) : (e.seen && !e.leaving ? 1 : 0);
+    const tv = e.dead ? (e.seen && t - e.deathT < (e.pet ? 1.5 : .9) ? 1 : 0) : ((e.seen && !e.leaving) || (e.tele?.out != null && t < e.tele.out + TELE_OUT) ? 1 : 0);
     e.vis += (tv - e.vis) * Math.min(1, dt * (tv > e.vis ? 8 : 3));
     e.uSelf.value = e.vis;
     // eyeshine: what infravision gives you is two points in the dark, and they blink
@@ -5349,7 +6267,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const blink = t > e.blinkAt && e.vis < .5;
     const ev = Math.max(e.vis, e.shineV);
     if (!e.parts.big) { const sc = 1 + 1.1 * e.shineV * (1 - e.vis), sy = (blink || e.eyesClosed) ? .12 : 1; for (const o of e.parts.eyes) o.scale.set(sc, sc * sy, sc); }
-    { const glow = 1 + .6 * e.shineV * (1 - e.vis); for (const m of e.parts.eyeMats) m.color.copy(m.userData.base).multiplyScalar(glow); }
+    { const glow = (1 + .6 * e.shineV * (1 - e.vis)) * (1 + .9 * (e.pose?.fz || 0)); for (const m of e.parts.eyeMats) m.color.copy(m.userData.base).multiplyScalar(glow); }
     e.eyeSelf.value = ev;
     e.group.visible = e.vis > .01 || ev > .01;
     if (e.burstAt !== undefined) {
@@ -5359,7 +6277,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     if (!e.meshes) { e.meshes = []; e.inner.traverse((o) => { if (o.isMesh && o.castShadow) e.meshes.push(o); }); }
     const cs = e.vis > .4; if (cs !== e.cs) { e.cs = cs; for (const o of e.meshes) o.castShadow = cs; }
-    if (e.dead && e.body) this.fallDead(e, t, stop);
+    if (e.dead && e.dust !== undefined) this.dustAway(e, t);
+    else if (e.dead && e.body) this.fallDead(e, t, stop);
     else if (e.dead && e.parts.crumble && !stop) this.crumble(e, t);
     else if (e.dead) {
       // it falls over, in a few held frames, and then the floor takes it
@@ -5410,7 +6329,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const b = e.blob, alive = e.type === "player" ? (this.active ? 1 : 0) : e.vis;
     const fade = e.dead ? Math.max(0, 1 - (t - e.deathT) * (e.parts.crumble ? 1.2 : .7)) : 1;
     b.position.set(e.dx + ox, .014 + (e.stY || 0) + (e.climb || 0), e.dz + oz);
-    b.material.opacity = .55 * e.blobK * alive * fade * (1 - Math.min(.6, e.hop * 4));
+    b.material.opacity = .55 * e.blobK * alive * fade * (1 - Math.min(.6, e.hop * 4)) * (e.teleHid ? 0 : 1);
     b.visible = b.material.opacity > .01;
   }
   dropEnt(e) {
@@ -5521,7 +6440,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   topLetters(k, t) {
     const T = this.top, map = this.port?.map;
     T.m.visible = k > .003 && !!map; this.glyphMat.uniforms.uTop.value = k;
-    if (!T.m.visible) return;
+    T.mat.uniforms.uK.value = k; T.mat.uniforms.uUp.value = (PIECE_Y - .4) * k; T.mat.uniforms.uTime.value = t;
+    /* on the way down (or up) the stairs NetHack's map is the next level's already: the letters stay as they were
+       till it's shown (2026-12-02: you and your dog stood on the new level before you'd gone down). So they're
+       kept up to date even while hidden (one pass over the map), in case you zoom out on the stairs. */
+    if (!map || this.trans?.mode === "out") return;
     const a = T.A.array, b = T.B.array, at = new Map();
     for (const e of this.ents) if (!e.leaving && !e.dead) at.set(idx(e.x, e.y), e);
     let n = 0;
@@ -5536,7 +6459,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       a[o + 3] = v * (c.sym === 38 || c.sym === 48 || c.sym === 40 ? .55 : 1);   // a lake or a lava field is many of the same: quieter
       b[o] = col[0]; b[o + 1] = col[1]; b[o + 2] = col[2]; b[o + 3] = (hq(i * 3.1) * 6.283 + .01) * (mon ? -1 : 1); n++;   // (negative: a creature's, drawn larger)
     }
-    T.geo.instanceCount = n; T.A.needsUpdate = T.B.needsUpdate = true; T.mat.uniforms.uK.value = k; T.mat.uniforms.uUp.value = (PIECE_Y - .4) * k; T.mat.uniforms.uTime.value = t;
+    T.geo.instanceCount = n; T.A.needsUpdate = T.B.needsUpdate = true;
   }
   pieceBase(col) {
     const G = this.pieceG || (this.pieceG = { disc: new THREE.CircleGeometry(.5, 20).rotateX(-Math.PI / 2), ring: new THREE.RingGeometry(.45, .54, 28).rotateX(-Math.PI / 2) });
@@ -5684,8 +6607,6 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.visTex.needsUpdate = true;
     if (this.pitHold?.size) for (const [i, h] of this.pitHold) if (t > h.until) { this.pitHold.delete(i); this.propsDirty = true; }
-    // the Oracle seen for the first time on a level with fountains: they're Delphi's (fountKind)
-    if (t - (this.oracleT || 0) > 1) { this.oracleT = t; if (this.oracleLv !== this.ledger && [...this.props.values()].some((p) => p.key === "fountain:spring") && this.oracleHere()) { this.propsDirty = true; for (const p of this.props.values()) if (p.key.startsWith("fountain")) this.markDirtyAround(p.i % W, (p.i / W) | 0); } }
     if (this.propsDirty && this.active && !this.trans) { this.syncProps(); this.propsDirty = false; }   // a pit closing between turns
     this.updateFog(dt, t);
     this.updateAir(dt, t);
@@ -5722,7 +6643,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.updateFlights(t); this.updateSpills(t); this.updateSwallow(dt, t);
     this.updateEnt(P, dt, t); this.ghostHero(t, dt); this.updateMinds(t, dt);
     this.updateShards(dt, t);
-    this.updateBits(dt); this.updateFlashes(t); this.updateDaze(t, dt); this.readNews(t); this.updateBeams(t);
+    this.updateBits(dt); this.updateFlashes(t); this.updateShields(t); this.updateShieldJuice(t); this.updateHits(t); this.updateDaze(t, dt); this.readNews(t); this.updateBeams(t);
 
     // the lamp: warm, unsteady, the only warm thing here. It is there only if the hero carries a lit one.
     const hpF = Math.max(0, Math.min(1, this.hp / Math.max(1, this.hpmax)));
@@ -5775,7 +6696,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const rl of this.roomLights) {
       rl.level += ((rl.zone && !rl.leaving ? 1 : 0) - rl.level) * (t < (this.snapLights || 0) ? 1 : Math.min(1, dt * 1.6));
       if (rl.leaving && rl.level < .03) { rl.zone = null; rl.leaving = false; freed = true; }
-      rl.L.intensity = (1 - .8 * (rl.zone?.fixK || 0)) * (this.look.cineL ? 9 : 4.4) * (1 - (this.look.mark === "letter" ? .5 : 0) * (this.overview || 0)) * rl.level * (1 - .75 * (this.dipK || 0));
+      /* (Look > Room fill: where the room's fixtures burn, what's left of its sourceless light. Past a fixture's reach
+         (a torch's 4.6) this and the ambient are all that light anything, and they cast no shadow) */
+      const fk = rl.zone?.fixK || 0;
+      rl.L.intensity = (1 - fk + .2 * fk * (this.look.fill ?? 1)) * (this.look.cineL ? 9 : 4.4) * (1 - (this.look.mark === "letter" ? .5 : 0) * (this.overview || 0)) * rl.level * (1 - .75 * (this.dipK || 0));
     }
     if (freed && this.zones) this.assignRoomLights();   // a light gone out: a zone waiting for one gets it
 
@@ -5840,7 +6764,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     pm.uDrain.value = dead ? .85 : Math.max(hurt * .72, gk * .8); pm.uVig.value = hurt; pm.uPulse.value = pulse; pm.uTime.value = t;
     pm.uGrade.value = this.look.cineL ? 1 : 0;
     this.halluK = (this.halluK || 0) + ((this.heroCond?.hallu && !dead ? 1 : 0) - (this.halluK || 0)) * Math.min(1, dt * .8);
-    pm.uHallu.value = this.halluK; this.ambient.intensity = this.look.cineL ? .3 : .5;
+    pm.uHallu.value = this.halluK; this.ambient.intensity = (this.look.cineL ? .3 : .5) * (this.look.fill ?? 1);
     { // arriving: up out of black
       const a = this.arriveT === undefined || !this.look.cineC ? 9 : (t - this.arriveT) / (reduceMotion ? .3 : 1.1);
       pm.uFade.value = a < 1 ? 1 - sm(Math.max(0, a)) : 0;
@@ -5858,6 +6782,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         e.uSelf.rim.value.set(warm.r * w + cool.r * c, warm.g * w + cool.g * c, warm.b * w + cool.b * c);
       }
     } else for (const e of this.ents) e.uSelf.rim?.value.set(0, 0, 0);
+    for (const e of this.ents) if (e.shRim) {   // lit along its edges by what it shrugged off (shieldJuice)
+      const u = (t - e.shRim.t0) / e.shRim.d; if (u >= 1) { e.shRim = null; continue; } if (u < 0 || !e.uSelf.rim) continue;
+      const k = e.shRim.k * (u < .08 ? u / .08 : Math.pow(1 - u, 1.6)), c = e.shRim.c; e.uSelf.rim.value.x += c.r * k; e.uSelf.rim.value.y += c.g * k; e.uSelf.rim.value.z += c.b * k;
+    }
+    { const f = this.scrFlash, u = f ? (t - f.t0) / f.d : 1;   // the picture takes a breath of its colour
+      if (u >= 1 || reduceMotion) { pm.uFlash.value.set(0, 0, 0); if (u >= 1) this.scrFlash = null; }
+      else if (u >= 0) { const k = f.k * (u < .1 ? u / .1 : Math.pow(1 - (u - .1) / .9, 2)); pm.uFlash.value.set(f.c.r * k, f.c.g * k, f.c.b * k); } }
     if (t - this.lastGrain > 1 / 18) { this.lastGrain = t; pm.uSeed.value.set(Math.floor(Math.random() * 512), Math.floor(Math.random() * 512)); }
 
     // the bars: they close in a little when it's bad, and open on a new level as the picture comes up
@@ -5907,6 +6838,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const halting = this.look.cineC && (!!this.halt || !!(this.swal && !this.swal.out && !this.camFree && !dead)); if (this.swal) this.haltAt = null;
     this.haltK = (this.haltK || 0) + ((halting ? 1 : 0) - (this.haltK || 0)) * Math.min(1, dt * (halting ? 1.8 : .45));
     const fk0 = this.fightAt ? sm(this.fightK) : 0, hk = sm(this.haltK) * (1 - fk0), fk = Math.max(fk0, sm(this.haltK));
+    /* a danger brings the camera in; when it's over the camera goes back out only as far as the default view,
+       never to wherever you had zoomed out to (2026-12-02, user: going back out to where you were was annoying
+       in play; but staying in close was too close). fkH holds how far the danger brought you in until it's over
+       (fk all but gone); then your zoom is capped at the default (below, after dist) and fkH eases back down,
+       so the pull-out is to the default. Swallowed or in the killcam, it's live. */
+    /* (only once it has built up: on the way in fk is small too, and taking that for "over" cut your zoom to the
+       default in a fight's first frame, a snap instead of the ease in; 2026-12-05, user: "almost snaps") */
+    if (fk > .02) this.fkOut = false, this.fkUp = true;
+    const fkH = this.fkH = this.swal || this.kc ? fk : this.fkOut ? fk + (Math.max(fk, this.fkH || 0) - fk) * Math.exp(-dt * 1.3) : this.fkUp ? Math.max(this.fkH || 0, fk) : fk;
     const fx = (fk0 ? (this.fightAt[0] - P.dx) * .4 * fk0 : 0) + (hk && this.haltAt ? (this.haltAt[0] - P.dx) * .4 * hk : 0);
     const fz = (fk0 ? (this.fightAt[1] - P.dz) * .4 * fk0 : 0) + (hk && this.haltAt ? (this.haltAt[1] - P.dz) * .4 * hk : 0);
     this.camTarget.x += (P.dx + fx - this.camTarget.x) * Math.min(1, dt * 3.2); this.camTarget.z += (P.dz + fz - this.camTarget.z) * Math.min(1, dt * 3.2);
@@ -5919,7 +6859,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.zoom > this.zoomMax) this.zoom = this.zoomMax;
     // a fight brings the camera down out of the overview too (see FIGHT_ZOOM below)
     const kc = this.kc;   // the killcam: a little lower, closer and to one side
-    const ov = kc ? 0 : sm(Math.min(1, Math.max(0, (this.zoom - 1.5) / (this.zoomMax - 1.5)))) * (1 - fk);
+    const ov = kc ? 0 : sm(Math.min(1, Math.max(0, (this.zoom - 1.5) / (this.zoomMax - 1.5)))) * (1 - fkH);
     // you've just taken the camera: how much is left of the view it had
     const cm = this.camFrom, cmK = cm ? Math.exp(-6 * Math.max(0, t - cm.t)) : 0; if (cm && cmK < .01) this.camFrom = null;
     const ovS = cm ? ov + (cm.ov - ov) * cmK : ov;
@@ -5938,25 +6878,31 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     let tilt = ((look.tilt - (nudge * 7 + fk * 4) * (1 - ov) - (kc ? 5 * (1 - .8 * kc.high) : 0)) * (1 - ov) + 86 * ov) * Math.PI / 180;
     { let dy = (kc ? kc.side * 12 : look.yaw * (1 - ov)) * Math.PI / 180 - this.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.camYaw += dy * Math.min(1, dt * 6); }
     this.glyphMat.uniforms.uYaw.value = this.camYaw;
-    /* a fight frames you and your foe at FIGHT_ZOOM of the default view if you were further out, and eases
-       back to your own zoom when it's over. Zoomed in closer than that, it leaves you there: a fight
-       never pulls the camera back out. */
+    /* a fight frames you and your foe at FIGHT_ZOOM of the default view if you were further out, and stays
+       when it's over goes back out to the default view at most (fkH). Zoomed in closer than that, it leaves you there: a fight never pulls the
+       camera back out. */
     const FIGHT_ZOOM = this.swal ? .8 - .2 * sm(this.haltK) : .8;   // (swallowed, there's less to see)
     const base = Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
     // dying, the camera comes in slowly on the body
     this.finK = (this.finK || 0) + ((this.fin && !kc ? 1 : 0) - (this.finK || 0)) * Math.min(1, dt * (this.fin ? .9 : 3));
-    const lean = 1 - .28 * nudge * (1 - ov), fin = this.fin && this.finFree === this.fin ? 0 : sm(this.finK);
+    /* the lean: a little closer when things are tense, never as close as a fight brings you (2026-12-02: at .28 it
+       took the camera nearer than a fight just walking about in the dark with a monster in view) */
+    const lean = 1 - .1 * nudge * (1 - ov), fin = this.fin && this.finFree === this.fin ? 0 : sm(this.finK);
     // (a view you took over may be closer than you can scroll: leaning in from there never goes nearer than it could)
-    const dNear = base * (kc ? .8 * lean : Math.min(this.zoom, Math.max(this.zoom * lean, ZOOM_MIN * .72)) * (1 - .3 * fin));
+    const dNear = base * (kc ? .8 * lean : Math.min(this.zoom, Math.max(this.zoom * lean, Math.min(this.zoom, LEAN_FLOOR), ZOOM_MIN * .72)) * (1 - .3 * fin));
     const dOwn = dNear + (fitDist * 1.02 - dNear) * ov;
     /* taking the stairs: going down, the new level's camera starts high and sinks into it as the picture
        comes up out of black; going up, it starts close and rises out */
     const arrA = this.arriveT === undefined || this.arrFree === this.arriveT || !look.cineC || reduceMotion ? 1 : Math.min(1, (t - this.arriveT) / 1.7), arrK = 1 - sm(arrA);
     // leaving by the stairs, the camera goes a little way with you: in after you going down, up going up
     const tro = this.trans?.mode === "out" ? this.trans : null, lv = tro ? sm(Math.min(1, (t - tro.t0) / tro.dur)) : 0;
-    const dist = (dOwn + (Math.min(dOwn, base * FIGHT_ZOOM) - dOwn) * fk) * (1 - .05 * punch * (1 - ov)) * (1 + (this.cameDown ? .55 : -.3) * arrK * arrK) * (1 + (tro && tro.key.endsWith(":up") ? .14 : -.16) * lv);
+    const dPull = dOwn + (Math.min(dOwn, base * FIGHT_ZOOM) - dOwn) * fkH;
+    const dist = dPull * (1 - .05 * punch * (1 - ov)) * (1 + (this.cameDown ? .55 : -.3) * arrK * arrK) * (1 + (tro && tro.key.endsWith(":up") ? .14 : -.16) * lv);
     this.sfx?.view(Math.max(0, Math.min(1, Math.log(dist / (base * FIGHT_ZOOM)) / Math.log(4))), Math.max(0, Math.min(1, (1 - this.zoom) / (1 - ZOOM_IN))));   // the camera is the microphone; pull = how far you've leaned in yourself
-    this.camDist = dist; this.camAuto = fk > .001 || nudge > .02 || fin > .001 || arrK > .001 || punch > .001;   // (is it doing anything by itself?)
+    this.camDist = dist; this.camAuto = fkH > .001 || nudge > .02 || fin > .001 || arrK > .001 || punch > .001;   // (is it doing anything by itself?)
+    // the danger is over (the angle and aim have all but come back): out again, but no further than the default
+    // view (with fkH near 1 the distance doesn't move as the zoom is capped; it eases out as fkH falls)
+    if (this.fkUp && !this.fkOut && fk < .02 && !this.swal && !this.kc) { this.zoom = Math.min(this.zoom, 1); this.fkOut = true; this.fkUp = false; }
     if (cm) { if (cm.d === null) cm.d = cm.tilt - tilt; tilt += cm.d * cmK; }
     this.camTilt = tilt;
     const sway = reduceMotion ? 0 : .08, hd = dist * Math.cos(tilt);
@@ -6055,7 +7001,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        shading, and four times the see-through pass that water and glass need (2026-11-29: about 45% more per
        frame beside a fountain, multisampling about 8%) */
     const smooth = ph ? ph.s.ss : this.look.ss, msaa = smooth && !ph && this.aaMode === "msaa", ss = smooth && !msaa ? 2 : 1;
-    this.rt = this.makeRT(this.rtW * ss, this.rtH * ss, true, msaa ? 4 : 0); this.aoRT.setSize(this.rtW, this.rtH);
+    this.rt = this.makeRT(this.rtW * ss, this.rtH * ss, true, msaa ? 4 : 0); this.msU.value = msaa ? 1 : 0; this.aoRT.setSize(this.rtW, this.rtH);
     this.postRT.setSize(this.rtW, this.rtH);
     this.upMat.uniforms.uRes.value.set(this.rtW, this.rtH); this.upMat.uniforms.uScale.value.set(w / this.rtW, h / this.rtH);
     const pu = this.postMat.uniforms; pu.uSS.value = ss - 1;
@@ -6151,8 +7097,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const el = this.acts; if (!el || this.actsHeld) return;
     const c = this.hover, M = this.M, port = this.port, P = this.P;
     const waiting = !!(port && port.wantClick && port.keyWaiter && !port.keys.length);
-    const near = this.look.acts && c && P && M?._sdnethack_cmdmenu && waiting && !matchMedia("(pointer: coarse)").matches
-      && Math.max(Math.abs(c[0] - P.x), Math.abs(c[1] - P.y)) <= 1;
+    const ok = this.look.acts && c && P && waiting && !matchMedia("(pointer: coarse)").matches;
+    const near = ok && M?._sdnethack_cmdmenu && Math.max(Math.abs(c[0] - P.x), Math.abs(c[1] - P.y)) <= 1;
     if (!near) { this.hideActs(); this.actsKey = null; return; }
     const key = c[0] + "," + c[1] + "," + P.x + "," + P.y, t = now();
     if (key !== this.actsKey) { this.actsKey = key; this.actsAt = t; this.hideActs(); return; }
@@ -6303,7 +7249,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", v: 2 };
+    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", fig: 1.1, v: 2 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -6329,12 +7275,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cCineL", "cineL", () => { if (this.zones) this.assignRoomLights(); });
     bindCheck("cCineC", "cineC", () => {});
     bindCheck("cFix", "fixtures", (v) => setFixtureMode(this, v));
+    bindCheck("cReach", "reach", (v) => setFixtureReach(v));
     bindRange("cBounce", "bounce", (v) => v ? "×" + v : "off", () => {});
+    bindRange("cFill", "fill", (v) => Math.round(v * 100) + "%", () => {});
     bindRange("cRun", "run", (v) => v + "/s", () => {});
-    bindRange("cFlora", "flora", (v) => v ? "as level " + v : "as here", () => { if (!this.chunks) return; this.regrow(); for (const c of this.chunks) c.dirty = true; });
+    look.flora = 0;   // the "Depth look (test)" slider is gone (2026-11-30): a value saved with it no longer applies
     bindCheck("cFilm", "film", () => { if (this.rt && this.upMat) this.resize(); });
     bindCheck("cBreathe", "breathe", () => {});
     bindCheck("cActs", "acts", () => this.hideActs?.());
+    { const el = $("#cFig"); if (el) { el.value = String(look.fig); el.addEventListener("change", () => { look.fig = +el.value || 1; save(); }); } }
     { const el = $("#cMemo"); if (el) { el.value = look.memo; el.addEventListener("change", () => { look.memo = el.value; this.setMemory(); save(); }); } }
     bindCheck("cMem3", "mem3d", () => this.setMemory());
     bindCheck("cPost", "post", (v) => { pu.uPost.value = v ? 1 : 0; });

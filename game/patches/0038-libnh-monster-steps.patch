@@ -1,0 +1,95 @@
+diff --git a/include/extern.h b/include/extern.h
+index 3d48a00f7..a3b8deb9e 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4083,6 +4083,8 @@ extern int sdnethack_tele_seen(struct monst *);
+ extern void sdnethack_tele(struct monst *, coordxy, coordxy, int, boolean);
+ #define SDNETHACK_TELE_SEEN(m) sdnethack_tele_seen(m)
+ #define SDNETHACK_TELE(m, x, y, s, g) sdnethack_tele((m), (x), (y), (s), (g))
++extern void sdnethack_step(struct monst *, coordxy, coordxy);
++#define SDNETHACK_STEP(m, x, y) sdnethack_step((m), (x), (y))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
+@@ -4095,6 +4097,7 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_BREAK(m, x, y) do { } while (0)
+ #define SDNETHACK_TELE_SEEN(m) 0
+ #define SDNETHACK_TELE(m, x, y, s, g) do { } while (0)
++#define SDNETHACK_STEP(m, x, y) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+ #define SDNETHACK_WAND(z, m, x, y, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+diff --git a/src/dogmove.c b/src/dogmove.c
+index 6f2882100..5dcc91aa7 100644
+--- a/src/dogmove.c
++++ b/src/dogmove.c
+@@ -1295,6 +1295,7 @@ dog_move(
+         wasseen = canseemon(mtmp);
+         remove_monster(omx, omy);
+         place_monster(mtmp, nix, niy);
++        SDNETHACK_STEP(mtmp, omx, omy); /* sdnethack 0038 */
+         if (cursemsg[chi] && (wasseen || canseemon(mtmp))) {
+             /* describe top item of pile, not necessarily cursed item itself;
+                don't use glyph_at() here--it would return the pet but we want
+diff --git a/src/monmove.c b/src/monmove.c
+index f1a294d55..49f39c8a1 100644
+--- a/src/monmove.c
++++ b/src/monmove.c
+@@ -2050,6 +2050,7 @@ m_move(struct monst *mtmp, int after)
+            place_monster() only manipulate the head; they leave tail as-is */
+         remove_monster(omx, omy);
+         place_monster(mtmp, nix, niy);
++        SDNETHACK_STEP(mtmp, omx, omy); /* sdnethack 0038 */
+         msg_mon_movement(mtmp, omx, omy);
+         /* for a long worm, insert a new segment to reconnect the head
+            with the tail; worm_move() keeps the end of the tail if worm
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 368874b8b..87307623a 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1507,6 +1507,45 @@ sdnethack_death(void)
+     return buf;
+ }
+ 
++/* sdnethack 0038: each square a monster the hero can spot steps to in a turn,
++   in order, so the 3D view can walk a fast one through the square between
++   instead of sliding it across a corner.  Only monsters canspotmon() covers,
++   like sdnethack_mons(); read (and cleared) with the map's next look.
++   Records: m_id, from x | y << 8, to x | y << 8. */
++#define RH_STEP_MAX 256
++static int rh_step[RH_STEP_MAX][3];
++static int rh_step_n = 0;
++
++void
++sdnethack_step(struct monst *mtmp, coordxy ox, coordxy oy)
++{
++    int *s;
++
++    if (!mtmp || !program_state.in_moveloop || gi.in_mklev
++        || rh_step_n >= RH_STEP_MAX || !canspotmon(mtmp))
++        return;
++    s = rh_step[rh_step_n++];
++    s[0] = (int) mtmp->m_id;
++    s[1] = ox | (oy << 8);
++    s[2] = mtmp->mx | (mtmp->my << 8);
++}
++
++EMSCRIPTEN_KEEPALIVE int sdnethack_steps(int *buf, int max);
++
++int
++sdnethack_steps(int *buf, int max)
++{
++    int n = rh_step_n < max ? rh_step_n : max, k;
++
++    for (k = 0; k < n; k++) {
++        buf[3 * k] = rh_step[k][0];
++        buf[3 * k + 1] = rh_step[k][1];
++        buf[3 * k + 2] = rh_step[k][2];
++    }
++    rh_step_n = 0;
++    return n;
++}
++
+ /* the monsters the map is showing, as (x | y << 8, m_id) pairs */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_mons(int *buf, int max);
+ 

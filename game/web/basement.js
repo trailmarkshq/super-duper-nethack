@@ -4,6 +4,10 @@
 // The stone is still the dungeon's own (world3d draws it as everywhere else); this is only what was fixed to it.
 // Further down (later) the building gives out, and so does all of this.
 //
+// Since 2026-12-03 (depth.js) the first two levels are still kept, island-style: lime render, pointed paving,
+// daylight down window wells (wellsFor), and none of the services, strip lights or writing. All of this is the
+// third level, given up on, and a little of it (a few lights, a few marks) is left on the fourth (world.base .35).
+//
 // What keeps it from looking like a tile set: nothing is laid out by the square. Everything runs along a wall
 // in world units, from noise and hashes over that line, so pipes run for a stretch and stop, jog up or down,
 // sag between brackets set at uneven spacing; graffiti gathers where people stood (doors, stairs, corners)
@@ -19,7 +23,8 @@
 //    walls (the renderer's dissolve).
 
 import { COLNO, ROWNO } from "./winport.js";
-import { addTube } from "./fixtures.js";
+import { addTube, glowMat, addWindow } from "./fixtures.js";
+import { depthLook } from "./depth.js";
 
 import * as THREE from "./three.js";
 const sm = (t) => t * t * (3 - 2 * t);
@@ -28,9 +33,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* how much of the basement there is here: 1 on the first level of the main dungeon, nothing anywhere else
    (the test: what lies below comes once this is right). testDepth: the Look panel's preview. */
 export function basementFor(dname, depth, testDepth) {
-  if (testDepth > 0) { dname = "The Dungeons of Doom"; depth = testDepth; }
-  if (!/Dungeons of Doom/i.test(dname || "") || !(depth > 0)) return 0;
-  return depth === 1 ? 1 : 0;
+  const L = depthLook(dname, depth, testDepth);
+  return !L.main ? 0 : L.depth <= 3 ? 1 : L.depth === 4 ? .35 : 0;   // B1 and B2 still kept (world.care), B3 given up on, and a little of it left on the fourth
 }
 
 // ------------------------------------------------------------ small noise (seeded, as flora.js)
@@ -63,20 +67,25 @@ export function basementMats(world) {
      at the wall's own coordinates (wuv: along the wall, up it; buildWallChunk's uv), so the joints and the
      stones' faces light the same through it, and the mortar lines stay dark under the paint */
   const wm = world.wallMat, wallMap = wm.map;
-  const decal = world.dissolve(new THREE.MeshStandardMaterial({ map: atlas.tex, normalMap: wm.normalMap, roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), "attr");
+  /* alphaToCoverage: with smooth edges on (multisampling) the paint's alpha becomes how many of the pixel's four
+     samples it covers, so its edge gets the same in-between shades as every other edge (world.msU = 1). Without it
+     the coverage does nothing and the edge is cut by the dither as before. It stays on either way: switching it
+     would build a new shader in play */
+  const decal = world.dissolve(new THREE.MeshStandardMaterial({ map: atlas.tex, normalMap: wm.normalMap, roughness: .85, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), "attr");
   const avg = wallLuma(wallMap);
   { const inner = decal.onBeforeCompile;
     decal.onBeforeCompile = (sh) => {
       inner(sh);
-      sh.uniforms.wallMap = { value: wallMap }; sh.uniforms.wallAvg = { value: avg };
+      sh.uniforms.wallMap = { value: wallMap }; sh.uniforms.wallAvg = { value: avg }; sh.uniforms.uMS = world.msU; sh.uniforms.uRender = world.renderU;
       sh.vertexShader = "attribute vec2 wuv;\nattribute float wk;\nvarying vec2 vWuv;\nvarying float vWk;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvWuv = wuv; vWk = wk;");
-      sh.fragmentShader = "varying vec2 vWuv;\nvarying float vWk;\nuniform sampler2D wallMap;\nuniform float wallAvg;\n" + sh.fragmentShader
+      sh.fragmentShader = "varying vec2 vWuv;\nvarying float vWk;\nuniform sampler2D wallMap;\nuniform float wallAvg;\nuniform float uMS;\nuniform vec4 uRender;\n" + sh.fragmentShader
         .replace("#include <normalmap_pars_fragment>", THREE.ShaderChunk.normalmap_pars_fragment.replace(/vNormalMapUv/g, "vWuv"))
-        .replace("#include <normal_fragment_maps>", THREE.ShaderChunk.normal_fragment_maps.replace(/vNormalMapUv/g, "vWuv").replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale * vWk;"))
-        .replace("#include <alphatest_fragment>", `if(diffuseColor.a<bay8(gl_FragCoord.xy*0.5+7.0)*0.9+0.08) discard;
-          { vec3 wl_=texture2D(wallMap,vWuv).rgb; float k_=dot(wl_,vec3(.3,.59,.11))/wallAvg; diffuseColor.rgb*=clamp(mix(1.0,k_,.55*vWk),.35,1.15); }`);
+        .replace("#include <normal_fragment_maps>", THREE.ShaderChunk.normal_fragment_maps.replace(/vNormalMapUv/g, "vWuv").replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale * vWk * (1.0 - uRender.x);"))
+        .replace("#include <alphatest_fragment>", `if(uMS>0.5){ diffuseColor.a=clamp((diffuseColor.a-0.08)/0.9,0.0,1.0); if(diffuseColor.a<0.01) discard; }
+          else if(diffuseColor.a<bay8(gl_FragCoord.xy*0.5+7.0)*0.9+0.08) discard;
+          { vec3 wl_=texture2D(wallMap,vWuv).rgb; float k_=dot(wl_,vec3(.3,.59,.11))/wallAvg; diffuseColor.rgb*=clamp(mix(1.0,k_,.55*vWk*(1.0-uRender.x)),.35,1.15); }`);   /* (on the kept levels' render there are no bricks under the paint) */
     };
-    decal.customProgramCacheKey = () => "bm_decal2"; }
+    decal.customProgramCacheKey = () => "bm_decal4"; }
   world.SURF?.push({ m: decal, n: wm.normalMap });   // the relief toggle turns it off here too
   return world.bmats = { fix, decal, atlas };
 }
@@ -335,6 +344,45 @@ function bar(F, a, b, w, t, c, side) {
   F.add(new THREE.BoxGeometry(w, t, L), m, c);
 }
 
+// ------------------------------------------------------------ window wells
+/* On the kept levels (depth.js care) some rooms have a window high in the back wall, barred, onto a light well:
+   daylight comes down it and falls across the floor in front (world3d draws the beam in the air and the patch it
+   lights, updateWells). From the engine's layout, so a window never moves or appears as more is seen; one at most
+   per stretch of back wall, inside one square, off the doors. It gives light only while NetHack has the floor in
+   front of it lit and in sight: a dark room's window is grimed over, or it's night up there. */
+export function wellsFor(world, cellRng) {
+  const care = world.care || 0;
+  if (world.wellsLay === world.lay && world.wellsCare === care) return world.wells;
+  for (const w of world.wells || []) w.mat?.dispose();
+  world.wellsLay = world.lay; world.wellsCare = care; world.wells = [];
+  if (!(care > .9) || !world.lay) return world.wells;   // (only the first level has windows: the second is lit by its strip lights)
+  const face = (x, y) => world.trueWall(x, y) && !world.trueLowWall(x, y) && world.trueRoom(x, y + 1);
+  for (let y = 0; y < ROWNO - 2; y++) for (let x = 0; x < COLNO; x++) {
+    if (!face(x, y) || face(x - 1, y)) continue;
+    let x1 = x; while (face(x1 + 1, y)) x1++;
+    const n = x1 - x + 1; if (n < 3) continue;
+    // the room's light: a window every few squares along its back wall, off the ends (a corner, a door)
+    const r = cellRng(5, y * COLNO + x, 307), kept = care > .5;
+    for (let X = x + 1 + Math.floor(r() * Math.min(2, n - 2)); X <= x1 - 1; X += 2 + Math.floor(r() * 2)) {
+      if (r() > care + .15) continue;
+      if (!world.trueRoom(X, y + 1) || !world.trueRoom(X, y + 2)) continue;   // room for its light to fall
+      const a = X + .5 + (r() - .5) * .3, hw = .28;
+      const top = Math.min(world.wallTop(a - hw - .05, y + .98, false, false, true), world.wallTop(a, y + .98, false, false, true), world.wallTop(a + hw + .05, y + .98, false, false, true));
+      if (top < 1.0) continue;
+      // (the first level's taller walls: the extra is above the window, which stays where it was)
+      const y1 = Math.min(top, 1.15) - (kept ? .17 : .08), y0 = y1 - .27, fz = world.facePoint(X, y, 0, 1, a, (y0 + y1) / 2, 0, false)[2];
+      world.wells.push({ x: X, y, a, hw, y0, y1, fz, k: 0, mat: null });
+    }
+  }
+  return world.wells;
+}
+/* whether a0..a1 along a back wall line, h0..h1 up, comes near a window (pipes, lights and marks keep clear) */
+function nearWell(world, L, a0, a1, h0 = 0, h1 = 2) {
+  if (!L.dy || !world.wells) return false;
+  for (const w of world.wells) if (w.y === L.y && a1 > w.a - w.hw - .12 && a0 < w.a + w.hw + .12 && h1 > w.y0 - .1 && h0 < w.y1 + .12) return true;
+  return false;
+}
+
 // ------------------------------------------------------------ the walls, line by line
 const P = { pipe: "#4e4f4b", gas: "#5e5640", cond: "#575651", clamp: "#383734", house: "#6f6d66", tube: "#97948b", cap: "#4a4843", plate: "#86837a", box: "#4d4c47", sign: "#8c8a80", cage: "#2f2e2c", glass: "#434646", };
 const inb = (x, y) => x >= 0 && y >= 0 && x < COLNO && y < ROWNO;
@@ -372,6 +420,8 @@ function sagAt(v, a) {
 
 export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
   const amt = world.base || 0; if (amt <= 0) return;
+  const care = world.care || 0;
+  wellsFor(world, cellRng);
   const mats = basementMats(world), A = mats.atlas, F = new Fx(), D = new Dc(world.WALL_U);
   const kAt = (x, y) => world.kAt(x, y);
   const wallFace = (x, y, dx, dy) => world.isWallAt(x, y) && !world.lowWall(x, y) && room(K, kAt(x + dx, y + dy));
@@ -403,20 +453,27 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
   };
   /* the mark in slot k of a wall line (layer 0, or 1 over it near doors and stairs), or null: from the line and
      the layout alone, so any square can ask about its neighbours' */
-  const SL = 1.27, LETTERS = { tag: 1, throw: 1, line: 1 };
+  const SL = 1.27, LETTERS = { tag: 1, throw: 1, line: 1 }, GRAFFITI = { tag: 1, throw: 1, line: 1, tally: 1 };
   const markAt = (L, k, layer) => {
     const so = hash(L.key, L.id, 81) * SL, r = mulberry32((k * 7919 + layer * 104729 + L.s) | 0); r(); r();
     const ctr = so + k * SL + SL * (.2 + r() * .6);
     const hot = tHotAt(L, ctr), wild = n1(ctr * .35, L.s + 9);
-    const p = layer ? hot * .45 : clamp(.12 + hot * .75 + (wild - .5) * .7, 0, .9);
+    /* a baseline along every wall, not only where people pass (hot: doors and stairs): the second level (kept, but
+       not well) a little over the third, whose own wear (pipes, rust, patches) does the rest */
+    const base = care > .9 ? .12 : care > 0 ? .56 : .42;
+    const p = layer ? hot * .45 : clamp(base + hot * .75 + (wild - .5) * .7, 0, .9);
     if (r() > p * amt) return null;
     const kind = pickW(r, { tag: 4, throw: 1.2 * (1 - hot * .5), line: 2.2, tally: .7 + hot, notice: .8, plan: .2, patch: layer ? 0 : 1.1 * (1 - hot) });
+    // the kept levels: lime over all of it on the first; on the second they don't keep up: most of the writing shows,
+    // and some of the patching
+    if (care > 0 && (GRAFFITI[kind] || kind === "patch") && (care > .9 || hash(k + 31, L.s, 83 + layer) < (kind === "patch" ? .5 : .1))) return null;
     const set = A.by[kind], e = set[Math.floor(r() * set.length) % set.length];
     const w = e.w * (.75 + r() * .45), hh = e.h * w / e.w, a0 = ctr - w / 2, a1 = ctr + w / 2;
     if (!tOpenAt(L, a0 + .02) || !tOpenAt(L, a1 - .02)) return null;
     const top = Math.min(tTopAt(L, a0), tTopAt(L, ctr), tTopAt(L, a1)) - .05;
     const want = kind === "notice" || kind === "plan" ? .5 + r() * .12 : kind === "patch" ? .1 + r() * .4 : kind === "tally" ? .25 + r() * .3 : .12 + r() * .48;
     const h0 = Math.min(want, top - hh); if (h0 < .03) return null;
+    if (nearWell(world, L, a0, a1, h0, h0 + hh)) return null;
     return { kind, e, ctr, a0, a1, h0, h1: h0 + hh, o: kind === "patch" ? .012 : .016 + layer * .004 };
   };
   /* writing is never half covered by another mark (that left a lone letter showing): where two would overlap and
@@ -444,7 +501,7 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
     const i = y * COLNO + x; if (world.cls[i] === K.FEAT && world.typ[i] === TYP.STAIRS && world.propKey(i) === "stairs:up") { up = [x, y]; break; }
   }
   let signAt = null;
-  if (up && world.depthLook === 1) for (let yy = up[1] - 1; yy >= up[1] - 5; yy--) {
+  if (up && care <= 0 && amt >= 1) for (let yy = up[1] - 1; yy >= up[1] - 5; yy--) {
     if (wallFace(up[0], yy, 0, 1)) { signAt = [up[0], yy]; break; }
     if (world.isWallAt(up[0], yy)) break;
   }
@@ -460,8 +517,8 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
       const lo = goesLo ? A0 : A0 + .1, hi = goesHi ? A1 : A1 - .1;
 
       // ---- pipes and conduit, run along the line in short straight pieces (so they can sag and jog)
-      for (const v of L.svc) {
-        const out = .035 + v.r, here = (a) => n1(a * v.f, v.s) > v.th && topAt(L, a) > svcH(v, a) + .07;
+      for (const v of care > .9 ? [] : L.svc) {   // (the first level: the services are out of sight; the second has fewer)
+        const out = .035 + v.r, here = (a) => n1(a * v.f, v.s) > v.th + .3 * (1 - amt) + .12 * care && topAt(L, a) > svcH(v, a) + .07 && !nearWell(world, L, a, a);
         const at = (a) => fp(L, a, svcH(v, a) - sagAt(v, a), out, false);
         const ST = .1, pts = [];
         for (let a = lo; a < hi + 1e-6; a = Math.min(hi, Math.floor(a / ST + 1e-6) * ST + ST)) { pts.push(a); if (a >= hi) break; }
@@ -477,7 +534,7 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
           if (p < lo || p > hi || !here(p)) continue;
           const h = svcH(v, p) - sagAt(v, p);
           bar(F, fp(L, p, h, -.02, false), fp(L, p, h, out, false), .03, v.r * 2.6, C(P.clamp), side);
-          if (!v.cond && hash(Math.round(p * 10), v.s, 17) < .12) { const e = A.by.rust[0], w = .08 + hash(Math.round(p * 10), v.s, 19) * .05; decal(L, e, p - w / 2, p + w / 2, h - .45, h - .02); }   // rust run down from a bracket
+          if (!v.cond && hash(Math.round(p * 10), v.s, 17) < .12 * (1 - .75 * care)) { const e = A.by.rust[0], w = .08 + hash(Math.round(p * 10), v.s, 19) * .05; decal(L, e, p - w / 2, p + w / 2, h - .45, h - .02); }   // rust run down from a bracket
         }
         // conduit: now and then a box, and a drop down the wall to nothing in particular
         if (v.cond) for (let k = Math.floor(A0 / 1.9); k <= Math.ceil(A1 / 1.9); k++) {
@@ -490,7 +547,7 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
 
       // ---- beside a door: a light switch for lights long dead, its conduit up the wall
       for (const [door, a] of [[kAt(...(dy ? [x - 1, y] : [x, y - 1])) === K.DOOR, A0 + .38 + hash(x, y, 41) * .05], [kAt(...(dy ? [x + 1, y] : [x, y + 1])) === K.DOOR, A1 - .38 - hash(x, y, 43) * .05]]) {
-        if (!door) continue;
+        if (!door || care > .9) continue;
         const h = .44 + hash(x, y, 47) * .06, top = Math.min(topAt(L, a) - .05, 1.02);
         bar(F, fp(L, a, h - .055, .03, false), fp(L, a, h + .055, .03, false), .075, .05, C(P.plate), side);
         rod(F, fp(L, a, h + .055, .04, false), fp(L, a, top, .04, false), .01, C(P.cond));
@@ -498,10 +555,11 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
 
       // ---- a strip light: whole, its tube gone, or hanging from one end. Uneven, and not many. A whole one works.
       for (let k = Math.floor(A0 / 2.9); k <= Math.ceil(A1 / 2.9); k++) {
-        const p = k * 2.9 + .5 + hash(k, L.s, 51) * 1.9; if (p < A0 || p >= A1 || hash(k, L.s, 53) > .86) continue;
+        const p = k * 2.9 + .5 + hash(k, L.s, 51) * 1.9; if (care > .9 || p < A0 || p >= A1 || hash(k, L.s, 53) > .86 * amt) continue;
+        if (nearWell(world, L, p - .4, p + .4)) continue;
         if (!tOpenAt(L, p - .4) || !tOpenAt(L, p + .4) || tTopAt(L, p - .35) < .95 || tTopAt(L, p + .35) < .95) continue;
         if (!openAt(L, p - .4) || !openAt(L, p + .4)) continue;   // (drawn once its wall is shown)
-        const v = hash(k, L.s, 57), hang = v < .07 ? (hash(k, L.s, 59) < .5 ? -1 : 1) * (.35 + v) : 0, h = .78 + hash(k, L.s, 61) * .06;
+        const v = hash(k, L.s, 57), hang = v < .07 * (1 - care) ? (hash(k, L.s, 59) < .5 ? -1 : 1) * (.35 + v) : 0, h = .78 + hash(k, L.s, 61) * .06;
         // in the face's own frame: along (as you face it), up, out
         const fl = L.dy ? 1 : L.dx > 0 ? -1 : 1, t = L.dy ? V(1, 0, 0) : V(0, 0, fl), n = V(L.dx, 0, L.dy);
         const piv = hang ? p + (hang < 0 ? -.31 : .31) * (L.dy ? 1 : fl) : p, [px, , pz] = fp(L, piv, h, 0, false);
@@ -511,7 +569,27 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
         for (const e of [-.3, .3]) F.add(new THREE.BoxGeometry(.03, .05, .06), loc(dA + e, -.03, .07), C(P.cap));
         if (hang) { const tm = loc(dA, -.04, .085); tm.multiply(M4().makeRotationZ(Math.PI / 2)); F.add(cyl(.016, .58, 6), tm, C(P.tube)); }
         // a whole one still works: it burns while NetHack has the room lit (fixtures.js)
-        else if (v > .13) addTube(world, c, group, (y + L.dy) * COLNO + (x + L.dx), V(0, -.04, .085).applyMatrix4(m0).toArray(), t, n);
+        else if (v > .13 * (1 - care)) addTube(world, c, group, (y + L.dy) * COLNO + (x + L.dx), V(0, -.04, .085).applyMatrix4(m0).toArray(), t, n);
+      }
+
+      // ---- a window onto a light well: a concrete surround, a sill, bars, and the pane (its light: world3d updateWells)
+      if (dy === 1) for (const w of world.wells || []) {
+        if (w.y !== y || w.x !== x) continue;
+        const a0 = w.a - w.hw, a1 = w.a + w.hw, side = V(1, 0, 0), CON = C("#77746c");
+        bar(F, fp(L, a0 - .07, w.y1 + .035, .02, false), fp(L, a1 + .07, w.y1 + .035, .02, false), .07, .04, CON, side);   // lintel
+        bar(F, fp(L, a0 - .06, w.y0 - .025, .045, false), fp(L, a1 + .06, w.y0 - .025, .045, false), .05, .09, CON, side);   // sill, out over the wall
+        for (const e of [a0 - .03, a1 + .03]) bar(F, fp(L, e, w.y0 - .01, .018, false), fp(L, e, w.y1 + .015, .018, false), .04, .04, CON, V(0, 0, 1));
+        for (const f of [-.5, 0, .5]) rod(F, fp(L, w.a + f * w.hw, w.y0, .03, false), fp(L, w.a + f * w.hw, w.y1, .03, false), .011, C(P.cage), 6);
+        rod(F, fp(L, a0, (w.y0 + w.y1) / 2, .03, false), fp(L, a1, (w.y0 + w.y1) / 2, .03, false), .008, C(P.cage), 6);
+        w.mat ||= glowMat(world, "#33302b", "#ffe8c6");
+        const pos = [], NU = 3, NV = 2;
+        for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) pos.push(...fp(L, a0 + (a1 - a0) * i / NU, w.y0 + (w.y1 - w.y0) * j / NV, .008, false));
+        const ix = []; for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const q = j * (NU + 1) + i; ix.push(q, q + 1, q + NU + 2, q, q + NU + 2, q + NU + 1); }
+        const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); pg.setIndex(ix); pg.computeVertexNormals();
+        const pm = new THREE.Mesh(pg, w.mat); pm.receiveShadow = true; group.add(pm);
+        /* its light comes from the opening itself, just inside the bars (in front of them: bars a hand from a light would
+           throw shadows a stride wide), so what stands in the room throws its shadow away from the window */
+        addWindow(world, c, (w.y + 1) * COLNO + w.x, fp(L, w.a, (w.y0 + w.y1) / 2, .2, false), Math.round(w.a * 100) + "," + w.y, fp(L, w.a + .1, .45, 1.15, false));
       }
 
       // ---- the exit sign over the way up, and the level's number stencilled beside it
@@ -519,7 +597,7 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
         const a = x + .5 + (hash(x, y, 71) - .5) * .2, h = Math.min(.98, topAt(L, a) - .12);
         bar(F, fp(L, a - .17, h, .04, false), fp(L, a + .17, h, .04, false), .07, .16, C(P.sign), V(0, 0, 1));
         { const e = A.by.exit[0], o = .078; D.grid((u, vv) => { const q = fp(L, a - .15 + .3 * u, h - .065 + .13 * vv, o, false); return q; }, [0, 1], e, 2, 2); }
-        const st = A.by.stencil.find((e) => e.text === "B" + (world.depthLook || 1));
+        const st = A.by.stencil.find((e) => e.text === "B" + (world.depthReal || 1));
         if (st) { const sa = a + (hash(x, y, 73) < .5 ? -.42 : .42) + (hash(x, y, 75) - .5) * .1, sh = .38 + hash(x, y, 77) * .14; decal(L, st, sa - .21, sa + .21, sh, sh + .21); }
       }
 
@@ -550,7 +628,7 @@ export function buildBasementChunk(world, c, group, cellRng, K, TYP) {
     rod(F, [x + .5, .3, y + .4], fp(L, x + .5, .3, -.03, false), .02, C(P.pipe));   // the waste, from behind the pedestal into the wall
   }
 
-  corridors(world, c, F, cellRng, K, C);
+  if (care <= .9) corridors(world, c, F, cellRng, K, C, amt, care);
   const fm = F.mesh(mats.fix); if (fm) group.add(fm);
   const dm = D.mesh(mats.decal); if (dm) group.add(dm);
 }
@@ -558,7 +636,7 @@ const pickW = (rnd, ws) => { let tot = 0; for (const k in ws) tot += ws[k]; let 
 
 /* tunnels: the rock stays the rock. Along some straight stretches a conduit follows the tunnel wall, clamped
    into it, sagging between clamps; now and then a dead bulkhead light in its cage. */
-function corridors(world, c, F, cellRng, K, C) {
+function corridors(world, c, F, cellRng, K, C, amt = 1, care = 0) {
   // which way it runs, from the level as it is (the engine's layout), so a run doesn't change as more is seen
   const open = (x, y) => world.trueOpen(x, y);
   const dir = (x, y) => {
@@ -571,7 +649,7 @@ function corridors(world, c, F, cellRng, K, C) {
     const ew = k === 1, sx = ew ? 0 : -1, sz = ew ? -1 : 0;   // the far side: north (or west), the one the camera sees
     if (!world.isRock(x + sx, y + sz)) continue;
     const s = Math.floor(cellRng(ew ? 3 : 4, ew ? y : x, 151)() * 1e6), along = ew ? x : y;
-    const here = (a) => n1(a * .16, s) > .52;
+    const here = (a) => n1(a * .16, s) > .52 + .3 * (1 - amt) + .12 * care;
     // the side at height h: d out from the corridor's edge where the rock gets that high (and a clear .07 off it)
     const at = (a, h) => {
       const px = ew ? a : x + .5 + sx * .5, pz = ew ? y + .5 + sz * .5 : a;

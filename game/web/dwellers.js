@@ -5,11 +5,21 @@
 // lofted through uneven rings, so it looks carved rather than assembled. The hero is never built this way
 // (gear.js): the @ is the only peg doll.
 //
+// Form "dread" (the default since 2026-12-01; "dark" is the earlier one, kept switchable in lineup.html):
+// the same creatures on a foundation that's cute and wrong at once. Cute: a big round head sat straight on
+// the body with no neck, a soft pear of a body carrying its weight low, big eyes set wide. Wrong: the legs
+// are too long and too thin for that body, knock-kneed on little pointed feet; the arms hang too long and end
+// in long hands; the eyes sit deep in dark sockets with a lid that says what it means (a glare, a sleepy
+// half-lid, a wide stare with a pinprick pupil); the head is cocked a little, and cocks further while it
+// watches you. Hulks and made things (golems) keep more of their bulk: the pear is a small creature's shape.
+//
 // Same options as bodies.js humanoid() (h, bulk, hunch, head, hat, beard, tusks, ears, horns, robe,
 // float, wings, tail...) and the same named parts (torso, arms, legs, head), so idle and attack motions
 // work unchanged.
 
 const PI = Math.PI;
+const bare = (g) => { g.deleteAttribute("uv"); return g; };   // the same vertex layout as the lofted pieces, so they merge with them (merge.js)
+const bk0 = (o) => (o.belly === true ? 1 : o.belly || 0);
 
 import * as THREE from "./three.js";
 import { seeded, loft, lump, tube, knob } from "./forms.js";
@@ -42,7 +52,15 @@ export function dweller(k, o, help) {
   if (look) o = Object.assign({}, o, { cloth: look.shirt, sleeve: true, rolled: true, pose: "belly" },
     look.fem ? { shin: "#dcd7c8", shoe: "#26201a", belly: 1.9, bulk: (o.bulk || 1) * .97 } : { thigh: look.leather, shin: look.sock, shoe: "#2e241c" });
   const rnd = seeded(JSON.stringify(o));
-  const H = o.h || .8, bw = o.bulk || 1, hunch = o.hunch || 0, blocky = !!o.blocky;
+  const dread = help.form !== "dark";
+  /* the small folk (gnomes, dwarves, hobbits) keep the stout garden-gnome body they had: short sturdy legs under
+     the mass. They get the eyes and the cocked head, nothing else (o.stout) */
+  const form = dread && !o.stout;
+  const heavy = o.pose === "hulk" || o.pose === "stiff" || !!o.blocky || bk0(o) > 1;   // keeps its bulk: no pear, legs less spindly
+  const robed = !!(o.robe || o.float);
+  const waist = !!o.waist;   // only from the waist up: a centaur's (bodies.js centaur), the floor is the horse's back
+  const spindly = form && !heavy && !robed && !o.snakeTail && !waist;   // up on long legs, so a little smaller overall to stand as tall as before
+  const H = (o.h || .8) * (spindly ? .88 : 1), bw = o.bulk || 1, hunch = o.hunch || 0, blocky = !!o.blocky;
   const sides = blocky ? 4 : 7, jit = blocky ? .04 : look ? .035 : .09;   // tailoring is smoother than hide
   const mesh = (geo, m, parent) => { const me = new THREE.Mesh(geo, m); me.castShadow = !m.userData.clear; me.receiveShadow = true; (parent || inner).add(me); return me; };
   const L = (parent, pts, m, sd) => mesh(lump(pts, sd || (blocky ? 4 : 5), rnd, jit), m, parent);
@@ -51,33 +69,43 @@ export function dweller(k, o, help) {
   const darkOf = (c, amt) => k.tone(c, amt).multiplyScalar(.6);
   const sig = (c, kk) => k.C(c).lerp(k.C(k.ec), kk ?? .45);
   const flesh = o.ghost ? k.clear("#9a9a96", .3, { roughness: 1 }) : o.glass ? k.clear(k.tone(o.skin, .2), .45, o.skinOpt) : mat(darkOf(o.skin || "#3d362d"), Object.assign({ roughness: .92 }, o.skinOpt || {}));
-  const robed = !!(o.robe || o.float);
   const cloth = o.ghost ? flesh : o.cloth ? mat(darkOf(o.cloth, .12), { roughness: .95, sheen: 1 }) : flesh;
   const face = o.ghost || o.glass ? flesh : mat(k.tone(o.skin || "#3d362d").multiplyScalar(.85), Object.assign({ roughness: .8 }, o.skinOpt || {}));
   const feat = (c, kk, mo) => mat(sig(c, kk), Object.assign({ roughness: .55 }, mo || {}));
   const bone = mat(sig("#9a917c", .15), { roughness: .5 });
+  let dk = null;   // the dark of sockets, pupils and mouths: one material, so they draw as one
 
   // ---- proportions: a short, heavy body under a big head
-  const legH = robed ? 0 : H * Math.min(.24, (o.legs || .42) * .42);
-  const top = H * .64, w = .12 * bw * (o.chest || 1), d = .095 * bw, fwd = hunch * .13 * H;
   const pose = POSES[o.pose || (o.armsFwd ? "reach" : "rest")] || POSES.rest;
-  const kb = robed || o.snakeTail ? 0 : pose.kb, hipY = legH * Math.cos(kb);   // bent knees bring the hips down
+  const legH = robed || waist ? 0 : form ? H * Math.min(.62, (heavy ? .28 : .55) * Math.sqrt((o.legs || .42) / .42)) : H * Math.min(.24, (o.legs || .42) * .42);
+  const top = waist ? H * .42 : spindly ? legH + H * .25 : H * .64, w = .12 * bw * (o.chest || 1) * (form && !heavy ? 1.06 : 1), d = .095 * bw * (form && !heavy ? 1.08 : 1), fwd = hunch * .13 * H;
+  const pear = form && !heavy && !waist;
+  const kb = robed || o.snakeTail || waist ? 0 : pose.kb, hipY = legH * Math.cos(kb);   // bent knees bring the hips down
   const torso = parts.torso = grp(inner, 0, hipY, 0); torso.rotation.x = hunch * .2;
   const y0 = -hipY;   // the floor, in the torso's space
   const rings = [];
+  const rel = (f) => (top - legH) * f;
   if (o.float) {   // no feet and no hem: it thins to ragged wisps above its shadow
     rings.push({ y: y0 + H * .05, rx: w * .18, rz: d * .18, jy: .05 }, { y: y0 + H * .2, rx: w * .62, rz: d * .62, jy: .05 });
   } else if (robed) {
     rings.push({ y: y0 + .004, rx: w * 1.02, rz: d * 1.08, jy: .03 }, { y: y0 + H * .18, rx: w * .92, rz: d * .95 });
-  } else rings.push({ y: -.02, rx: w * .82, rz: d * .85 });
-  const rel = (f) => (top - legH) * f;
+  } else if (pear) rings.push({ y: -.035, rx: w * .3, rz: d * .32 }, { y: rel(.1), z: .005, rx: w * .86, rz: d * .9 });   // an egg's underside: the legs come out from under it, in view
+  else rings.push({ y: -.02, rx: w * .82, rz: d * .85 });
   const bk = o.belly === true ? 1 : o.belly || 0;   // 1 a paunch; 2 and more, a barrel
   if (bk > 1) rings.push({ y: rel(.14), z: .008 * bk, rx: w * (1 + .07 * bk), rz: d * (1 + .14 * bk) });
+  if (pear && !robed && !o.float) {   // a pear: the weight low and round, the shoulders falling away into the head
+    rings.push({ y: rel(.3), z: .01 + .015 * bk, rx: w * (1.1 + .12 * bk), rz: d * (1.1 + .25 * bk) });
+    rings.push({ y: rel(.62), z: fwd * .4, rx: w * 1.0, rz: d * 1.0 });
+    rings.push({ y: rel(.86), z: fwd * .7, rx: w * .8, rz: d * .84 });
+    rings.push({ y: rel(1), z: fwd * .9, rx: w * .52, rz: d * .58 });
+    rings.push({ y: rel(1) + H * .03, z: fwd, rx: w * .26, rz: d * .3 });
+  } else {
   rings.push({ y: rel(.4), z: .015 * bk, rx: w * (bk ? 1 + .18 * bk : .97), rz: d * (bk ? 1 + .3 * bk : .95) });
   if (bk > 1) rings.push({ y: rel(.62), z: .01 * bk, rx: w * (1 + .1 * bk), rz: d * (1 + .2 * bk) });
   rings.push({ y: rel(.82), z: fwd * .6 + (bk > 1 ? .004 * bk : 0), rx: w * (bk > 1 ? 1.2 : 1.12), rz: d * (bk > 1 ? 1.15 : 1.02) });
   rings.push({ y: rel(1), z: fwd * .9, rx: w * .8, rz: d * .82 });
   rings.push({ y: rel(1) + H * .035, z: fwd, rx: w * .34, rz: d * .36 });
+  }
   mesh(loft(rings, sides, rnd, jit), robed ? cloth : o.cloth ? cloth : flesh, torso);
   if (o.tunic && !robed) {   // a hem that flares over the thighs: a knight's surcoat, a hakama, a hide wrap, a dress
     const tm = o.tunicCol ? mat(darkOf(o.tunicCol, .1), { roughness: .95, sheen: 1, side: THREE.DoubleSide }) : cloth, long = o.tunic === "long";
@@ -97,11 +125,15 @@ export function dweller(k, o, help) {
     mat(darkOf(o.cloak, .06), { side: THREE.DoubleSide, roughness: .95, sheen: 1 }), cp); cm.position.set(0, -rel(1), -fwd * .9); }
 
   // ---- the head: big, sunk into the shoulders, pushed forward by the hunch
-  const hr = H * .15 * (o.headK || 1), shape = o.head || "round";
+  const hr = H * (form ? (heavy ? .155 : .172) : .15) * (o.headK || 1), shape = o.head || "round";
   const heads = o.twoHeads ? [-1, 1] : [0];
+  /* dread: the head cocked a little to one side (which side, and how far, is the species'), and further while
+     it watches you (idle, bodies.js) */
+  const tilt = dread && o.pose !== "stiff" ? (rnd() < .5 ? -1 : 1) * (.07 + .07 * rnd()) : 0;
+  parts.tilt = tilt * 1.6;
   parts.heads = heads.map((sd) => {
-    const hd = grp(torso, sd * hr * 1.1, rel(1) + hr * .62, fwd + hr * .12 + (o.headFwd || 0));
-    hd.rotation.z = sd * -.12;
+    const hd = grp(torso, sd * hr * 1.1, rel(1) + hr * (form ? .5 : .62), fwd + hr * .12 + (o.headFwd || 0));
+    hd.rotation.z = sd * -.12 + (sd ? 0 : tilt); hd.userData.rz0 = hd.rotation.z;
     buildHead(hd, hr, shape);
     return hd;
   });
@@ -157,25 +189,76 @@ export function dweller(k, o, help) {
       case "crown": { const m = feat("#8f7a3c", .35, { metalness: .7, roughness: .3 }); mesh(loft([{ y: r * .7, rx: r * .82, rz: r * .8 }, { y: r * 1.0, rx: r * .86, rz: r * .84 }], 7, rnd, .04), m, hd); for (let q = 0; q < 5; q++) { const a = q / 5 * PI * 2; L(hd, [[Math.sin(a) * r * .8, r * .98, Math.cos(a) * r * .8, r * .14], [Math.sin(a) * r * .85, r * 1.35, Math.cos(a) * r * .85, 0]], m, 4); } break; }
       case "kop": { const m = feat("#1c2236", .3, { roughness: .6 }); mesh(loft([{ y: r * .45, rx: r * .9, rz: r * .9 }, { y: r * 1.6, rx: r * .78, rz: r * .78 }, { y: r * 2.0, rx: r * .4, rz: r * .4 }, { y: r * 2.05, rx: 0, rz: 0 }], 7, rnd, .06), m, hd); break; }
       case "tophat": { const m = feat(hc || "#20321e", .5); mesh(loft([{ y: r * .62, rx: r * 1.4, rz: r * 1.35 }, { y: r * .72, rx: r * 1.38, rz: r * 1.32 }], 9, rnd, .06), m, hd); mesh(loft([{ y: r * .7, rx: r * .78, rz: r * .75 }, { y: r * 1.9, rx: r * .82, rz: r * .8 }], 7, rnd, .05), m, hd); break; }
-      case "halo": { const t = new THREE.Mesh(new THREE.TorusGeometry(r * .85, r * .06, 4, 14), k.glow("#efe3b0", .9)); t.position.set(0, r * 1.5, -r * .1); t.rotation.x = PI / 2 - .2; hd.add(t); break; }
+      case "halo": { const t = new THREE.Mesh(new THREE.TorusGeometry(r * .85, r * .06, 4, 14), k.lum("#efe3b0", .9)); t.position.set(0, r * 1.5, -r * .1); t.rotation.x = PI / 2 - .2; hd.add(t); break; }
     }
     // eyes: big, bright points in the NetHack colour
     const er = r * (o.eyeK || .13), ek = o.eyeGlow || 1.9;
-    if (o.noEyes) k.mote(hd, 0, 0, r * .8);
+    if (dread && !o.noEyes && !skull && !look) { deepEyes(hd, r, shape, eyeX, eyeY, eyeZ, ek, hm); if (o.grin) grin(hd, r, hm); }
+    else if (o.noEyes) k.mote(hd, 0, 0, r * .8);
     else if (o.oneEye) k.eyesOn(hd, k.ec, 0, eyeY + r * .05, eyeZ, er * 1.6, ek);
     else if (o.fourEyes) { k.eyesOn(hd, k.ec, eyeX * .7, eyeY + r * .25, eyeZ * .97, er, ek); k.eyesOn(hd, k.ec, eyeX * 1.2, eyeY - r * .08, eyeZ * .88, er, ek); }
     else k.eyesOn(hd, k.ec, eyeX, eyeY, eyeZ, er, ek);
     if (look) dressHead(cx, hd, r, face);
   }
 
+  /* Eyes set into the head: a dark socket with a rim of brow and cheek round it, the eye deep inside, and a lid
+     across its top that gives the creature its look. The socket's dark is what reads at the game's zoom (two
+     dark hollows with a light in each); the lid and the pupil are for when you're close.
+       mood "glare":  the lid slanting down to the nose, the usual hostile look
+            "heavy":  a heavy flat lid, half shut (hulks: slow, and not worried about you)
+            "sleepy": the same, lower, and the eyes a little different sizes (the dead)
+            "wide":   no lid, big round eyes, a big pupil (the small folk: gnomes, hobbits)
+            "stare":  no lid, a pinprick pupil, too round (ghouls, gremlins: the ones that are wrong)
+            "calm":   a level lid a quarter down (people)
+            "blank":  no lid and no pupil (made things) */
+  function eyeDark() { if (!dk) { dk = mat("#060504", { roughness: 1 }); dk.userData.noShade = true; } return dk; }
+  function deepEyes(hd, r, shape, ex, ey, ez, ek, hm) {
+    const mood = o.mood || (o.pose === "stiff" || blocky ? "blank" : o.armsFwd || o.pose === "mummy" ? "sleepy" : o.pose === "hulk" ? "heavy"
+      : o.pose === "claw" || o.pose === "crouch" ? "stare" : H * (o.headK || 1) <= .62 && !o.tusks ? "wide" : "glare");
+    const big = { wide: .26, stare: .24, glare: .21, calm: .2, heavy: .19, sleepy: .2, blank: .2 }[mood] * (o.eyeK ? o.eyeK / .13 : 1);
+    const lid = { glare: .42, heavy: .5, sleepy: .58, calm: .28 }[mood] || 0, slant = mood === "glare" ? .42 : mood === "sleepy" ? -.12 : 0;
+    const pupil = mood === "wide" ? .5 : mood === "stare" ? .22 : mood === "glare" || mood === "calm" ? .32 : 0;
+    const sq = shape === "flat" ? .78 : 1, wk = shape === "flat" ? 1.2 : shape === "bull" ? 1.15 : 1;
+    const odd = mood === "sleepy" || o.oddEye ? 1.28 : 1;
+    const dark = eyeDark(), pm = dark;
+    const em = k.eye(k.ec, ek), Z = new THREE.Vector3(0, 0, 1);
+    const one = (x, y, er) => {
+      // where the eye meets the head's surface, and which way the surface faces there
+      const zs = r * .95 * Math.sqrt(Math.max(.05, 1 - (x / (r * wk)) ** 2 - (y / (r * sq)) ** 2));
+      const n = new THREE.Vector3(x / (wk * wk), y / (sq * sq) * .6, zs / .9).normalize();
+      const at = k.grp(hd, x, y, Math.max(zs, ez * .9)); at.quaternion.setFromUnitVectors(Z, n);
+      const rim = new THREE.Mesh(bare(new THREE.TorusGeometry(er * 1.28, er * .44, 4, 10)), hm); rim.position.z = er * .1; rim.castShadow = rim.receiveShadow = true; at.add(rim);   // flagged as the face is, so they draw as one
+      const pit = new THREE.Mesh(bare(new THREE.CircleGeometry(er * 1.32, 10)), dark); pit.position.z = er * .02; at.add(pit);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(er, 9, 7), em); eye.position.z = -er * .5; at.add(eye); parts.eyes.push(eye);
+      if (pupil) { const pp = new THREE.Mesh(bare(new THREE.SphereGeometry(er * pupil, 6, 4)), pm); pp.position.z = er * -.08; pp.scale.z = .4; at.add(pp); }   // beside the eye, not in it, so a figure's pupils draw as one (merge.js). Body stuff: only seen while the body is (eyeshine and blinks are for the dark)
+      if (lid) {   // a cap over the eye's top, cut level at the lid's line, then turned on the eye's axis for the slant
+        const lg = new THREE.Group(); lg.position.z = -er * .5; lg.rotation.z = (x < 0 ? -1 : 1) * slant; at.add(lg);
+        const lm = new THREE.Mesh(bare(new THREE.SphereGeometry(er * 1.1, 10, 5, 0, PI * 2, 0, Math.acos(1 - 2 * lid))), hm); lm.rotation.x = -.25; lm.castShadow = lm.receiveShadow = true; lg.add(lm);
+      }
+      return at;
+    };
+    if (o.oneEye) one(0, ey + r * .05, r * big * 1.6);
+    else if (o.fourEyes) for (const sd of [-1, 1]) { one(sd * ex * .7, ey + r * .25, r * big * .8); one(sd * ex * 1.2, ey - r * .08, r * big * .8); }
+    else for (const sd of [-1, 1]) one(sd * ex * 1.08, ey - r * .02 - (sd > 0 && odd > 1 ? r * .05 : 0), r * big * (sd > 0 ? odd : 1));
+  }
+  /* a mouth too wide for the face, a thin dark line turned up at the corners */
+  function grin(hd, r, hm) {
+    const pts = [];
+    for (let q = 0; q <= 6; q++) {
+      const f = q / 6 * 2 - 1, x = f * r * .58, y = -r * .42 + r * .14 * f * f;
+      pts.push([x, y, r * .95 * Math.sqrt(Math.max(.05, 1 - (x / r) ** 2 - (y / r) ** 2)) + r * .02, r * (.05 - .025 * f * f)]);
+    }
+    const g = new THREE.Mesh(lump(pts, 4, rnd, 0), eyeDark()); hd.add(g);
+  }
+
   // ---- arms: heavy, jointed at shoulder, elbow and wrist, ending in a fist or claws. arms[i] is the
   // shoulder; its userData.fore the elbow and fore.userData.hand the wrist, each with its rest angle (rx).
-  const armL = H * (o.arms || .37) * .92, armM = o.bareArms ? face : o.sleeve || robed ? cloth : flesh;
+  const armL = H * (o.arms || .37) * (form ? 1 : .92), armM = o.bareArms ? face : o.sleeve || robed ? cloth : flesh;
   const plate = o.pauldrons ? feat(o.pauldrons === true ? "#4a4c4e" : o.pauldrons, .15, { metalness: .6, roughness: .38 }) : null;
   parts.arms = [];
   const arm = (sd, y, z, sc, rz, q) => {
-    const am = grp(torso, sd * w * 1.02, y, z);
-    const r0 = .05 * bw * sc, uL = armL * .47, fL = armL * .53 - r0 * .55;
+    const am = grp(torso, sd * w * (pear ? .86 : 1.02), y, z);
+    const r0 = (form && !heavy ? .036 * Math.pow(bw, .8) : .05 * bw) * sc, uL = armL * .47, fL = armL * .53 - r0 * .55;
     if (o.tentArms) {   // no hands: a tentacle from the shoulder, its loose end curling (Demogorgon's)
       L(am, [[0, .012, 0, r0 * 1.05], [sd * .012, -uL * .5, .01, r0 * .95], [sd * .01, -uL, .006, r0 * .8]], armM, 6);
       const fore = grp(am, sd * .01, -uL, .006);
@@ -194,7 +277,8 @@ export function dweller(k, o, help) {
     if (look?.fem) { const pf = mesh(knob(r0 * 1.45, rnd, 7), armM, am); pf.position.y = -r0 * .3; }   // a puffed sleeve
     L(fore, [[0, .006, 0, r0 * .76], [0, -fL * .5, .005, r0 * .72], [0, -fL, 0, r0 * .66]], o.rolled ? face : armM, blocky ? 4 : 6);
     const hand = grp(fore, 0, -fL, 0);
-    L(hand, [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.claws || !o.sleeve ? (o.bareArms ? face : armM) : flesh, blocky ? 4 : 6);
+    L(hand, form && !heavy && !o.claws ? [[0, .01, 0, r0 * .64], [0, -r0 * .8, .01, r0 * .95], [0, -r0 * 1.7, .014, r0 * .55], [0, -r0 * 2.3, .01, 0]]   // a hand too long, tapering
+      : [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.claws || !o.sleeve ? (o.bareArms ? face : armM) : flesh, blocky ? 4 : 6);
     if (o.claws) for (const cx of [-.4, .4]) L(hand, [[cx * r0, -r0 * .55, .01, r0 * .3], [cx * r0 * 1.3, -r0 * .55 - .065, .035, 0]], feat("#2a241e", .2, { roughness: .35 }), 4);
     const out = Array.isArray(pose.out) ? pose.out[q] : pose.out;
     am.rotation.z = sd * (rz ?? (o.armOut || out || .14));
@@ -204,7 +288,7 @@ export function dweller(k, o, help) {
     return am;
   };
   [-1, 1].forEach((sd, q) => {
-    const am = arm(sd, rel(.86), fwd * .65, 1, undefined, q);
+    const am = arm(sd, rel(pear ? .82 : .86), fwd * .65, 1, undefined, q);
     am.userData.rx = o.armRx ?? pose.sh[q]; am.rotation.x = am.userData.rx;
     parts.arms.push(am);
   });
@@ -218,21 +302,23 @@ export function dweller(k, o, help) {
 
   // ---- legs: short and thick under the mass, jointed at hip, knee and ankle. legs[i] is the hip; its
   // userData.knee the knee and knee.userData.foot the ankle, which idle keeps level with the floor.
-  if (!robed && !o.snakeTail) {
+  if (!robed && !o.snakeTail && !waist) {
     parts.legs = []; parts.kb = kb;
     // leather shorts and wool socks (a shopkeeper's), or the body's own cloth or hide
     const legM = o.legMat || (o.thigh ? mat(k.tone(o.thigh, .04).multiplyScalar(.75), { roughness: .7 }) : o.cloth && !robed ? cloth : flesh);
     const shinM = o.shin ? mat(darkOf(o.shin, .05), { roughness: 1 }) : null, shoeM = o.shoe ? mat(k.tone(o.shoe, .04), { roughness: .5 }) : null;
     for (const sd of [-1, 1]) {
-      const lg = grp(inner, sd * w * .48, hipY, 0), r0 = .052 * bw, fl = o.feet || 1, lm = legM, hl = legH * .5;
+      const lg = grp(inner, sd * w * (spindly ? .74 : form ? .56 : .48), hipY, 0), r0 = form ? (heavy ? .044 * bw : .033 * Math.pow(bw, .7)) : .052 * bw, fl = (o.feet || 1) * (form && !heavy ? .85 : 1), lm = legM, hl = legH * .5;
       L(lg, [[0, .02, 0, r0], [sd * .006, -hl * .55, .006, r0 * .97], [0, -hl, 0, r0 * .9]], lm, blocky ? 4 : 6);
       const kn = grp(lg, 0, -hl, 0);
       mesh(knob(r0 * .9, rnd, blocky ? 4 : 6), lm, kn);
-      L(kn, [[0, .004, 0, r0 * .9], [0, -hl * .5, .004, r0 * .9], [0, -hl + .035, .004, r0 * .85]], shinM || lm, blocky ? 4 : 6);
+      L(kn, form ? [[0, .004, 0, r0 * .88], [0, -hl * .45, .006, r0 * .8], [0, -hl + .03, .002, r0 * .62]] : [[0, .004, 0, r0 * .9], [0, -hl * .5, .004, r0 * .9], [0, -hl + .035, .004, r0 * .85]], shinM || lm, blocky ? 4 : 6);
       if (shinM) { const tp = mesh(knob(r0 * .98, rnd, 6), shinM, kn); tp.position.y = -.012; tp.scale.y = .7; }   // the turned-down top of the sock
       const ft = grp(kn, 0, -hl + .03, .004);
-      L(ft, [[0, 0, -.025, r0 * .8], [0, -.002, .05 * fl, r0 * .8], [0, -.01, .095 * fl, 0]], shoeM || flesh, 5);
+      if (form) L(ft, [[0, .004, -.02, r0 * .85], [0, -.004, .03 * fl, r0 * .95], [0, -.01, .085 * fl, 0]], shoeM || flesh, 5);   // a small foot, coming to a point
+      else L(ft, [[0, 0, -.025, r0 * .8], [0, -.002, .05 * fl, r0 * .8], [0, -.01, .095 * fl, 0]], shoeM || flesh, 5);
       lg.rotation.x = -kb; kn.rotation.x = 2 * kb; ft.rotation.x = -kb;
+      if (form && !heavy) { const kk = .05; lg.rotation.z = -sd * kk; kn.rotation.z = sd * kk * 2; ft.rotation.z = -sd * kk; }   // knock-kneed
       lg.userData.knee = kn; kn.userData.foot = ft;
       parts.legs.push(lg);
     }
@@ -246,6 +332,8 @@ export function dweller(k, o, help) {
   if (o.wings) parts.wings = help.wings(k, torso, w * .5, rel(.85), -d * .7, H * (o.wingK || .42), o.wingMat || mat(darkOf(o.wingCol || "#2a2420", .1), { side: THREE.DoubleSide }), o.wings === "feather" ? true : o.wings === "insect" ? "insect" : false, o.wingStyle);
 
   if (o.float) parts.fall = "drop";
+  if (spindly) parts.strideK = .68;
+  if (form) parts.shadeK = heavy ? .55 : .68;   // spindly legs shaded black vanish against the floor
   parts.crumble = !o.ghost;   // at death it falls apart into shards (world3d)
   parts.shop = !!look; parts.fem = !!look?.fem;
   parts.kind = "humanoid"; parts.float = !!o.float; parts.gait = o.gait || (o.armsFwd ? "shamble" : "walk"); parts.bobK = o.bob ?? 1; parts.swayK = o.sway ?? 1;

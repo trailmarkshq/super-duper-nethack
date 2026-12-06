@@ -143,6 +143,7 @@ function mats(world) {
   if (world.tunMats) return world.tunMats;
   const wood = world.dissolve(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, flatShading: true }), "attr");
   const iron = world.dissolve(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7, metalness: .35, flatShading: true }), "attr");
+  wood.userData.sinkWith = iron.userData.sinkWith = true;   // set in the rock: in a photograph they go where it comes down (world dissolve)
   return world.tunMats = { wood, iron };
 }
 
@@ -158,7 +159,7 @@ export function rockFace(world, ex, ez, nx, nz, h, o = .02, reach = 1.1, lay = f
 
 export function buildTunnelChunk(world, c, group, cellRng, K) {
   c.marks = [];
-  if (world.soko || world.base) return;
+  if (world.soko || world.base >= 1) return;
   const g = world.growth || {}, depth = world.depthLook || 1, deep = clamp01((depth - 4) / 10), grim = g.grim || 0;
   const C = world.C;
   const corr = (x, y) => world.kAt(x, y) === K.CORR, rock = (x, y) => world.isRock(x, y), open = (x, y) => world.floorish(x, y);

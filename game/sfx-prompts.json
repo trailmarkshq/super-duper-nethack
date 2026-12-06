@@ -1,0 +1,309 @@
+{
+ "style": "close-miked, dry, quiet and restrained, in a small stone cellar, a single clean sound, no music, no voices",
+ "influence": 0.45,
+ "slots": [
+  {
+   "k": "hit-metal",
+   "name": "Blow on metal armour",
+   "when": "Blows on you in your helm and iron shoes; a few a minute in fights.",
+   "play": "hit",
+   "dur": 0.6,
+   "n": 6,
+   "prompt": "A single blow landing on an iron helmet: a short dull clank, damped, no long ring"
+  },
+  {
+   "k": "hit-chitin",
+   "name": "Blow on chitin",
+   "when": "Insects, spiders, grid bugs.",
+   "play": "hit",
+   "dur": 0.5,
+   "n": 5,
+   "prompt": "A single blow cracking a hard insect shell: a short dry crunch"
+  },
+  {
+   "k": "fall",
+   "name": "A body falls",
+   "when": "Every kill, after the last blow.",
+   "play": "world",
+   "dur": 1.0,
+   "n": 6,
+   "prompt": "A body collapsing onto a stone floor: one soft heavy thump"
+  },
+  {
+   "k": "missile-fly",
+   "name": "Dart or dagger flies past",
+   "when": "Thrown at you in the Mines.",
+   "play": "near",
+   "dur": 0.6,
+   "n": 5,
+   "prompt": "A small dart whipping past close by: a short airy whoosh"
+  },
+  {
+   "k": "missile-land",
+   "name": "Dart or dagger lands",
+   "when": "When it misses and hits the floor.",
+   "play": "world",
+   "dur": 0.6,
+   "n": 5,
+   "prompt": "A small metal dagger dropping onto a stone floor: a short clatter"
+  },
+  {
+   "k": "door-locked",
+   "name": "Locked door",
+   "when": "\"This door is locked.\" About 1 a minute.",
+   "play": "door",
+   "dur": 0.6,
+   "n": 5,
+   "prompt": "An old wooden door that is locked being tried: a short rattle against its iron lock"
+  },
+  {
+   "k": "door-stuck",
+   "name": "Door resists",
+   "when": "\"The door resists!\"",
+   "play": "door",
+   "dur": 0.6,
+   "n": 5,
+   "prompt": "A stuck wooden door being shoved: a short dull thud as it holds"
+  },
+  {
+   "k": "door-kick",
+   "name": "Door kicked in",
+   "when": "\"As you kick the door, it crashes open!\" A big moment.",
+   "play": "world",
+   "dur": 1.2,
+   "n": 5,
+   "prompt": "A wooden door kicked open: a hard crack of splintering wood and the door banging against a stone wall"
+  },
+  {
+   "k": "door-close",
+   "name": "Door closes",
+   "when": "Closing a door.",
+   "play": "door",
+   "dur": 0.8,
+   "n": 5,
+   "prompt": "An old wooden door shutting: one soft wooden thud"
+  },
+  {
+   "k": "unlock",
+   "name": "Key in a lock",
+   "when": "Unlocking doors, chests and boxes.",
+   "play": "near",
+   "dur": 0.8,
+   "n": 5,
+   "prompt": "An old iron key turning in a lock: a small metallic click"
+  },
+  {
+   "k": "chest",
+   "name": "Chest lid opens",
+   "when": "Opening a chest or box.",
+   "play": "near",
+   "dur": 1.0,
+   "n": 5,
+   "prompt": "The wooden lid of an old chest lifted open: a short creak"
+  },
+  {
+   "k": "coins",
+   "name": "Coins",
+   "when": "Picking up gold, about 0.5 a minute.",
+   "play": "near",
+   "dur": 0.8,
+   "n": 5,
+   "prompt": "A small handful of gold coins picked up: a soft brief jingle"
+  },
+  {
+   "k": "eat",
+   "name": "Eating",
+   "when": "Eating a corpse or food; about 0.4 a minute.",
+   "play": "near",
+   "dur": 1.5,
+   "n": 5,
+   "prompt": "Someone quietly eating a chunk of tough meat: two or three soft chewing bites"
+  },
+  {
+   "k": "quaff",
+   "name": "Drinking a potion",
+   "when": "Quaffing.",
+   "play": "near",
+   "dur": 1.2,
+   "n": 5,
+   "prompt": "Drinking a small glass bottle in two gulps, the glass tapping once"
+  },
+  {
+   "k": "wear",
+   "name": "Putting armour on",
+   "when": "Wearing a cloak, helm or shoes.",
+   "play": "near",
+   "dur": 1.0,
+   "n": 5,
+   "prompt": "Pulling on a leather and cloth garment: a short soft rustle"
+  },
+  {
+   "k": "drop",
+   "name": "Item set down",
+   "when": "Dropping things, or onto an altar.",
+   "play": "near",
+   "dur": 0.6,
+   "n": 5,
+   "prompt": "A small object set down on a stone slab: one light knock"
+  },
+  {
+   "k": "stairs-down",
+   "name": "Going down the stairs",
+   "when": "The big moment: about once every 3 minutes. Wooden steps down through a hatch.",
+   "play": "world",
+   "dur": 2.0,
+   "n": 6,
+   "prompt": "Footsteps going down a short flight of old wooden steps, four creaking steps, slow"
+  },
+  {
+   "k": "beartrap",
+   "name": "Bear trap",
+   "when": "\"A bear trap closes on your foot!\"",
+   "play": "near",
+   "dur": 0.8,
+   "n": 5,
+   "prompt": "A heavy iron bear trap snapping shut: a sharp metallic clack"
+  },
+  {
+   "k": "trapdoor",
+   "name": "Falling through a trap door",
+   "when": "\"A trap door opens up under you!\"",
+   "play": "world",
+   "dur": 1.6,
+   "n": 5,
+   "prompt": "A wooden trap door dropping open with a bang, then a body falling a short way onto earth"
+  },
+  {
+   "k": "heard-dig",
+   "name": "You hear: digging",
+   "when": "\"You hear crashing rock.\" Dwarves digging, out of sight.",
+   "play": "heard",
+   "dur": 1.5,
+   "n": 5,
+   "prompt": "Distant pickaxe blows on rock, far away through stone, three slow strikes"
+  },
+  {
+   "k": "heard-door",
+   "name": "You hear: a door",
+   "when": "\"You hear a door open.\"",
+   "play": "heard",
+   "dur": 1.2,
+   "n": 5,
+   "prompt": "A distant wooden door opening far away through stone"
+  },
+  {
+   "k": "heard-register",
+   "name": "You hear: the cash register",
+   "when": "\"You hear the chime of a cash register.\" Shops.",
+   "play": "heard",
+   "dur": 1.2,
+   "n": 5,
+   "prompt": "The small bell of an old shop till chiming once, far away"
+  },
+  {
+   "k": "room-edit",
+   "name": "Dungeon air: your pick, the drip cut out",
+   "when": "room-1 with its brightest event (about 17.4 s) cut, looped with a crossfade (15.3 s). Compare with room-1 further down.",
+   "play": "room",
+   "files": [
+    "room-1-loop.wav",
+    "room-1.mp3"
+   ],
+   "prompt": "(an edit of room-1)"
+  },
+  {
+   "k": "door-creak",
+   "name": "Door opens: just a creak",
+   "when": "About 1.5 a minute. Round 2: only the hinge.",
+   "play": "door",
+   "dur": 1.0,
+   "n": 6,
+   "prompt": "A single short creak of an old iron door hinge, nothing else, no latch, no knock"
+  },
+  {
+   "k": "boulder-rumble",
+   "name": "Boulder pushed: a quick rumble",
+   "when": "Constant in Sokoban. Round 2: short. Played as three pushes in a row.",
+   "play": "push",
+   "dur": 0.6,
+   "n": 6,
+   "prompt": "One quick short low rumble of a heavy stone boulder rolling a single step on a stone floor, nothing else"
+  },
+  {
+   "k": "room-still",
+   "name": "Dungeon air: even, no events",
+   "when": "Always there. Round 2: a steady bed only; drips and the like come as separate sounds we control.",
+   "play": "room",
+   "dur": 20,
+   "n": 4,
+   "loop": true,
+   "noStyle": true,
+   "prompt": "Continuous steady room tone of a deep underground stone cellar: a soft even hush of still air with a very low hum, perfectly uniform from start to end, no events, no drips, no water, no footsteps, no creaks, no wind gusts, no music, no voices"
+  },
+  {
+   "k": "step-stone",
+   "name": "Step on stone",
+   "when": "Your most frequent sound: about 40 a minute. Played as a short walk.",
+   "play": "step",
+   "dur": 0.6,
+   "n": 6,
+   "prompt": "One soft footstep of a leather boot on a worn stone floor, careful and light"
+  },
+  {
+   "k": "step-dirt",
+   "name": "Step on dirt",
+   "when": "About 47 a minute: the corridors and the Mines. Played as a short walk.",
+   "play": "step",
+   "dur": 0.6,
+   "n": 6,
+   "prompt": "One soft footstep of a leather boot on packed earth with a little grit, careful and light"
+  },
+  {
+   "k": "door-open",
+   "name": "Door opens",
+   "when": "About 1.5 a minute.",
+   "play": "door",
+   "dur": 1.8,
+   "n": 5,
+   "prompt": "An old heavy wooden door being opened carefully: an iron latch lifts, the door swings on stiff iron hinges with a low short creak"
+  },
+  {
+   "k": "boulder",
+   "name": "Boulder pushed",
+   "when": "Under 1 a minute, no sound today.",
+   "play": "world",
+   "dur": 2.2,
+   "n": 5,
+   "prompt": "A heavy round stone boulder pushed one step across a stone floor: a deep grinding scrape and a low rumble, then it settles"
+  },
+  {
+   "k": "hit-flesh",
+   "name": "Blow on flesh",
+   "when": "Your blows, a few a minute in bursts. Played twice, as in a fight.",
+   "play": "hit",
+   "dur": 0.6,
+   "n": 6,
+   "prompt": "A single sword blow landing on flesh through cloth: a short dull heavy thud, no metal ring, no voice"
+  },
+  {
+   "k": "pickup",
+   "name": "Picking something up",
+   "when": "About 2 a minute.",
+   "play": "near",
+   "dur": 0.8,
+   "n": 5,
+   "prompt": "Picking a small object up off a stone floor and tucking it into a leather pouch: a light tap and a soft leather rustle"
+  },
+  {
+   "k": "room",
+   "name": "Dungeon air",
+   "when": "Always there, under everything.",
+   "play": "room",
+   "dur": 20,
+   "n": 3,
+   "loop": true,
+   "noStyle": true,
+   "prompt": "The near-silent air of a deep underground stone dungeon: very faint distant moving air through tunnels and a low soft rumble, no drips, no wind gusts, no music, no voices"
+  }
+ ]
+}

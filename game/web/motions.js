@@ -6,7 +6,7 @@
    recovery. The hero's motions move the cone's arms and the weapon in them; a monster's move its
    whole body (bodies carry no gear, so a goblin's sword is in how it moves, not in its hand).
 
-   A motion is three poses, rest, wind-up (W) and strike (S), over channels:
+   A motion is three poses, rest, wind-up (W) and strike (S), over channels (beats below, at poseAt):
      ax, az   the striking arm's pitch (negative raises it forward and up) and its sideways swing
      wr       the wrist: the weapon turning in the hand (positive tips it toward the target)
      tw       the torso's twist          lean, roll   the whole body's tilt forward and sideways
@@ -70,7 +70,18 @@ const M = {
   point:  { imp: .18, dur: .45, W: { lean: -.06, fwd: -.02 },                                      S: { lean: .08, fwd: .12 } },
   hcast:  { imp: .28, dur: .62, W: { ax: -2.75, az: -.2, wr: 0, tw: .2, lean: -.1, up: .03 },      S: { ax: -1.45, az: .1, wr: .4, tw: -.15, lean: .12, fwd: .2 } },
   // ---- a yellow light, a sphere: it swells and shivers, and bursts at the impact (world3d hides it there)
-  burst:  { imp: .42, dur: .46, W: { up: .04 },                                                    S: { up: .1 } },
+  burst:  { imp: .42, dur: .46, W: { up: .04 },                                                    S: { up: .1 }, ov: 0, raw: true },
+  // ---- by body (forBody): the same attack, struck the way that body would strike it
+  // a four-legged thing crouches, then springs: off the ground, stretched out, forepaws first
+  pounce: { imp: .16, dur: .46, W: { lean: -.12, fwd: -.1, sq: .14, up: -.01 },                   S: { lean: .2, fwd: .5, up: .07, sq: -.12 } },
+  // a bird draws its head up and back, then drives the beak down
+  peck:   { imp: .09, dur: .3,  W: { lean: -.22, fwd: -.05, up: .02 },                             S: { lean: .42, fwd: .22, sq: .06 } },
+  // a spider, an ant: the front of it rears up off the floor, then comes down on you
+  rear:   { imp: .16, dur: .44, W: { lean: -.42, up: .05, fwd: -.06 },                             S: { lean: .2, fwd: .34, sq: .1 } },
+  // a snake bunches itself up, then shoots out at full length
+  coil:   { imp: .15, dur: .42, W: { sq: .18, lean: -.15, fwd: -.12 },                             S: { sq: -.16, lean: .25, fwd: .5 } },
+  // a hulk: both fists up over its head and down together, the whole weight behind them
+  slam:   { imp: .2,  dur: .55, W: { lean: -.2, up: .05, sq: -.08 },                               S: { lean: .34, fwd: .28, sq: .18, up: -.02 }, ov: .1 },
 };
 export const MOTIONS = M;
 
@@ -81,6 +92,17 @@ export function heroMotion(style, rnd = Math.random) {
   if (s.skill) return s.two && SKILL_FAMILY[s.skill] === "slash" ? "great" : SKILL_FAMILY[s.skill] || "bash";
   if (s.thing) return "bash";
   return s.martial && rnd() < .4 ? "kick" : "punch";
+}
+/* the same attack by a different body: a dog doesn't bite the way a person does (accentBody moves its limbs) */
+export function forBody(mo, P, type) {
+  if (!P) return mo;
+  const k = P.kind;
+  if ((mo === "bite" || mo === "claw") && (k === "quad" || type === "kitten")) return "pounce";
+  if ((mo === "bite" || mo === "claw") && (k === "bird" || type === "bat")) return "peck";
+  if ((mo === "bite" || mo === "claw") && (k === "crawler" || type === "ant")) return "rear";
+  if (mo === "bite" && k === "serpent") return "coil";
+  if (k === "humanoid" && P.pose === "hulk" && (mo === "claw" || mo === "msmash" || mo === "mslash")) return "slam";
+  return mo;
 }
 export function monMotion(style) {
   const s = unpack(style);
@@ -112,22 +134,67 @@ const KIND_MOTION = {
 };
 export const motionForKind = (kind, martial, rnd = Math.random) => !kind ? (martial && rnd() < .4 ? "kick" : "punch") : KIND_MOTION[kind] || "bash";
 
-/* ------------------------------------------------------------------ the pose at time u */
+/* ------------------------------------------------------------------ the beats
+   A blow in four beats, the way an animator would time it, rather than two poses eased in and out:
+     anticipation  eased out into the wind-up and slowing at its top, long enough to be seen coming
+     (freeze)      a creature of the dark holds there, quite still, its eyes brightening, before it strikes (o.fz)
+     strike        accelerating hard into the impact, then a short hold on it
+     follow-through  past the strike: the swing carries on, the body's weight goes on over its feet, a squash
+                   rebounds into a stretch
+     settle        back to rest with a little dip past it, the way a body finds its balance again
+   o: { fz: seconds of freeze, fast: a strike quicker than it should be (after a freeze), chain: a combo's next
+   blow, wound up from wherever the last one left it (o.from, a pose) in half the time }. The motions' imp and
+   dur above are the old two-beat numbers; the beats stretch them (IMP_K, DUR_K) so the anticipation is longer
+   while the strike itself stays as quick. */
 const ease = (k) => 1 - (1 - k) * (1 - k), easeIn = (k) => k * k, sm = (k) => k * k * (3 - 2 * k);
-const HOLD = .045;
+const HOLD = .045, IMP_K = 1.3, DUR_K = 1.25, ANT = .72, FT = .09;
 const ZERO = {};
 const CH = ["ax", "az", "wr", "tw", "lean", "roll", "fwd", "side", "up", "sq", "foot"];
-/* the pose u seconds into motion m: a fresh object of channels */
-export function poseAt(m, u) {
-  const D = M[m] || M.lunge, a = D.imp * .62, out = {};
-  let A, B, k;
-  if (u < a) { A = ZERO; B = D.W; k = ease(Math.max(0, u) / a); }
-  else if (u < D.imp) { A = D.W; B = D.S; k = easeIn((u - a) / (D.imp - a)); }
-  else if (u < D.imp + HOLD) { A = D.S; B = D.S; k = 0; }
-  else { A = D.S; B = ZERO; k = sm(Math.min(1, (u - D.imp - HOLD) / Math.max(.01, D.dur - D.imp - HOLD))); }
+const ROT = new Set(["ax", "az", "wr", "tw", "lean", "roll"]);
+const NO = {};
+/* when each beat falls, in seconds from the start */
+export function timing(m, o) {
+  o = o || NO;
+  const D = M[m] || M.lunge;
+  if (D.raw) return { ant: D.imp * .62, fz: 0, strike: D.imp * .38, imp: D.imp, ft: 0, dur: D.dur };
+  const i0 = D.imp * IMP_K, ant = i0 * ANT * (o.chain ? .5 : 1), strike = i0 * (1 - ANT) * (o.fast ? .6 : 1), fz = o.fz || 0;
+  const imp = ant + fz + strike, dur = Math.max(imp + HOLD + FT + .16, imp + (D.dur * DUR_K - i0));
+  return { ant, fz, strike, imp, ft: FT, dur };
+}
+/* the follow-through pose: on past the strike in the direction it was going */
+const thru = (D) => {
+  if (D.O) return D.O;
+  const ov = D.ov ?? .22, O = {};
+  for (const c of CH) {
+    const w = D.W[c] || 0, st = D.S[c] || 0;
+    O[c] = ROT.has(c) ? st + (st - w) * ov : c === "sq" ? -st * .6 : c === "fwd" ? st * (1 + ov * .3) : st;
+  }
+  return (D.O = O);
+};
+/* back to rest from the follow-through: 1 to 0 with a small dip below on the way */
+const settle = (k) => (1 - sm(k)) * (.8 * Math.cos(Math.PI * 1.6 * k) + .2);
+/* the pose u seconds into motion m: a fresh object of channels, plus lk (the limb's beat: -1 at the top of the
+   wind-up, +1 at the impact, on past it in the follow-through and back to 0) and fz (0..1 through a freeze) */
+export function poseAt(m, u, o) {
+  o = o || NO;
+  const D = M[m] || M.lunge, T = timing(m, o), out = { fz: 0 };
+  let A, B, k, lk;
+  if (D.raw) {   // as it always was: two poses, eased
+    const a = T.ant;
+    if (u < a) { A = ZERO; B = D.W; k = ease(Math.max(0, u) / a); lk = -k; }
+    else if (u < T.imp) { A = D.W; B = D.S; k = easeIn((u - a) / (T.imp - a)); lk = -1 + 2 * k; }
+    else { A = D.S; B = ZERO; k = sm(Math.min(1, (u - T.imp) / Math.max(.01, T.dur - T.imp))); lk = 1 - k; }
+  } else {
+    const ov = D.ov ?? .22, s0 = T.ant + T.fz, h = T.imp + HOLD, f = h + T.ft;
+    if (u < T.ant) { A = o.from || ZERO; B = D.W; k = ease(Math.max(0, u) / T.ant); lk = -k; }
+    else if (u < s0) { A = D.W; B = D.W; k = 0; lk = -1; out.fz = (u - T.ant) / T.fz; }
+    else if (u < T.imp) { A = D.W; B = D.S; k = easeIn((u - s0) / T.strike); lk = -1 + 2 * k; }
+    else if (u < h) { A = D.S; B = D.S; k = 0; lk = 1; }
+    else if (u < f) { A = D.S; B = thru(D); k = ease((u - h) / T.ft); lk = 1 + ov * k; }
+    else { const d = settle(Math.min(1, (u - f) / Math.max(.01, T.dur - f))); A = ZERO; B = thru(D); k = d; lk = (1 + ov) * d; }
+  }
   for (const c of CH) { const x = A[c] || 0, y = B[c] || 0; out[c] = x + (y - x) * k; }
-  // lk, the limb's beat: -1 at the top of the wind-up, +1 at the impact, back to 0 as it recovers
-  out.lk = u < a ? -ease(Math.max(0, u) / a) : u < D.imp ? -1 + 2 * easeIn((u - a) / (D.imp - a)) : u < D.imp + HOLD ? 1 : 1 - k;
+  out.lk = lk;
   return out;
 }
 
@@ -142,11 +209,12 @@ function nudge(o, ax, amt) {
   if (u[kl] !== undefined && o.rotation[ax] === u[kl]) o.rotation[ax] -= u[ka] || 0;   // the idle didn't touch it: lift last frame's accent
   o.rotation[ax] += amt; u[ka] = amt; u[kl] = o.rotation[ax];
 }
+const add0 = (now, o, ax, amt) => { if (!o) return; const n = now.find((x) => x[0] === o && x[1] === ax); if (n) n[2] += amt; else now.push([o, ax, amt]); };
 export function accentBody(e) {
   const P = e.parts, was = e.accents || [], now = [];
   const p = e.pose, mo = e.lunge && e.lunge.motion, side = (e.lunge && e.lunge.side) || 0;
   if (p && mo) {
-    const lk = p.lk, s = Math.max(0, lk), w = Math.min(0, lk), add = (o, ax, amt) => { if (o) now.push([o, ax, amt]); };
+    const lk = p.lk, s = Math.max(0, lk), w = Math.min(0, lk), add = (o, ax, amt) => add0(now, o, ax, amt);   // (one entry per joint and axis: nudge lifts each once)
     const arms = P.arms && P.arms.length ? P.arms : null, legs = P.legs && P.legs.length ? P.legs : null, quad = P.kind === "quad" || P.kind === "dragon";
     switch (mo) {
       case "bite": case "butt":
@@ -191,16 +259,43 @@ export function accentBody(e) {
       case "point":
         if (arms) { add(arms[0], "x", .3 * w - 1.5 * s); const F = arms[0].userData.fore; if (F) add(F, "x", -(F.userData.rx || 0) * s); }
         break;
+      case "pounce":   // forepaws reach out ahead of the spring, the hind legs drive back; the head and jaw bite
+        if (legs) { legs.forEach((lg, q) => add(lg, "x", q < 2 ? .45 * w - .95 * s : -.35 * w + .6 * s)); }
+        add(P.head, "x", .3 * w + .35 * s);
+        if (P.jaw) add(P.jaw, "x", -.8 * w);
+        break;
+      case "peck":   // the head up and back, then driven down with the beak
+        add(P.head, "x", .7 * w + .9 * s); if (P.jaw) add(P.jaw, "x", -.5 * w);
+        break;
+      case "rear":
+        add(P.head, "x", .25 * w + .3 * s); if (P.jaw) add(P.jaw, "x", -.6 * w);
+        break;
+      case "coil":   // reared back on itself, then out
+        add(e.group, "x", .25 * w); add(P.head, "x", .4 * w + .3 * s); if (P.jaw) add(P.jaw, "x", -.9 * w);
+        break;
+      case "slam":   // both fists up over the head together, and down together
+        if (arms) arms.forEach((a, q) => { const F = a.userData.fore; add(a, "x", 2.5 * w - .7 * s); add(a, "z", (arms.length > 1 ? (q ? 1 : -1) : 1) * -.2 * w); if (F) add(F, "x", (F.userData.rx || 0) * (w - .85 * s)); });   // (the forearms straightened up over the head, fists high)
+        add(P.head, "x", -.2 * w + .2 * s);
+        break;
     }
+    /* a freeze before the strike (a creature of the dark's, o.fz): the head cocks over, slowly, and snaps
+       straight as it strikes */
+    if (p.fz > 0 && P.heads) for (const h of P.heads) add(h, "z", (P.tilt || .15) * 2.2 * (p.fz * p.fz * (3 - 2 * p.fz)));
+  }
+  /* struck: the head thrown back (and a little to the side the blow came from), the arms flung out with it */
+  if (e.flinchA) {
+    const a = e.flinchA, arms = P.arms && P.arms.length ? P.arms : null;
+    if (P.head) { add0(now, P.head, "x", -.55 * a); add0(now, P.head, "z", (e.flinchS || 0) * .3 * a); }
+    if (arms && P.kind === "humanoid") arms.forEach((A, q) => add0(now, A, "z", (q ? 1 : -1) * .35 * Math.max(0, a)));
   }
   for (const [o, ax, amt] of now) nudge(o, ax, amt);
   for (const [o, ax] of was) if (!now.some((n) => n[0] === o && n[1] === ax)) nudge(o, ax, 0);
   e.accents = now.length ? now : null;
 }
 /* the whip's lash (lash.js) takes its shape from where the blow is: null unless motion m is a whip, u seconds in */
-export const whipAt = (m, u, fwd) => m === "whip" && u >= 0 && u < M.whip.dur ? { u, imp: M.whip.imp, a: M.whip.imp * .62, fwd } : null;
-export const impactOf = (m) => (M[m] || M.lunge).imp;
-export const durOf = (m) => (M[m] || M.lunge).dur;
+export const whipAt = (m, u, fwd) => { if (m !== "whip") return null; const T = timing("whip"); return u >= 0 && u < T.dur ? { u, imp: T.imp, a: T.ant, fwd } : null; };
+export const impactOf = (m, o) => timing(m, o).imp;
+export const durOf = (m, o) => timing(m, o).dur;
 
 /* the hero's arms, torso and feet, after pegIdle has set its own idle values. side 0 is the weapon arm,
    1 the other (an off-hand weapon, or a free fist). Two-handed weapons bring the other arm along. */
@@ -220,4 +315,31 @@ export function unposeHero(e) {
   for (const a of P.arms) a.rotation.z = 0;
   e.inner.rotation.y = 0;
   if (P.weapon && P.weapon.userData.rx0 !== undefined) P.weapon.rotation.x = P.weapon.userData.rx0;
+}
+
+/* ------------------------------------------------------------------ being struck
+   A hit: the body snaps over the way the blow pushed it and springs back, a little squashed; the head is thrown
+   back (accentBody, from e.flinchA). A miss: it ducks, crouching and tilting aside the way it slipped the blow.
+   f: { x, z: the push in the world, k: how far, duck: a miss }; kk seconds since the contact; face the body's
+   facing. Nothing here says how hard: only that it hit or missed, which NetHack has already said. */
+export function flinchAt(f, kk, face) {
+  if (kk <= 0 || kk > .7) return null;
+  const a = kk < .05 ? kk / .05 : Math.exp(-(kk - .05) * 7) * Math.cos((kk - .05) * 15);
+  const c = Math.cos(face), sn = Math.sin(face), bx = f.x * c - f.z * sn, bz = f.x * sn + f.z * c;
+  return { lean: bz * f.k * a, roll: -bx * f.k * a, sq: (f.duck ? .14 : .06) * Math.max(0, a), a: f.duck ? 0 : a, s: -bx };
+}
+
+/* a monster's attacks laid out as the game times them (world3d's blow events), for the preview pages: each
+   attack by its body, the next blow chained from the last one's follow-through, a creature of the dark
+   freezing before its first (always here, so it can be seen; in play only sometimes) */
+export function blowSeq(attacks, P, type) {
+  const seq = [];
+  let at = 0;
+  for (const a of attacks || []) {
+    const mo = forBody(monMotion(a), P, type), prev = seq[seq.length - 1];
+    if (prev) at = prev.t0 + impactOf(prev.mo, prev.o) + .08;
+    const o = prev ? { chain: true, from: poseAt(prev.mo, at - prev.t0, prev.o) } : P?.tilt ? { fz: .16, fast: true } : null;
+    seq.push({ mo, t0: at, o });
+  }
+  return seq;
 }

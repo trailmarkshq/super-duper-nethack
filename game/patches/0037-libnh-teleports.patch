@@ -1,0 +1,208 @@
+diff --git a/include/extern.h b/include/extern.h
+index b596dc0ae..3d48a00f7 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4055,6 +4055,7 @@ extern void free_nhuuid(void);
+ #define RH_EV_MAGIC 11    /* a magical trap goes off under someone (patch 0017) */
+ #define RH_EV_WAND 12     /* a wand zapped, or its unseen beam's effect seen (patch 0022) */
+ #define RH_EV_BREAK 13    /* a potion's bottle breaks (patch 0028) */
++#define RH_EV_TELE 14     /* someone teleports, on the level or off it (patch 0037) */
+ #define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
+ #define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
+ #define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+@@ -4078,6 +4079,10 @@ extern void sdnethack_wand(struct monst *, struct monst *, int, int, int);
+ #define SDNETHACK_WAND(z, m, x, y, w) sdnethack_wand((z), (m), (x), (y), (w))
+ extern void sdnethack_break(struct monst *, coordxy, coordxy);
+ #define SDNETHACK_BREAK(m, x, y) sdnethack_break((m), (x), (y))
++extern int sdnethack_tele_seen(struct monst *);
++extern void sdnethack_tele(struct monst *, coordxy, coordxy, int, boolean);
++#define SDNETHACK_TELE_SEEN(m) sdnethack_tele_seen(m)
++#define SDNETHACK_TELE(m, x, y, s, g) sdnethack_tele((m), (x), (y), (s), (g))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
+@@ -4088,6 +4093,8 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_ATTACK(t, a, d, k, w) do { } while (0)
+ #define SDNETHACK_CAST(m, o) do { } while (0)
+ #define SDNETHACK_BREAK(m, x, y) do { } while (0)
++#define SDNETHACK_TELE_SEEN(m) 0
++#define SDNETHACK_TELE(m, x, y, s, g) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+ #define SDNETHACK_WAND(z, m, x, y, w) do { } while (0)
+ #define SDNETHACK_FLY(t, x, y, g, s) do { } while (0)
+diff --git a/include/hack.h b/include/hack.h
+index acf93509b..b2319b2a4 100644
+--- a/include/hack.h
++++ b/include/hack.h
+@@ -1392,6 +1392,7 @@ typedef uint32_t mmflags_nht;     /* makemon MM_ flags */
+ #define RLOC_ERR     0x01 /* allow impossible() if no rloc */
+ #define RLOC_MSG     0x02 /* show vanish/appear msg */
+ #define RLOC_NOMSG   0x04 /* prevent appear msg, even for STRAT_APPEARMSG */
++#define RLOC_TELE    0x08 /* sdnethack: a teleport, for the 3D view (0037) */
+ 
+ /* indices for some special tin types */
+ #define ROTTEN_TIN 0
+diff --git a/src/apply.c b/src/apply.c
+index 2f4db65c5..344630a08 100644
+--- a/src/apply.c
++++ b/src/apply.c
+@@ -558,7 +558,8 @@ magic_whistled(struct obj *obj)
+         if (M_AP_TYPE(mtmp))
+             seemimic(mtmp);
+         omx = mtmp->mx, omy = mtmp->my;
+-        mnexto(mtmp, !already_discovered ? RLOC_MSG : RLOC_NONE);
++        mnexto(mtmp, (!already_discovered ? RLOC_MSG : RLOC_NONE)
++                         | RLOC_TELE); /* sdnethack 0037 */
+ 
+         if (mtmp->mx != omx || mtmp->my != omy) {
+             if (mtmp->mundetected) { /* reveal non-mimic hider that moved */
+diff --git a/src/muse.c b/src/muse.c
+index e70db027c..569b993df 100644
+--- a/src/muse.c
++++ b/src/muse.c
+@@ -906,6 +906,8 @@ use_defensive(struct monst *mtmp)
+                     pline_mon(mtmp, "%s shudders for a moment.", Monnam(mtmp));
+             } else {
+                 get_level(&flev, nlev);
++                SDNETHACK_TELE(mtmp, mtmp->mx, mtmp->my, /* 0037 */
++                               SDNETHACK_TELE_SEEN(mtmp), TRUE);
+                 migrate_to_level(mtmp, ledger_no(&flev), MIGR_RANDOM,
+                                  (coord *) 0);
+             }
+diff --git a/src/teleport.c b/src/teleport.c
+index 3792e02f6..bfb44388c 100644
+--- a/src/teleport.c
++++ b/src/teleport.c
+@@ -523,6 +523,8 @@ teleds(coordxy nux, coordxy nuy, int teleds_flags)
+     /* must set u.ux, u.uy after drag_ball(), which may need to know
+        the old position if allow_drag is true... */
+     u_on_newpos(nux, nuy); /* set u.<x,y>, usteed-><mx,my>; cliparound() */
++    if (is_teleport) /* sdnethack 0037 */
++        SDNETHACK_TELE(&gy.youmonst, u.ux0, u.uy0, 1, FALSE);
+     fill_pit(u.ux0, u.uy0);
+     if (ball_active && uchain && uchain->where == OBJ_FREE)
+         placebc(); /* put back the ball&chain if they were taken off map */
+@@ -1654,9 +1656,11 @@ rloc_to_core(
+     boolean appearmsg = (mtmp->mstrategy & STRAT_APPEARMSG) != 0;
+     boolean domsg = !gi.in_mklev && (vanishmsg || appearmsg) && !preventmsg;
+     boolean telemsg = FALSE;
++    int rh_seen;
+ 
+     if (x == mtmp->mx && y == mtmp->my && m_at(x, y) == mtmp)
+         return; /* that was easy */
++    rh_seen = SDNETHACK_TELE_SEEN(mtmp); /* sdnethack 0037: before it goes */
+ 
+     if (oldx) { /* "pick up" monster */
+         if (domsg && canspotmon(mtmp)) {
+@@ -1700,6 +1704,9 @@ rloc_to_core(
+     maybe_unhide_at(x, y);
+     newsym(x, y);      /* update new location */
+     set_apparxy(mtmp); /* orient monster */
++    /* sdnethack 0037: a teleport (rloc(), or a vanish-and-appear move) */
++    if (oldx && !gi.in_mklev && (rlocflags & (RLOC_MSG | RLOC_TELE)))
++        SDNETHACK_TELE(mtmp, oldx, oldy, rh_seen, FALSE);
+     if (domsg && (canspotmon(mtmp) || appearmsg || mtmp == u.ustuck)) {
+         int du = distu(x, y), olddu;
+         const char *next = (du <= 2) ? " next to you" : 0, /* next2u() */
+@@ -1890,7 +1897,7 @@ rloc(
+     x = backupcc.x, y = backupcc.y;
+     /*goto found_xy;*/
+  found_xy:
+-    rloc_to_core(mtmp, x, y, rlocflags);
++    rloc_to_core(mtmp, x, y, rlocflags | RLOC_TELE); /* sdnethack 0037 */
+     return TRUE;
+ }
+ 
+@@ -1920,7 +1927,7 @@ control_mon_tele(
+     if (getpos(cc_p, FALSE, tcbuf) >= 0 && !u_at(cc_p->x, cc_p->y)) {
+         if (via_rloc
+               ? rloc_pos_ok(cc_p->x, cc_p->y, mon)
+-              : goodpos(cc_p->x, cc_p->y, mon, rlocflags))
++              : goodpos(cc_p->x, cc_p->y, mon, rlocflags & ~RLOC_TELE))
+             return TRUE;
+         if (!iflags.debug_fuzzer) {
+             Sprintf(tcbuf, "<%d,%d> is not considered viable; force anyway?",
+@@ -1940,7 +1947,7 @@ mvault_tele(struct monst *mtmp)
+     coord c;
+ 
+     if (croom && somexyspace(croom, &c) && goodpos(c.x, c.y, mtmp, 0)) {
+-        rloc_to(mtmp, c.x, c.y);
++        rloc_to_flag(mtmp, c.x, c.y, RLOC_NOMSG | RLOC_TELE); /* 0037 */
+         return;
+     }
+     (void) rloc(mtmp, RLOC_NONE);
+@@ -2091,6 +2098,9 @@ mlevel_tele_trap(
+         }
+         if (is_xport(tt) && !control_teleport(mtmp->data))
+             mtmp->mconf = 1;
++        if (tt == LEVEL_TELEP || tt == MAGIC_PORTAL) /* sdnethack 0037 */
++            SDNETHACK_TELE(mtmp, mtmp->mx, mtmp->my,
++                           SDNETHACK_TELE_SEEN(mtmp), TRUE);
+         migrate_to_level(mtmp, ledger_no(&tolevel), migrate_typ, (coord *) 0);
+         return Trap_Moved_Mon; /* no longer on this level */
+     }
+@@ -2283,7 +2293,7 @@ u_teleport_mon(
+             m_into_limbo(mtmp);
+     } else if ((is_rider(mtmp->data) || control_teleport(mtmp->data))
+                && rn2(13) && enexto(&cc, u.ux, u.uy, mtmp->data)) {
+-        rloc_to(mtmp, cc.x, cc.y);
++        rloc_to_flag(mtmp, cc.x, cc.y, RLOC_NOMSG | RLOC_TELE); /* 0037 */
+     } else {
+         if (!rloc(mtmp, RLOC_MSG))
+             return FALSE;
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index c102d30da..368874b8b 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1080,6 +1080,51 @@ sdnethack_break(struct monst *mtmp, coordxy x, coordxy y)
+         rh_ev[n][6] = -2; /* nobody: the floor */
+ }
+ 
++/*
++ * sdnethack, teleports (patch 0037).
++ *
++ * Someone vanishes from one square and turns up on another (rloc() and the
++ * vanish-and-appear moves, the hero's own teleports), or leaves the level by
++ * magic (gone: a level teleporter, a magic portal, a cursed scroll).  Each
++ * end is only told where the hero sees it happen: before the move, the
++ * caller asks sdnethack_tele_seen(); after it, canseemon() at the new square.
++ * Record: type, from x, y, id (x -1 where it wasn't seen go), to x, y, id
++ * (x -1 where it isn't seen arrive), 0.  Nothing here changes game state.
++ */
++int
++sdnethack_tele_seen(struct monst *mtmp)
++{
++    if (!mtmp)
++        return 0;
++    if (mtmp == &gy.youmonst)
++        return 1;
++    return (mtmp->mx && canseemon(mtmp)) ? 1 : 0;
++}
++
++void
++sdnethack_tele(struct monst *mtmp, coordxy ox, coordxy oy, int was_seen,
++               boolean gone)
++{
++    boolean hero = (mtmp == &gy.youmonst), now_seen;
++    int *e;
++
++    if (!mtmp || !program_state.in_moveloop || gi.in_mklev
++        || rh_ev_n >= RH_EV_MAX)
++        return;
++    now_seen = !gone && (hero || (mtmp->mx && canseemon(mtmp)));
++    if (!was_seen && !now_seen)
++        return;
++    e = rh_ev[rh_ev_n++];
++    e[0] = RH_EV_TELE;
++    e[1] = was_seen ? ox : -1;
++    e[2] = was_seen ? oy : -1;
++    e[3] = hero ? 0 : (int) mtmp->m_id;
++    e[4] = now_seen ? (hero ? u.ux : mtmp->mx) : -1;
++    e[5] = now_seen ? (hero ? u.uy : mtmp->my) : -1;
++    e[6] = e[3];
++    e[7] = 0;
++}
++
+ /* tmp_at() is drawing something that moves: a missile, a ray, an explosion.
+    Steps are only reported where tmp_at() actually shows the glyph, so the
+    view sees what the map shows.  Record: type, x, y, glyph, style, symidx,

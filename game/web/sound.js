@@ -17,29 +17,51 @@ const TREAD = .17, CLIMB = .18;   // world3d's TREAD_T / CLIMB_T
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const BLADE = new Set(["thrust", "chop", "slash", "great", "mthrust", "mslash", "reach"]);
-const FLESH = new Set(["bite", "claw", "sting", "tent", "hug", "touch", "engulf", "lunge"]);
+const FLESH = new Set(["bite", "claw", "sting", "tent", "hug", "touch", "engulf", "lunge", "pounce", "peck", "rear", "coil"]);   // (the last four: bites and claws by body, motions.js forBody)
 /* recordings (CC0, from Freesound; picked by ear on cc0.html, 2026-11-23), kept in sounds/<name>.mp3, which git
    ignores: a checkout without them plays the synthesised sounds. u = the Freesound preview each came from. pk = the
    peak (dBFS) each plays at by default, busG = its bus's gain at the usual view (so pk is what you hear there);
-   room is set by loudness instead (rms -40). Until one has loaded, the synthesised sound plays in its place. */
+   room is set by loudness instead (rms -40). Until one has loaded, the synthesised sound plays in its place.
+   gen: generated sounds (ElevenLabs on fal.ai, 2026-12-02: scripts/sfx-gen.mjs into sounds/gen/, judged on
+   sfx.html, whose picks this reads from localStorage). The first of these slots with a pick plays that pick
+   ("silence": nothing, "ours": the recording or synthesis as before); with no pick anywhere, every candidate of the
+   first slot plays in turn. Generated ones win over the CC0 recording under the same name. */
 const SMP = {
-  room:   { u: "530/530161_2683450", rms: -40 },        // Dungeon Air, Flamiffer
-  hit:    { u: "321/321810_5501856", pk: -21, busG: .37 },   // Blocking Arm With Hand, mmasonghi
+  room:   { u: "530/530161_2683450", rms: -40, gen: ["room-edit", "room"] },        // Dungeon Air, Flamiffer
+  hit:    { u: "321/321810_5501856", pk: -21, busG: .37, gen: ["hit-flesh"] },   // Blocking Arm With Hand, mmasonghi
+  hitMetal:  { pk: -21, busG: .37, gen: ["hit-metal"] },
+  hitChitin: { pk: -22, busG: .37, gen: ["hit-chitin"] },
   swish:  { u: "352/352719_6513636", pk: -28, busG: .37 },   // Woosh (stick swung in the air), Dalesome
-  fall:   { u: "417/417994_7482766", pk: -18, busG: .37 },   // Body fall, DylanTheFish
-  dopen:  { u: "702/702171_12873144", pk: -23, busG: .94 },  // Door Opening, Foxfire-
-  dclose: { u: "216/216879_4049088", pk: -20, busG: .94 },   // squeaky wooden door solid close, CastIronCarousel
-  pickup: { u: "422/422709_8457618", pk: -26, busG: .94 },   // inspect item, niamhd00145229
-  coins:  { u: "121/121990_943560", pk: -25, busG: .94 },    // coinBag, tomf_
-  dlock:  { u: "321/321087_1196020", pk: -25, busG: .94 },   // Door Locked, BenjaminNelan
+  fall:   { u: "417/417994_7482766", pk: -18, busG: .37, gen: ["fall"] },   // Body fall, DylanTheFish
+  dopen:  { u: "702/702171_12873144", pk: -23, busG: .94, gen: ["door-creak", "door-open"] },  // Door Opening, Foxfire-
+  dclose: { u: "216/216879_4049088", pk: -20, busG: .94, gen: ["door-close"] },   // squeaky wooden door solid close, CastIronCarousel
+  pickup: { u: "422/422709_8457618", pk: -26, busG: .94, gen: ["pickup"] },   // inspect item, niamhd00145229
+  coins:  { u: "121/121990_943560", pk: -25, busG: .94, gen: ["coins"] },    // coinBag, tomf_
+  dlock:  { u: "321/321087_1196020", pk: -25, busG: .94, gen: ["door-locked"] },   // Door Locked, BenjaminNelan
+  dstuck: { pk: -22, busG: .94, gen: ["door-stuck"] },
   dkick:  { u: "411/411694_5218537", pk: -9, busG: .94 },    // DoorKick2, deoking
-  dcrash: { u: "447/447922_9159316", pk: -7, busG: .94 },    // Thud / Falling on wooden floor, Breviceps
-  quaff:  { u: "574/574077_10443988", pk: -26, busG: .94 },  // Potion - drink - swallow, ValentinPetiteau
-  eat:    { u: "392/392883_3530854", pk: -26, busG: .94 },   // Hard Candy / Bone Crunch, clif_creates
+  dcrash: { u: "447/447922_9159316", pk: -7, busG: .94, gen: ["door-kick"] },    // Thud / Falling on wooden floor, Breviceps
+  quaff:  { u: "574/574077_10443988", pk: -26, busG: .94, gen: ["quaff"] },  // Potion - drink - swallow, ValentinPetiteau
+  eat:    { u: "392/392883_3530854", pk: -26, busG: .94, gen: ["eat"] },   // Hard Candy / Bone Crunch, clif_creates
   stairs: { u: "397/397921_7590410", pk: -22, busG: .9 },    // Walk Down The Stairs, nozefian
+  stairsDown: { pk: -22, busG: .9, gen: ["stairs-down"] },
   drip:   { u: "166/166325_2104797", pk: -36, busG: .27 },   // Water_drop_9, deleted_user_2104797
   sink:   { u: "369/369137_4067257", pk: -10, busG: .94 },   // VSH-35 knuckle rattle metal pipe, newagesoup
+  // generated only: things in the hands, traps, boulders, missiles, and what you hear out of sight
+  boulder:  { pk: -22, busG: .94, gen: ["boulder-rumble", "boulder"] },
+  unlock:   { pk: -26, busG: .94, gen: ["unlock"] },
+  chest:    { pk: -25, busG: .94, gen: ["chest"] },
+  wear:     { pk: -28, busG: .94, gen: ["wear"] },
+  drop:     { pk: -27, busG: .94, gen: ["drop"] },
+  beartrap: { pk: -14, busG: .94, gen: ["beartrap"] },
+  trapdoor: { pk: -12, busG: .94, gen: ["trapdoor"] },
+  missFly:  { pk: -28, busG: .37, gen: ["missile-fly"] },
+  missLand: { pk: -26, busG: .94, gen: ["missile-land"] },
+  heardDig: { pk: -22, busG: .94, gen: ["heard-dig"] },
+  heardDoor: { pk: -22, busG: .94, gen: ["heard-door"] },
+  heardReg: { pk: -22, busG: .94, gen: ["heard-register"] },
 };
+const SILENT = [];   // a slot picked as "Silence": nothing plays, and nothing stands in for it
 export const STYLES = { film: "Cinematic", dry: "Close and dry", lofi: "Lo-fi", sparse: "Sparse" };
 
 /* each branch's air: brown = the low room weight, lp its colour, air = the draught's level and pitch, sub = a
@@ -71,12 +93,12 @@ registerProcessor("sdnethack-crush", C);`;
 
 export class Sound {
   constructor(opts = {}) {
-    this.mode = "off"; this.vol = .8;   // parked again 2026-11-23: off until turned on in Look → Sound (or F8)
-    try { const s = JSON.parse(localStorage.getItem("sdnethack-sound-v3") || "null"); if (s) { if (s.mode in STYLES || s.mode === "off") this.mode = s.mode; if (s.vol != null) this.vol = s.vol; } } catch (e) { /* no storage */ }
+    this.mode = "off"; this.vol = .8;   // parked again 2026-11-23 and 2026-12-02 (new storage key, so a saved "on" doesn't carry over): off unless F8
+    try { const s = JSON.parse(localStorage.getItem("sdnethack-sound-v4") || "null"); if (s) { if (s.mode in STYLES || s.mode === "off") this.mode = s.mode; if (s.vol != null) this.vol = s.vol; } } catch (e) { /* no storage */ }
     this.where = null; this.open = .4; this.lampK = 0; this.nextDrift = 0;
     if (opts.ctx) this.build(opts.ctx);
   }
-  save() { try { localStorage.setItem("sdnethack-sound-v3", JSON.stringify({ mode: this.mode, vol: this.vol })); } catch (e) { /* no storage */ } }
+  save() { try { localStorage.setItem("sdnethack-sound-v4", JSON.stringify({ mode: this.mode, vol: this.vol })); } catch (e) { /* no storage */ } }
   get on() { return !!this.ctx && this.mode !== "off"; }
   get S() { return this.mode === "off" ? "film" : this.mode; }   // the style in force
 
@@ -151,38 +173,60 @@ export class Sound {
     this.loadSmp();
   }
   /* fetch and decode the recordings; each one measured (peak, loudness) and its leading silence skipped */
-  loadSmp() {
-    this.smp = {};
+  async loadSmp() {
+    this.smp = {}; this.rr = {};
     if (typeof fetch !== "function" || this.ctx.startRendering) return;   // offline renders (the test page's measurer) stay synthesised
-    for (const k of Object.keys(SMP)) (async () => {
+    const decode = async (u) => {
       try {
-        const r = await fetch(new URL(`./sounds/${k}.mp3`, import.meta.url)); if (!r.ok) return;
+        const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) return null;
         const b = await this.ctx.decodeAudioData(await r.arrayBuffer());
         const chs = [...Array(b.numberOfChannels)].map((_, i) => b.getChannelData(i));
         let pk = 0, e = 0; for (const d of chs) for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > pk) pk = v; e += v * v; }
         let st = 0; find: for (let i = 0; i < b.length; i++) for (const d of chs) if (Math.abs(d[i]) > pk * .03) { st = i; break find; }
-        this.smp[k] = { b, pk: pk || 1, rms: Math.sqrt(e / (b.length * chs.length)) || 1e-4, off: Math.max(0, st / b.sampleRate - .005) };
-        if (k === "room") this.roomSmp();
-      } catch (e) { /* offline or blocked: the synthesised sound stays */ }
+        return { b, pk: pk || 1, rms: Math.sqrt(e / (b.length * chs.length)) || 1e-4, off: Math.max(0, st / b.sampleRate - .005) };
+      } catch (e) { return null; }   // offline or blocked: the synthesised sound stays
+    };
+    // the generated sounds and the picks made on sfx.html
+    let man = null, picks = {};
+    try { const r = await fetch(new URL("./sounds/gen/manifest.json", import.meta.url), { cache: "no-store" }); if (r.ok) man = await r.json(); } catch (e) { /* none */ }
+    try { picks = JSON.parse(localStorage.getItem("rehack-gen-picks") || "{}"); } catch (e) { /* none */ }
+    const choose = (slots) => {
+      for (const k of slots) {
+        const p = picks[k]?.id; if (!p) continue;
+        if (p === "silence") return "silence"; if (p === "ours") return null;
+        if (man.find((s) => s.k === k)?.c.includes(p)) return { files: [p], db: picks[k].db || 0 };
+      }
+      const s = man.find((q) => q.k === slots[0]); return s?.c.length ? { files: s.c, db: 0 } : null;
+    };
+    this.genUsed = {};
+    for (const k of Object.keys(SMP)) (async () => {
+      const g = man && SMP[k].gen ? choose(SMP[k].gen) : null;
+      if (g === "silence") { this.smp[k] = SILENT; this.genUsed[k] = "silence"; return; }
+      const urls = g ? g.files.map((f) => `./sounds/gen/${f}`) : SMP[k].u ? [`./sounds/${k}.mp3`] : [];
+      const set = (await Promise.all(urls.map(decode))).filter(Boolean); if (!set.length) return;
+      set.db = g?.db || 0; this.smp[k] = set; this.genUsed[k] = g ? g.files : "recording";
+      if (k === "room") this.roomSmp();
     })();
   }
   /* play a recording into node d at time t; g scales it, rate pitches it. False if it isn't loaded (use the synth) */
   play(k, d, t, { g = 1, rate = 1 } = {}) {
-    const A = this.smp?.[k]; if (!A) return false;
+    const set = this.smp?.[k]; if (!set) return false; if (set === SILENT) return true;
+    const A = set.length > 1 ? set[this.rr[k] = ((this.rr[k] ?? -1) + 1) % set.length] : set[0];   // several candidates: each in turn
     const c = this.ctx, s = c.createBufferSource(); s.buffer = A.b; s.playbackRate.value = rate;
-    const G = c.createGain(); G.gain.value = Math.pow(10, SMP[k].pk / 20) / A.pk / SMP[k].busG * g;
+    const G = c.createGain(); G.gain.value = Math.pow(10, (SMP[k].pk + (set.db || 0)) / 20) / A.pk / SMP[k].busG * g;
     s.connect(G).connect(d); s.start(Math.max(t, c.currentTime), A.off);
     return true;
   }
   /* the recorded room replaces the synthesised one (Sparse keeps its hum) */
   roomSmp() {
-    const B = this.bed, A = this.smp?.room; if (!B || !A || B.rec || this.S === "sparse") return;
+    const B = this.bed, A = this.smp?.room?.[0]; if (!B || !A || B.rec || this.S === "sparse") return;
     const c = this.ctx, s = c.createBufferSource(); s.buffer = A.b; s.loop = true;
-    const g = c.createGain(); g.gain.value = Math.pow(10, SMP.room.rms / 20) / A.rms / .026;   // the bed's out sits at .026
+    const g = c.createGain(); g.gain.value = Math.pow(10, (SMP.room.rms + (this.smp.room.db || 0)) / 20) / A.rms / .026;   // the bed's out sits at .026
     s.connect(g).connect(B.out); s.start(0, rnd(0, A.b.duration)); B.nodes.push(s); B.rec = s;
     B.syn.gain.setTargetAtTime(0, c.currentTime, .5);
   }
-  /* things in the hands: pickup, coins, quaff, eat. At you, one at a time (a pile picked up is a few in a row) */
+  /* things in the hands: pickup, coins, quaff, eat, unlock, chest, wear, drop; and what happens to you: beartrap,
+     trapdoor. At you, one at a time (a pile picked up is a few in a row) */
   act(k) {
     if (!this.on) return;
     const t = Math.max(this.T(0), this.actNext || 0); this.actNext = t + .14;
@@ -429,7 +473,9 @@ export class Sound {
   /* one blow, as what it lands on (mat: world3d sfxMat, the species' body or your own armour) */
   blow(d, t, kind, mat = "flesh", G = 1) {
     const thud = (f, len, g) => this.burst(d, t, { n: "b", ft: "lowpass", f, q: .5, a: .003, d: len, g: .2 * g * G });
-    if (!/^(metal|bone|stone|goo|air)$/.test(mat) && this.play("hit", d, t, { g: G, rate: rnd(.94, 1.06) * (mat === "wood" ? 1.15 : 1) })) return;
+    if (mat === "metal" && this.play("hitMetal", d, t, { g: G, rate: rnd(.94, 1.06) })) return;
+    if (mat === "chitin" && this.play("hitChitin", d, t, { g: G, rate: rnd(.94, 1.06) })) return;
+    if (!/^(metal|bone|stone|goo|air|chitin)$/.test(mat) && this.play("hit", d, t, { g: G, rate: rnd(.94, 1.06) * (mat === "wood" ? 1.15 : 1) })) return;
     switch (mat) {
       case "metal": this.burst(d, t, { ft: "highpass", f: 3000, a: .0005, d: .012, g: .1 * G }); this.ring(d, t, { f: rnd(1900, 2600), g: .01 * G, d: .14 }); thud(500, .05, .5); return;
       case "bone": this.burst(d, t, { f: 1600, q: 1.2, a: .0005, d: .014, g: .2 * G }); this.burst(d, t + .022, { f: 1250, q: 1.2, d: .012, g: .09 * G }); return;
@@ -511,7 +557,7 @@ export class Sound {
         if (this.play("dlock", d, t)) return;
         for (let i = 0; i < 3; i++) this.burst(d, t + i * rnd(.07, .1), { f: rnd(2000, 2800), q: 3, a: .0005, d: .01, g: .05 });
         this.burst(d, t + .02, { n: "b", ft: "lowpass", f: 250, q: .5, d: .07, g: .05 }); this.burst(d, t + .11, { n: "b", ft: "lowpass", f: 250, q: .5, d: .06, g: .03 }); return;
-      case "stuck": this.burst(d, t, { n: "b", ft: "lowpass", f: 220, q: .5, a: .004, d: .12, g: .08 }); this.creak(d, t + .02, { f: 260, n: 7, g: .018, len: .12 }); return;
+      case "stuck": if (this.play("dstuck", d, t, { rate: rnd(.95, 1.05) })) return; this.burst(d, t, { n: "b", ft: "lowpass", f: 220, q: .5, a: .004, d: .12, g: .08 }); this.creak(d, t + .02, { f: 260, n: 7, g: .018, len: .12 }); return;
       case "kick": if (this.smp?.dkick) { if (!o.far) this.hole(t - .06, .12, t + .7, 2.2); this.play("dkick", d, t); return; } this.kick(d, t, .9, !o.far); return;
       case "crash": if (this.smp?.dcrash) { if (!o.far) this.hole(t - .06, .12, t + .7, 2.2); this.play("dcrash", d, t); return; } this.kick(d, t, 1.1, !o.far); this.splinters(d, t + .01, o.shatter); return;
     }
@@ -600,13 +646,27 @@ export class Sound {
     const t = this.T(.05), lp = this.ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 700; lp.connect(this.at(null, null, this.fx, .9));
     const d = this.ctx.createGain(); d.gain.value = .5; d.connect(lp);
     switch (what) {
-      case "door": this.door("open", { d, in: .05 }); this.door("slam", { d, in: rnd(.9, 1.6), v: .5 }); return;
+      case "door": if (this.play("heardDoor", d, t)) return; this.door("open", { d, in: .05 }); this.door("slam", { d, in: rnd(.9, 1.6), v: .5 }); return;
+      case "dig": this.play("heardDig", d, t); return;   // crashing rock: a dwarf digging, somewhere
+      case "register": this.play("heardReg", d, t); return;
       case "crash": this.door("crash", { d, far: true, in: .05 }); return;
       case "bubbling": for (let q = t; q < t + 2.5; q += rnd(.3, .8)) { const b = rnd(400, 1000); this.burst(d, q, { n: "w", f: b, f1: b * 1.5, q: 12, a: .002, d: .04, g: .5 }); } return;   // water, somewhere: a few glugs
       case "drip": { const f = rnd(800, 1100); for (let i = 0; i < 4; i++) this.drop(rnd(-3, 3), -4, f, .9, t + i * rnd(1.6, 2.1)); return; }
       case "gurgle": this.gurgle(d, t, 1.2); return;
       case "pipes": if (!this.play("sink", d, t, { g: .6 })) this.pipes(t, .5, true); return;
     }
+  }
+
+  /* a boulder moves (pushed, or set rolling): a quick rumble where it starts */
+  boulder(o) {
+    if (!this.on) return;
+    this.play("boulder", this.at(o.x, o.z, this.fx, .4), this.T(o.in), { rate: rnd(.94, 1.06) * (o.dist > 1.5 ? .9 : 1) });
+  }
+  /* a dart or a dagger: fly = it sets off (on the fight bus, so it's heard in a fight); land = it comes down on the floor */
+  missile(what, o) {
+    if (!this.on) return;
+    if (what === "fly") this.play("missFly", this.at(o.x, o.z, this.fight, .2), this.T(o.in), { rate: rnd(.95, 1.08) });
+    else this.play("missLand", this.at(o.x, o.z, this.fx, .35), this.T(o.in), { rate: rnd(.92, 1.08) });
   }
 
   // ------------------------------------------------------------------ the stairs
@@ -623,7 +683,8 @@ export class Sound {
       this.hole(t + dur, 0, t + dur + 9, 1); return;
     }
     const n = o.n ?? 4, v = o.v ?? 2, total = n + v, dry = S === "dry";
-    const rec = !o.ladder && this.play("stairs", this.at(0, 0, this.feet, o.down ? .5 : .3), t, { rate: o.down ? 1 : 1.06 });
+    const sd = this.at(0, 0, this.feet, o.down ? .5 : .3);
+    const rec = !o.ladder && ((o.down && this.play("stairsDown", sd, t)) || this.play("stairs", sd, t, { rate: o.down ? 1 : 1.06 }));
     for (let i = 0; i < (rec ? 0 : total); i++) {
       const k = (i + 1) / total, at = i < n ? (i + .5) * TREAD : n * TREAD + (i - n + .5) * CLIMB;
       if (o.ladder) { const dd = this.at(0, 0, this.feet, .4); this.burst(dd, t + at, { f: 420, q: 4, d: .06, g: .05 * (1 - .4 * k) }); continue; }

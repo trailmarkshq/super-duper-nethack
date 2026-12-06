@@ -1,0 +1,40 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 0411e7868..c102d30da 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1356,6 +1356,35 @@ sdnethack_layout(unsigned char *buf)
+     return 1;
+ }
+ 
++/* the Oracle's own room on her level (patch 0035): its floor's corners, lx ly
++   hx hy, so the four fountains in it are Delphi's from the first sight of
++   them, not only once she has been seen. Like the layout, it is the level as
++   built; the 3D view only shows a fountain where the hero sees one. Reads only. */
++EMSCRIPTEN_KEEPALIVE int sdnethack_delphi(int *buf);
++
++int
++sdnethack_delphi(int *buf)
++{
++    int i, j;
++
++    if (!program_state.in_moveloop || !Is_oracle_level(&u.uz))
++        return 0;
++    /* the Delphi stands inside the statue hall, so it is one of its subrooms */
++    for (i = 0; i < svn.nroom; i++)
++        for (j = -1; j < svr.rooms[i].nsubrooms; j++) {
++            struct mkroom *r = j < 0 ? &svr.rooms[i] : svr.rooms[i].sbrooms[j];
++
++            if (r->orig_rtype == DELPHI) {
++                buf[0] = r->lx;
++                buf[1] = r->ly;
++                buf[2] = r->hx;
++                buf[3] = r->hy;
++                return 1;
++            }
++        }
++    return 0;
++}
++
+ /* the long worm's links, for joining its tail into one body (patch 0014) */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_worms(int *buf, int max);
+ 

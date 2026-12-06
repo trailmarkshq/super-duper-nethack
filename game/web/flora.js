@@ -13,6 +13,7 @@
 // olive and grey, and the lamp does the rest.
 
 import { COLNO } from "./winport.js";
+import { depthLook } from "./depth.js";
 
 import * as THREE from "./three.js";
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -26,10 +27,11 @@ const GRIM = [0, 0, .12, .3, .55, .8, 1];
 export function growthFor(dname, depth, testDepth) {
   if (testDepth > 0) { dname = "The Dungeons of Doom"; depth = testDepth; }
   if (!(depth > 0) || /Sokoban/i.test(dname || "")) return { life: 0, dead: 0, grim: 0 };
-  // plenty near the surface, thinning through 3 and 4, mostly dry stems by 5 and 6, gone by 9
-  const d = Math.max(1, Math.round(depth));
+  // plenty near the surface, thinning through 3 and 4, mostly dry stems by 5 and 6, gone by 9: read at the aged
+  // depth (depth.js), so the kept first two levels come before all of it. fresh: how green it still is there
+  const L = depthLook(dname, depth), d = L.aged;
   if (!/Dungeons of Doom/i.test(dname || "")) return { life: 0, dead: 0, grim: GRIM[d - 1] ?? 1 };   // the Mines and below: no plants, the grime still
-  return { life: LIFE[d - 1] ?? 0, dead: DEAD_AT[d - 1] ?? 0, grim: GRIM[d - 1] ?? 1, surface: d <= 2 };
+  return { life: LIFE[d - 1] ?? 0, dead: DEAD_AT[d - 1] ?? 0, grim: GRIM[d - 1] ?? 1, surface: d <= 2, fresh: L.care };
 }
 
 /* moss and stain on stone, for the floor and wall builders: [r, g, b] multipliers */
@@ -39,10 +41,24 @@ export function mossTint(g, amtLive, amtDead) {
 }
 
 // ------------------------------------------------------------ colours (sRGB, dull)
-const LIVE = {
+const LIVE0 = {
   fern: ["#4f5d3a", "#5a6741", "#46533a"], shrub: ["#3f4c35", "#4a573b", "#55623f"], grass: ["#69704a", "#5e6844", "#747a50"],
   ivy: ["#46553a", "#52603f"], stem: "#3d3a2a", petal: "#d6d1c1", heart: "#bfb488",
 };
+/* where somebody still keeps the place and daylight comes down the window wells (depth.js care), the same plants
+   are a little greener and fuller: still dull, never NetHack's green */
+const FRESH = {
+  fern: ["#516a37", "#5d7540", "#4a6137"], shrub: ["#425834", "#4d6439", "#58703d"], grass: ["#6b7a47", "#617343", "#77834d"],
+  ivy: ["#486139", "#546d3e"], stem: "#3f402a", petal: "#dcd8c8", heart: "#c4b98a",
+};
+const LIVE = {};
+const mixHex = (a, b, t) => "#" + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+let liveK = -1;
+function setFresh(k) {
+  k = Math.round(k * 4) / 4; if (k === liveK) return; liveK = k;
+  for (const key in LIVE0) LIVE[key] = Array.isArray(LIVE0[key]) ? LIVE0[key].map((h, i) => mixHex(h, FRESH[key][i], k)) : mixHex(LIVE0[key], FRESH[key], k);
+}
+setFresh(0);
 const DEAD = {
   fern: ["#6b5b42", "#5e503b", "#766446"], shrub: ["#4d4233", "#584b38"], grass: ["#857659", "#796b50"],
   root: ["#4a3e30", "#564836", "#403a31"], stem: "#463b2e",
@@ -250,6 +266,7 @@ const DIRS = [[0, -1], [-1, 0], [1, 0], [0, 1]];   // N W E S
 /* the plants for one chunk of the level, as one mesh */
 export function buildFloraChunk(world, c, group, cellRng, K) {
   const g = world.growth; if (!g || (g.life <= 0 && g.dead <= 0)) return;
+  setFresh(g.fresh || 0);
   const A = new Acc(), total = g.life + g.dead * .5, pAlive = g.life / Math.max(1e-6, g.life + g.dead);
   for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
     const k = world.kAt(x, y); if (k !== K.ROOM && k !== K.CORR) continue;
@@ -272,7 +289,10 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
       if (rnd() > p) continue;
       const dead = rnd() > pAlive, along = (rnd() - .5) * .8, inset = .1 + rnd() * .1;
       // the anchor: just off the foot of the wall, somewhere along it
-      const ax = x + .5 + (dx ? dx * (.5 - inset) : along), az = y + .5 + (dy ? dy * (.5 - inset) : along);
+      let ax = x + .5 + (dx ? dx * (.5 - inset) : along), az = y + .5 + (dy ? dy * (.5 - inset) : along);
+      if (world.wallIns?.() && world.isWallAt(x + dx, y + dy)) {   // (kept levels: the wall's face stands back, and the plant with it)
+        const ins = world.insetAt(x + dx, y + dy, dx ? (dx > 0 ? 0 : 1) : ax - x, dy ? (dy > 0 ? 0 : 1) : az - y); ax += ins[0]; az += ins[1];
+      }
       const away = Math.atan2(-dy, -dx);   // pointing into the square, away from the wall
       const roll = rnd(), lush = hab > .55, thin = hab < .3;
       if (thin) tuft(A, rnd, ax, az, away, .11 + hab * .2, dead);   // lit but dry: a little grass, small
@@ -298,7 +318,8 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
       const hab = world.habAt(x + .5 + dx * .7, y + .5 + dy * .7), n = hab < .45 ? 0 : Math.floor(rnd() * (g.life * 4 + g.dead * 2) * (dy ? 1 : .6) * (hab - .3) * 1.6);
       for (let q = 0; q < n; q++) {
         const u = .08 + rnd() * .84;
-        const fx = dx ? x + (dx > 0 ? 1 : 0) : x + u, fz = dy ? y + 1 : y + u;
+        const ins = world.insetAt ? world.insetAt(x, y, dx ? (dx > 0 ? 1 : 0) : u, dy ? 1 : u) : [0, 0];   // (kept levels: the face stands back)
+        const fx = (dx ? x + (dx > 0 ? 1 : 0) : x + u) + ins[0], fz = (dy ? y + 1 : y + u) + ins[1];
         const top = world.wallTop(fx - dx * .001, fz - dy * .001, false) - .03;
         const dead = rnd() > pAlive, len = top * (dead ? .35 + rnd() * .5 : .3 + rnd() * .55);
         strand(A, rnd, fx, top, fz, dx, dy, world.lean ?? .075, len, dead);
@@ -307,4 +328,5 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
   }
   const m = A.mesh(world.floraMat || (world.floraMat = floraMaterial(world)));
   if (m) group.add(m);
+  c.floraMesh = m || null;   // (world3d regrowFlora swaps it alone when something is put down or picked up)
 }

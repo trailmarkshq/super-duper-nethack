@@ -72,7 +72,8 @@ for ch in re.split(r"\n\s*MON\(", mons_src)[1:]:
     body = [f for f in BODY if re.search(r"\bM1_" + f + r"\b", flags)]
     clr = re.search(r",\s*(\w+),\s*\w+\)\s*$", ch.split("\n    MON(")[0].rstrip().rstrip(","))
     attacks = [ATK[a] for a in re.findall(r"ATTK\(\s*(AT_\w+)", ch) if ATK.get(a, 0) > 0]
-    MONS.append([names, monsym_ch.get(cls, "?"), SIZES[size.group(1)] if size else 0, " ".join(body), color_of(clr.group(1) if clr else "CLR_GRAY"), attacks])
+    speed = int(re.search(r"LVL\(\s*-?\d+,\s*(\d+)", ch).group(1))   # its movement rate: 12 is a man's (the view's step pace)
+    MONS.append([names, monsym_ch.get(cls, "?"), SIZES[size.group(1)] if size else 0, " ".join(body), color_of(clr.group(1) if clr else "CLR_GRAY"), attacks, speed])
 
 out = root / "web/symnames.js"
 out.write_text(

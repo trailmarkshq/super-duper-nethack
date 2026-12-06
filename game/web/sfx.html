@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generated sounds</title>
+<style>
+:root{--void:#060608;--bone:#d8d2c3;--dim:#8d877b;--faint:#58544c;--line:#24232a;--warm:#ffd08a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--void);color:var(--bone);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:28px 16px 80px}
+main{max-width:900px;margin:0 auto}
+h1{font-size:15px;font-weight:600;letter-spacing:.04em;margin:0 0 4px}
+h2{font-size:14px;font-weight:600;margin:0}
+p{color:var(--dim);margin:0 0 14px;max-width:70ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:18px;position:sticky;top:0;background:var(--void);z-index:2}
+label{color:var(--dim);display:flex;gap:8px;align-items:center}
+button,input[type=text]{font:inherit;color:var(--bone);background:transparent;border:1px solid var(--faint);padding:4px 10px}
+button{cursor:pointer}
+button:hover{border-color:var(--bone)}
+button.on{border-color:var(--warm);color:var(--warm)}
+section{border-bottom:1px solid var(--line);padding:16px 0}
+section.done h2::after{content:"  ✓";color:var(--warm)}
+.when{color:var(--dim);margin:2px 0 10px}
+.row{display:flex;gap:10px;align-items:center;padding:4px 0}
+.row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .nm small{color:var(--faint)}
+.row a{color:var(--faint);text-decoration:none}
+.row a:hover{color:var(--dim)}
+.row input[type=radio]{accent-color:var(--warm);width:16px;height:16px;margin:0}
+.row.all .nm{color:var(--warm)}
+.prompt{color:var(--faint);font-size:12px;margin:0 0 8px}
+.row.err .nm{color:var(--faint);text-decoration:line-through}
+.foot{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:10px}
+.foot input[type=text]{flex:1;min-width:200px}
+.foot output{color:var(--dim);min-width:5ch}
+#status{color:var(--dim)}
+@media (max-width:560px){.row{gap:6px}.row button{padding:4px 7px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Generated sounds (ElevenLabs on fal.ai): round 2</h1>
+  <p>Round 2 is the three sections at the top: the door as just a creak, the boulder as a quick rumble, and the air
+  as an even bed. Your round 1 picks are kept below. Every candidate plays at a
+  whisper over the room tone and lamp, placed where it would be in the game, through our engine. Press ▶ to hear one,
+  and tick the one you'd keep. "Silence" is a fair answer, and "Ours" is today's sound where there is one. Steps have
+  an extra row that walks through all the candidates in turn, as the game would. The level slider sets how loud
+  your pick plays; picks and notes save as you go.</p>
+  <div class="bar">
+    <button id="start">Start the room</button>
+    <label><input type="checkbox" id="lean"> Zoomed right in</label>
+    <span id="status"></span>
+    <button id="copy" style="margin-left:auto">Copy my picks</button>
+  </div>
+  <div id="slots"></div>
+</main>
+<script type="module">
+import { Sound } from "./sound.js";
+const $ = (s) => document.querySelector(s);
+const DIR = "sounds/gen/";
+const SLOTS = await (await fetch(DIR + "manifest.json", { cache: "no-store" })).json();
+const S = new Sound(); S.save = () => {}; S.mode = "film"; S.vol = .8;   // always on here; never touches the game's setting
+const rnd = (a, b) => a + Math.random() * (b - a);
+let picks = {}; try { picks = JSON.parse(localStorage.getItem("rehack-gen-picks") || "{}"); } catch (e) { /* none */ }
+// ------------------------------------------------------------ the room around the audition
+let started = false;
+function start() {
+  S.unlock(); if (!S.ctx) return;
+  if (!started) {
+    started = true; S.where = { dname: "The Dungeons of Doom", depth: 3 }; S.place(S.where, 1.5); S.space(.4);
+    if (S.bed?.P) S.bed.P = { ...S.bed.P, drip: 0 };   // no drips of its own while you judge drips
+    lean(); $("#start").textContent = "Room on"; $("#start").classList.add("on");
+    (function tick() { requestAnimationFrame(tick); const t = performance.now() / 1000; S.frame(1, .88 + .06 * Math.sin(t * 2.3) + .04 * Math.sin(t * 5.1)); })();
+  }
+}
+function lean() { if (S.ctx) S.view(.16, $("#lean").checked ? 1 : 0); }
+$("#start").onclick = start; $("#lean").onchange = lean;
+
+// ------------------------------------------------------------ the recordings
+const bufs = new Map();
+async function load(f) {
+  const c = { id: f, mp3: DIR + f };
+  if (bufs.has(c.id)) return bufs.get(c.id);
+  const p = (async () => {
+    const r = await fetch(c.mp3); if (!r.ok) throw new Error(r.status);
+    const b = await S.ctx.decodeAudioData(await r.arrayBuffer());
+    // trim the silence before the sound starts, and measure it
+    let pk = 0, e = 0; const chs = [...Array(b.numberOfChannels)].map((_, i) => b.getChannelData(i));
+    for (const d of chs) for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > pk) pk = v; e += v * v; }
+    let st = 0; outer: for (let i = 0; i < b.length; i++) for (const d of chs) if (Math.abs(d[i]) > pk * .03) { st = i; break outer; }
+    return { b, pk: pk || 1, rms: Math.sqrt(e / (b.length * chs.length)) || 1e-4, off: Math.max(0, st / b.sampleRate - .005) };
+  })();
+  bufs.set(c.id, p); p.catch(() => bufs.delete(c.id)); return p;
+}
+/* one play of a recording: placed (x, z as in the game), on a bus, peak-normalised to `pk` dBFS (+ the slider) */
+function shot(A, { x = 0, z = 0, bus = S.fx, wet = .3, pk = -24, t = 0, rate = 1, lp, busG = 1 }) {
+  const c = S.ctx, s = c.createBufferSource(); s.buffer = A.b; s.playbackRate.value = rate;
+  const g = c.createGain(); g.gain.value = Math.pow(10, pk / 20) / A.pk / busG;
+  let n = s.connect(g);
+  if (lp) { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = lp; n = n.connect(f); }
+  n.connect(S.at(x, z, bus, wet)); s.start(S.T(t), A.off);
+}
+let roomSrc = null;
+function stopRoom() { if (roomSrc) { const r = roomSrc; roomSrc = null; r.g.gain.setTargetAtTime(0, S.ctx.currentTime, .3); setTimeout(() => r.s.stop(), 1500); } S.bed?.out.gain.setTargetAtTime(.026, S.ctx.currentTime, .6); }
+function playRoom(A) {
+  stopRoom(); const c = S.ctx, s = c.createBufferSource(); s.buffer = A.b; s.loop = true;
+  const g = c.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(Math.pow(10, -40 / 20) / A.rms * lvl("room"), c.currentTime, .6);
+  s.connect(g).connect(S.amb); s.start(0, rnd(0, Math.max(0, A.b.duration - 10))); roomSrc = { s, g, A };
+  S.bed.out.gain.setTargetAtTime(0, c.currentTime, .4);
+}
+const lvl = (k) => Math.pow(10, (picks[k]?.db || 0) / 20);
+const dbOf = (k) => picks[k]?.db || 0;
+
+/* how each kind plays: as the game would (bus gains at the usual view: feet .9, fights .37, world .94) */
+const HOW = {
+  step:  (k, As) => { for (let i = 0; i < 8; i++) shot(As[i % As.length], { x: i % 2 ? .12 : -.12, z: .1, bus: S.feet, wet: .3, pk: -22 + dbOf(k), t: i * .3, rate: rnd(.95, 1.05), busG: .9 }); },
+  hit:   (k, As) => { [0, .75].forEach((t, i) => shot(As[i % As.length], { x: 1, z: 0, bus: S.fight, wet: .25, pk: -21 + dbOf(k), t, rate: rnd(.96, 1.04), busG: .37 })); },
+  push:  (k, As) => { [0, .5, 1.0].forEach((t, i) => shot(As[i % As.length], { x: .6, z: -1, wet: .4, pk: -22 + dbOf(k), t, rate: rnd(.95, 1.05), busG: .94 })); },
+  door:  (k, As) => shot(As[0], { x: 0, z: -2, wet: .35, pk: -23 + dbOf(k), busG: .94 }),
+  world: (k, As) => shot(As[0], { x: .6, z: -1, wet: .4, pk: -20 + dbOf(k), busG: .94 }),
+  near:  (k, As) => shot(As[0], { x: .1, z: .1, wet: .15, pk: -26 + dbOf(k), busG: .94 }),
+};
+/* today's sound, where there is one */
+const OURS = {
+  "step-stone": () => { for (let i = 0; i < 8; i++) S.step("stone", i * .3); },
+  "step-dirt": () => { for (let i = 0; i < 8; i++) S.step("dirt", i * .3); },
+  "hit-flesh": () => { for (const t of [0, .75]) S.hit({ in: t, x: 1, z: 0, kind: "slash", byHero: true, mat: "flesh" }); },
+  "door-open": () => S.door("open", { x: 0, z: -2 }),
+  pickup: () => S.act("pickup"),
+  room: () => stopRoom(),
+};
+
+// ------------------------------------------------------------ the page
+function save() {
+  try { localStorage.setItem("rehack-gen-picks", JSON.stringify(picks)); } catch (e) { /* no storage */ }
+  fetch("sfx-picks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report(), null, 1) }).then((r) => { $("#status").textContent = r.ok ? "picks saved" : ""; }, () => {});
+}
+function report() { return SLOTS.map((s) => { const p = picks[s.k] || {}; return { slot: s.k, name: s.name, pick: p.id ?? null, db: p.db || 0, note: p.note || "" }; }); }
+$("#copy").onclick = async () => {
+  const txt = report().map((r) => `${r.name}: ${r.pick || "—"}${r.db ? `, ${r.db > 0 ? "+" : ""}${r.db} dB` : ""}${r.note ? ` — ${r.note}` : ""}`).join("\n");
+  try { await navigator.clipboard.writeText(txt); $("#status").textContent = "copied"; } catch (e) { $("#status").textContent = "couldn't copy"; }
+};
+
+const host = $("#slots");
+for (const s of SLOTS) {
+  const sec = document.createElement("section"), p = picks[s.k] || (picks[s.k] = {});
+  sec.innerHTML = `<h2>${s.name}</h2><div class="when">${s.when}</div><div class="prompt">Prompt: “${s.prompt.replace(/</g, "&lt;")}”</div><div class="list"></div>
+    <div class="foot"><label>Level <input type="range" min="-18" max="12" step="1" value="${p.db || 0}"></label><output>${(p.db || 0) > 0 ? "+" : ""}${p.db || 0} dB</output>
+    <input type="text" placeholder="a note (optional)" value="${(p.note || "").replace(/"/g, "&quot;")}"></div>`;
+  const list = sec.querySelector(".list"), mark = () => sec.classList.toggle("done", p.id != null);
+  const row = (id, label, sub, play, cls) => {
+    const r = document.createElement("div"); r.className = "row" + (cls ? " " + cls : "");
+    r.innerHTML = `${id ? `<input type="radio" name="${s.k}" ${p.id === id ? "checked" : ""} aria-label="pick ${label}">` : `<span style="width:16px"></span>`}<button>▶</button><span class="nm">${label} <small>${sub}</small></span>`;
+    const btn = r.querySelector("button");
+    btn.onclick = async () => {
+      start(); if (!play) return; btn.textContent = "…";
+      try { await play(); btn.textContent = "▶"; } catch (e) { console.warn(e); btn.textContent = "✕"; r.classList.add("err"); }
+    };
+    if (id) r.querySelector("input").onchange = () => { p.id = id; mark(); save(); };
+    list.append(r);
+  };
+  if (OURS[s.k]) row("ours", "Ours", s.k === "room" ? "today's room" : "today's sound", async () => OURS[s.k]());
+  row("silence", "Silence", "no sound for this", null);
+  if ((s.play === "step" || s.play === "push") && s.c.length > 1) row(null, "All of them, in turn", s.play === "push" ? "three pushes, one candidate each" : "the walk as the game would play it, one candidate per step", async () => HOW.step(s.k, await Promise.all(s.c.map(load))), "all");
+  s.c.forEach((f, i) => row(f, `Candidate ${i + 1}`, f, async () => { const A = await load(f); s.play === "room" ? playRoom(A) : HOW[s.play](s.k, [A]); }));
+  const sl = sec.querySelector("input[type=range]"), out = sec.querySelector("output");
+  sl.oninput = () => { p.db = +sl.value; out.textContent = (p.db > 0 ? "+" : "") + p.db + " dB"; if (s.k === "room" && roomSrc) roomSrc.g.gain.setTargetAtTime(Math.pow(10, -40 / 20) / roomSrc.A.rms * lvl("room"), S.ctx.currentTime, .1); };
+  sl.onchange = save;
+  sec.querySelector("input[type=text]").onchange = (e) => { p.note = e.target.value; save(); };
+  mark(); host.append(sec);
+}
+</script>
+</body>
+</html>

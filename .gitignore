@@ -8,6 +8,11 @@ game/web/sounds/
 game/web/cc0.html
 game/web/cc0-candidates.json
 game/cc0-picks.json
+game/sfx-picks.json
+# the sound census counts (web/census.js), written by serve.sh
+game/census.json
+# API keys (fal.ai), never committed
+game/.fal.env
 # third-party files copied from node_modules (scripts/vendor.mjs)
 game/web/vendor/
 game/dist/

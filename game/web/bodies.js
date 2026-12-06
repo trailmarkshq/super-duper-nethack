@@ -16,11 +16,14 @@ import { buildHero, fedora } from "./gear.js";
 import { dweller } from "./dwellers.js";
 import { shopIdle } from "./shopkeep.js";
 import { beast, riderArm } from "./beasts.js";
-import { groundShade, withDetail } from "./forms.js";
-/* which bodies to build, flipped by lineup.html to compare: humanoids "dark" (dwellers.js) or the earlier
-   "current" (humanoid() below); four legs "beast" (beasts.js) or the earlier "old" (quad() below); and the
+import { withDetail } from "./forms.js";
+import { paintSkin, coatOf } from "./skin.js";
+import { serpentBody, serpentIdle, crocBody, crocIdle } from "./scaly.js";
+import { dragonBody, dragonIdle } from "./dragons.js";
+/* which bodies to build, flipped by lineup.html to compare: humanoids "dread" or "dark" (dwellers.js) or the
+   earlier "current" (humanoid() below); four legs "beast" (beasts.js) or the earlier "old" (quad() below); and the
    ground shade painted under every monster (forms.js) */
-export const BODY = { style: "dark", quad: "beast", shade: true };
+export const BODY = { style: "dread", quad: "beast", dragon: "new", shade: true, skin: true };   // dragon: "old" brings back the first one (before 2026-12-06), for comparison   // skin: creases, coats, finishes, thin parts (skin.js); off, the ground shade alone
 import * as THREE from "./three.js";
 import { eyeMaterial, clothMaterial } from "./finish.js";
 const UP = new THREE.Vector3(0, 1, 0);
@@ -47,6 +50,10 @@ function makeKit(ctx, type, eyeCol, o) {
     clear: (color, op, mo) => { const m = dissolve(new THREE.MeshStandardMaterial(Object.assign({ color: col(color), roughness: .25, transparent: true, opacity: op, depthWrite: false, flatShading: false }, mo || {})), "uni", uSelf); bodyMats.push(m); m.userData.clear = true; return m; },
     /* something that gives its own light: it belongs with the eyes, which show in the dark too */
     glow: (color, kk, op) => { const m = dissolve(new THREE.MeshBasicMaterial({ color: col(color).multiplyScalar(kk || 1), transparent: op !== undefined, opacity: op ?? 1, depthWrite: op === undefined }), "uni", eyeSelf); m.userData.base = m.color.clone(); parts.eyeMats.push(m); return m; },
+    /* light the body itself gives (a vortex's fire, a sphere, a halo): unlit like the eyes, but it comes and goes
+       with the body. Not with the eyes: what infravision or the dark shows of a creature is its eyes (2026-12-02: a
+       fire vortex sensed in the dark showed its whole whirl hanging there before it came into sight) */
+    lum: (color, kk, op) => { const m = dissolve(new THREE.MeshBasicMaterial({ color: col(color).multiplyScalar(kk || 1), transparent: op !== undefined, opacity: op ?? 1, depthWrite: op === undefined }), "uni", uSelf); m.userData.base = m.color.clone(); return m; },
     part: (geo, m, x, y, z, parent) => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = !m.userData.clear; me.receiveShadow = true; (parent || inner).add(me); return me; },
     grp: (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x || 0, y || 0, z || 0); (parent || inner).add(g); return g; },
     /* a tapered rod from a to b, both in the parent's space */
@@ -239,7 +246,7 @@ function head(k, parent, o, hr, skin) {
     case "fedora": fedora(k, hd, hr, o.hatCol); break;
     case "tophat": { const hm = mat(o.hatCol || "#20321e"); part(Cy(hr * 1.25, hr * 1.25, hr * .1, 10), hm, 0, hr * .75, 0, hd); part(Cy(hr * .7, hr * .75, hr * 1.2, 8), hm, 0, hr * 1.4, 0, hd); break; }
     case "crown": { const cm = mat("#8f7a3c", { metalness: .75, roughness: .3 }); part(new THREE.CylinderGeometry(hr * .78, hr * .7, hr * .45, 7, 1, true), cm, 0, hr * .85, 0, hd); for (let q = 0; q < 7; q++) { const a = q / 7 * PI * 2; part(Co(hr * .12, hr * .38, 3), cm, Math.sin(a) * hr * .74, hr * 1.25, Math.cos(a) * hr * .74, hd); } break; }
-    case "halo": part(k.To(hr * .85, hr * .06, 4, 16), k.glow("#efe3b0", .9), 0, hr * 1.5, -hr * .1, hd).rotation.x = PI / 2 - .2; break;
+    case "halo": part(k.To(hr * .85, hr * .06, 4, 16), k.lum("#efe3b0", .9), 0, hr * 1.5, -hr * .1, hd).rotation.x = PI / 2 - .2; break;
   }
   // eyes
   const er = hr * (o.eyeK || .16), ek = o.eyeGlow || 1.6;
@@ -282,10 +289,12 @@ function wings(k, parent, x, y, z, span, m, feather, style) {
       const pos = [];
       for (let i = 0; i < rim.length - 1; i++) pos.push(...wrist, ...(sd > 0 ? rim[i] : rim[i + 1]), ...(sd > 0 ? rim[i + 1] : rim[i]));
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+      g.userData.thin = 1;   // a membrane: the lamp comes through it (skin.js)
       k.part(g, m, 0, 0, 0, hold);
     }
     // (rotation.y = sd * a swings the wing's span toward the tail; the roll is applied first, about the shoulder)
     if (style === "folded") hold.rotation.set(0, sd * 1.35, -sd * .3);
+    else if (style === "mantle") hold.rotation.set(-.1, sd * 1.12, sd * .3);   // a dragon's, half raised: the wrist up over the shoulder, the skin down the flank
     else if (style === "raised") hold.rotation.set(0, sd * .35, sd * .8);
     w.rotation.y = -sd * .5; w.rotation.z = sd * .35;
     out.push(w);
@@ -474,29 +483,8 @@ function crawler(k, o) {
 }
 
 /* a body that is mostly length: snakes, worms, eels, nagas, the long worm's tail */
-function serpent(k, o) {
-  const { part, Sp, Co, B, mat, grp, inner, parts } = k;
-  const s = mat(k.tone(o.skin || "#2f2d24"), o.skinOpt), n = o.segs || 6, r0 = o.r || .06;
-  parts.segs = [];
-  const rise = o.rise || 0;   // nagas and cobras hold their front up
-  for (let q = 0; q < n; q++) {
-    const r = r0 * (1 - q * (o.taper ?? .1) / (n / 6)), up = Math.max(0, rise - q) ;
-    const m = part(Sp(r, 7, 5), s, 0, r * .75 + up * r0 * 1.4, .2 - q * r0 * 1.5 + up * r0 * .5); m.scale.set(1, .72, 1.4); parts.segs.push(m);
-  }
-  if (o.mouth) { part(k.To(r0 * .65, r0 * .18, 4, 10), mat("#1c1512"), 0, r0 * .8, .2 + r0 * 1.15).rotation.y = 0; }
-  if (o.hood) { const h = part(Sp(r0 * 1.6, 7, 4), s, 0, r0 * .8 + rise * r0 * 1.4 + r0 * .4, .2 - r0 * .2); h.scale.set(1.3, 1.1, .3); }
-  const hy = r0 * .9 + rise * r0 * 1.4;
-  if (o.face) { // a naga's: a head that is almost a person's
-    const hd = parts.head = grp(inner, 0, hy + r0 * 1.3, .2 + r0 * .4);
-    part(Sp(r0 * 1.1, 7, 5), s, 0, 0, 0, hd).scale.set(.9, 1.1, 1);
-    if (o.hair) part(Co(r0 * 1.1, r0 * 2.6, 6), mat(o.hair), 0, -r0 * .5, -r0 * .5, hd).rotation.x = .2;
-    k.eyesOn(hd, k.ec, r0 * .4, r0 * .2, r0 * .95, r0 * .16, 1.7);
-  } else if (o.noEyes) k.mote(inner, 0, r0 * .9, .2 + r0 * .9);
-  else k.eyesOn(inner, k.ec, r0 * .5, hy + r0 * .35, .2 + r0 * .8, r0 * .2, 1.4);
-  if (o.wings) parts.wings = wings(k, inner, r0, hy + r0, .2 - r0 * 2, .22, mat(k.tone("#2a2a22"), { side: THREE.DoubleSide }), true);
-  if (o.fly) { inner.position.y = .3; parts.fall = "drop"; }
-  parts.kind = "serpent"; parts.wave = o.wave ?? 1;
-}
+/* snakes, eels, worms, nagas, the couatl: one bending body each (scaly.js) */
+function serpent(k, o) { serpentBody(k, o, { wings }); }
 
 /* the long worm's head: blunt, eyeless, the mouth a dark slit under the front. Its body is drawn apart from it,
    one length laid through the squares of its tail to a blunt front (World3D.updateWorms); this is only the mouth */
@@ -621,11 +609,11 @@ function orb(k, o) {
     for (let q = 0; q < 10; q++) { const a = q * 2.4, b = (q / 10) * PI; part(Sp(.02, 4, 3), m, Math.sin(b) * Math.cos(a) * r * 1.25, Math.cos(b) * r * 1.25, Math.sin(b) * Math.sin(a) * r * 1.25, core); }
     k.mote(core, 0, 0, r * 1.15);
   } else if (o.kind === "light") {
-    part(Sp(r * 1.25, 10, 8), k.glow(k.ec, o.dark ? .25 : 1.15, .35), 0, 0, 0, core);
-    part(Sp(r * .7, 8, 6), k.glow(k.ec, o.dark ? .4 : 1.9), 0, 0, 0, core);
+    part(Sp(r * 1.25, 10, 8), k.lum(k.ec, o.dark ? .25 : 1.15, .35), 0, 0, 0, core);
+    part(Sp(r * .7, 8, 6), k.lum(k.ec, o.dark ? .4 : 1.9), 0, 0, 0, core);
   } else { // elemental spheres: a skin over a glowing heart
     part(Sp(r, 10, 8), k.clear("#3a3a40", .45), 0, 0, 0, core);
-    part(Sp(r * .62, 8, 6), k.glow(k.ec, 1.4), 0, 0, 0, core);
+    part(Sp(r * .62, 8, 6), k.lum(k.ec, 1.4), 0, 0, 0, core);
     k.eyesOn(core, k.ec, r * .35, r * .25, r * .9, r * .1, 2);
   }
   parts.kind = "orb"; parts.fall = "drop"; parts.big = o.kind === "light";
@@ -641,7 +629,7 @@ function vortex(k, o) {
     const rnd = mulberry(11);
     for (let q = 0; q < 7; q++) { const g = grp(inner, (rnd() - .5) * .35, .15 + rnd() * .3, (rnd() - .5) * .35); part(Sp(.12 + rnd() * .08, 7, 5), fm, 0, 0, 0, g); parts.rings.push(g); }
   } else if (o.kind === "flame") {
-    const fm = k.glow(k.ec, 1.3, .8), cm = k.glow("#f5d9a0", 1.1, .9);
+    const fm = k.lum(k.ec, 1.3, .8), cm = k.lum("#f5d9a0", 1.1, .9);
     for (let q = 0; q < 6; q++) { const a = q / 6 * PI * 2; const g = grp(inner, Math.sin(a) * .12, 0, Math.cos(a) * .12); part(Co(.08, H * (.5 + (q % 3) * .15), 5), fm, 0, H * .3, 0, g); parts.rings.push(g); }
     part(Co(.1, H * .6, 6), cm, 0, H * .28, 0);
   } else if (o.kind === "water") {
@@ -649,10 +637,10 @@ function vortex(k, o) {
     for (let q = 0; q < 4; q++) { const g = grp(inner, 0, H * (.12 + q * .2), 0); part(Sp(.24 - q * .03, 9, 6), wm, 0, 0, 0, g).scale.y = .7; parts.rings.push(g); }
   } else {
     const glowing = o.kind === "fire" || o.kind === "energy";
-    const rm = glowing ? k.glow(k.ec, o.kind === "energy" ? 1.3 : 1.1, .55) : k.clear(k.tone(o.col || "#6e6658", .35), .4, { roughness: 1, side: THREE.DoubleSide });
+    const rm = glowing ? k.lum(k.ec, o.kind === "energy" ? 1.3 : 1.1, .55) : k.clear(k.tone(o.col || "#6e6658", .35), .4, { roughness: 1, side: THREE.DoubleSide });
     for (let q = 0; q < 5; q++) { const g = grp(inner, 0, .08 + q * H * .17, 0); const r = .08 + q * .055; part(k.To(r, .025 + q * .006, 4, 14), rm, 0, 0, 0, g).rotation.x = PI / 2; parts.rings.push(g); }
   }
-  if (o.kind !== "flame") k.mote(inner, 0, H * .4, 0);
+  k.mote(inner, 0, H * .4, 0);   // (all a whirl shows in the dark: its warmth)
   parts.kind = "vortex"; parts.fall = "drop"; parts.spin = o.spin || 1;
 }
 
@@ -698,19 +686,32 @@ function odd(k, o) {
 
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
-/* a centaur: a horse's body with a person rising out of its chest */
+/* a centaur: a horse's body with a person rising out of its chest. The person is one of the creatures of the dark
+   from the waist up (dwellers.js, o.waist): the big head with its deep eyes, broad shoulders, long arms. It was a
+   peg of a torso with a small old-style head on it, lost against the horse (2026-12-02). Plains centaurs wear their
+   hair long, forest centaurs a hood of leaves and bark, mountain centaurs are bearded and shaggy */
 function centaur(k, o) {
   const p = k.parts;
   if (BODY.quad === "old") {
     quad(k, Object.assign({ len: 1.25, leg: .38, girth: 1.25, neck: 0, headK: .01, snout: 0, ears: "none", tail: "long", hooves: true }, o));
     p.head.visible = false; p.eyes.splice(0, 2);
   } else beast(k, Object.assign({ form: "horse", len: 1.2, leg: .38, girth: 1.2, rider: true, tail: "long", mane: true, maneCol: "#1a1410", hooves: true }, o));
-  const up = k.grp(k.inner, 0, p.y + .06, (p.front || .22) * .85);
-  const skin = k.mat(k.tone("#4a3e32"));
-  k.part(k.Cy(.085, .07, .26, 7), skin, 0, .13, 0, up).scale.z = .75;
-  const hd = head(k, up, Object.assign({ hair: "#2a221b" }, o.human || {}), .07, skin); hd.position.y = .33;
-  p.arms = [-1, 1].map((sd) => riderArm(k, up, sd, skin));
-  p.torso = up; p.head = hd; p.kind = "quad";
+  if (BODY.style === "current") {
+    const up = k.grp(k.inner, 0, p.y + .06, (p.front || .22) * .85);
+    const skin = k.mat(k.tone("#4a3e32"));
+    k.part(k.Cy(.085, .07, .26, 7), skin, 0, .13, 0, up).scale.z = .75;
+    const hd = head(k, up, Object.assign({ hair: "#2a221b" }, o.human || {}), .07, skin); hd.position.y = .33;
+    p.arms = [-1, 1].map((sd) => riderArm(k, up, sd, skin));
+    p.torso = up; p.head = hd; p.kind = "quad";
+    return;
+  }
+  const up = k.grp(k.inner, 0, p.y + .1, (p.front || .22) * .78);
+  up.rotation.x = .08;   // leaning a little forward, over the forelegs
+  const sub = { eyes: p.eyes, eyeMats: p.eyeMats };
+  const who = { plains: { hair: "#2a2018", hairLong: true }, forest: { hair: "#16180f", hairLong: true, ears: "pointy", skin: "#4e4434" }, mountain: { hair: "#4a4640", beard: "#4a4640", hairTint: .15, beardTint: .15, bulk: 1.15 } }[o.kind] || { hair: "#2a2018", hairLong: true };
+  dweller(Object.assign({}, k, { inner: up, parts: sub }), Object.assign({ h: .74, waist: true, bulk: 1.1, chest: 1.1, arms: .42, headK: .74, skin: "#5c4a3a", skinOpt: { roughness: .7 }, mood: "glare", bareArms: true }, who, o.human || {}), { wings, form: BODY.style });
+  p.torso = sub.torso; p.head = sub.head; p.heads = sub.heads; p.tilt = sub.tilt; p.arms = sub.arms;
+  p.kind = "quad";
 }
 
 // ------------------------------------------------------------------ build
@@ -720,7 +721,9 @@ export function mkFigure(ctx, type, eyeCol, o) {
   const fig = makeKit(ctx, type, eyeCol, o), k = fig.k;
   withDetail(o.detail || 1, () => build(k, type, o));
   if (o.lift) k.inner.position.y += o.lift;
-  if (type !== "player" && BODY.shade) groundShade(fig.group, fig.bodyMats, o.shadeK);
+  /* the skin (skin.js): ground shade, creases, the coat's markings, its finish, thin parts. Kept by species, so a
+     body seen before (every one, after the title's warm-up) is painted from what was worked out then */
+  if (type !== "player" && BODY.shade) paintSkin(ctx, fig, BODY.skin ? o : Object.assign({ plain: true }, o), type + JSON.stringify(o) + (o.coat ? JSON.stringify(o.coat) : "") + "|" + (o.detail || 1) + BODY.style + BODY.quad + BODY.dragon + BODY.skin);
   return { group: fig.group, inner: fig.inner, uSelf: fig.uSelf, eyeSelf: fig.eyeSelf, bodyMats: fig.bodyMats, parts: fig.parts };
 }
 function build(k, type, o) {
@@ -728,20 +731,21 @@ function build(k, type, o) {
   else if (type === "kitten" || type === "snake" || (type === "jackal" && BODY.quad === "old")) legacy(k, type);
   else if (type === "jackal") beast(k, JACKAL);
   else if (!classic(k, type, o)) switch (type) {
-    case "humanoid": if (BODY.style === "dark") dweller(k, o, { wings }); else humanoid(k, o); break;
+    case "humanoid": if (BODY.style === "current") humanoid(k, o); else dweller(k, o, { wings, form: BODY.style }); break;
     case "quad": if (BODY.quad === "old") quad(k, o); else beast(k, o); break;
     case "bird": bird(k, o); break;
     case "crawler": crawler(k, o); break;
     case "serpent": serpent(k, o); break;
     case "wormhead": wormHead(k, o); break;
     case "swimmer": swimmer(k, o); break;
-    case "dragon": dragon(k, o); break;
+    case "dragon": if (BODY.dragon === "old") dragon(k, o); else dragonBody(k, o, { wings }); break;
     case "fungus": fungus(k, o); break;
     case "blob": blob(k, o); break;
     case "orb": orb(k, o); break;
     case "vortex": vortex(k, o); break;
     case "odd": odd(k, o); break;
     case "centaur": centaur(k, o); break;
+    case "croc": crocBody(k, o); break;
     default: classic(k, "biped");
   }
 }
@@ -828,7 +832,7 @@ export function idleBody(e, tt, t) {
       if (p.legs) p.legs.forEach((l, q) => {
         const kn = l.userData.knee, kb = p.kb || 0, dragged = drag && q === 0;
         const s = mv ? Math.sin(ph0 + q * PI) : 0, c = mv ? Math.cos(ph0 + q * PI) : 1, lift = mv && !dragged ? Math.max(0, -c) : 0;
-        const hip = -kb + s * (dragged ? .14 : sh ? .35 : .5);
+        const hip = -kb + s * (dragged ? .14 : sh ? .35 : .5) * (p.strideK ?? 1);   // long legs swing less for the same step
         l.rotation.x = hip;
         if (kn) { const knee = 2 * kb + lift * (sh ? .7 : 1.05); kn.rotation.x = knee; const ft = kn.userData.foot; if (ft) ft.rotation.x = -(hip + knee) + .3 * lift + (dragged ? .3 : 0); }
       });
@@ -850,7 +854,7 @@ export function idleBody(e, tt, t) {
       /* the weight of a step: the hips dip as the feet spread (twice a stride, so the planted foot stays on
          the floor), the body shifts over the foot it stands on, and the shoulders turn against the hips.
          Per species: a hobbit bounces, a dwarf rolls side to side, a gnome toddles (bobK, swayK) */
-      const hipA = drag ? .14 : sh ? .35 : .5;
+      const hipA = (drag ? .14 : sh ? .35 : .5) * (p.strideK ?? 1);
       if (p.legs && !p.float) { const u = I.userData; u.y0 ??= I.position.y; I.position.y = u.y0 - (p.legs[0].position.y || 0) * (1 - Math.cos(hipA * sw)) * (p.bobK ?? 1) * (lope ? 1.4 : 1); }
       if (p.torso) { const u = p.torso.userData; u.ry0 ??= p.torso.rotation.y; p.torso.rotation.y = u.ry0 + (hulk ? sw * .12 : sh || drag ? 0 : -sw * .08); }   // a hulk's shoulders roll with the step instead
       if (lope && p.torso && mv) p.torso.rotation.x += .07 * Math.abs(Math.sin(ph0));   // and it leans into each stride
@@ -864,7 +868,8 @@ export function idleBody(e, tt, t) {
       else if (p.float) { I.position.y = wave(tt, 1.4, ph) * .04; if (p.hem) p.hem.rotation.y = wave(tt, 2, ph) * .2; }
       else I.rotation.z = wave(tt, .8, ph) * .02 + sw * (hulk ? .06 : .035) * (p.swayK ?? 1);
       // the heads watch: e.lookY is where the hero is, against the body (world3d); idle, they wander
-      if (p.heads) for (const h of p.heads) { h.rotation.y = (e.lookY || 0) + wave(tt, .37, ph + h.position.x * 9) * .35 * (1 - .85 * (e.lookK || 0)); h.rotation.x = (e.lookX || 0) - .04 * bw; }
+      if (p.heads) for (const h of p.heads) { h.rotation.y = (e.lookY || 0) + wave(tt, .37, ph + h.position.x * 9) * .35 * (1 - .85 * (e.lookK || 0)); h.rotation.x = (e.lookX || 0) - .04 * bw;
+        if (p.tilt) { const u = h.userData; u.tk = (u.tk || 0) + ((e.lookK || 0) - (u.tk || 0)) * Math.min(1, dt * 1.2); h.rotation.z = (u.rz0 || 0) + p.tilt * u.tk; } }   // the head cocks, slowly, while it watches you
       if (p.cloak) { p.cloak.rotation.x = .1 * (e.dragF || 0) - .02 * bw; p.cloak.rotation.z = -.08 * (e.dragS || 0); }
       if (p.wings) { const f = wave(tt, 1.4, ph) * .12 + (mv ? wave(t, 9, ph) * .25 : 0); p.wings[0].rotation.z = -.35 + f; p.wings[1].rotation.z = .35 - f; }
       if (p.tail) { p.tail.rotation.y = wave(tt, 1.6, ph) * .4 - .5 * (e.dragS || 0); p.tail.rotation.x = .25 * (e.dragF || 0); }
@@ -887,7 +892,8 @@ export function idleBody(e, tt, t) {
       if (p.head) { p.head.rotation.x = (p.head.userData.rx || 0) + wave(tt, .8, ph) * .15 * (1 - .7 * (e.lookK || 0)); p.head.rotation.y = e.lookY || 0; }
       if (p.tail) { p.tail.rotation.y = wave(tt, 2.1 * (p.tailWag > 1 ? 1.6 : 1), ph) * .35 * (p.tailWag ?? 1) - .5 * (e.dragS || 0); p.tail.rotation.x = .3 * (e.dragF || 0); }
       if (p.trunk) p.trunk.rotation.x = wave(tt, .9, ph) * .3;
-      if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = wave(tt, 1.1, ph + q * 2) * .15; });
+      if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = (a.userData.rx || 0) + wave(tt, 1.1, ph + q * 2) * .15; });   // (a centaur's)
+      if (p.tilt && p.head) { const u = p.head.userData; u.tk = (u.tk || 0) + ((e.lookK || 0) - (u.tk || 0)) * .02; p.head.rotation.z = (u.rz0 || 0) + p.tilt * u.tk; }   // its head cocks while it watches you, as the dread folk's do
       if (p["ant-1"]) { p["ant-1"].rotation.x = wave(tt, 3, ph) * .3; p.ant1.rotation.x = wave(tt, 3.4, ph) * .3; }
       return;
     }
@@ -905,7 +911,9 @@ export function idleBody(e, tt, t) {
       if (p.gaster) p.gaster.scale.y = .85 + .04 * wave(tt, 3, ph);
       return;
     }
+    case "croc": crocIdle(e, tt, t); return;
     case "serpent": {
+      if (p.spine) { serpentIdle(e, tt, t); return; }
       const w = p.wave ?? 1;
       if (p.segs) p.segs.forEach((s, q) => { s.position.x = Math.sin(tt * 2 + ph - q * .8) * .05 * w * q / 3; });
       if (p.head) p.head.rotation.y = wave(tt, .7, ph) * .3 * (1 - .7 * (e.lookK || 0)) + (e.lookY || 0);
@@ -919,6 +927,7 @@ export function idleBody(e, tt, t) {
       return;
     }
     case "dragon": {
+      if (p.spine) { dragonIdle(e, tt, t); return; }
       if (p.neck) p.neck.rotation.x = wave(tt, .5, ph) * .08;
       if (p.head) p.head.rotation.y = wave(tt, .4, ph) * .3 * (1 - .7 * (e.lookK || 0)) + (e.lookY || 0);
       if (p.tail) p.tail.rotation.y = wave(tt, .9, ph) * .3;
@@ -964,6 +973,8 @@ export function planOf(mnum, ch) {
      else's. Not enumerable: it isn't part of what the species looks like (its chisel seed, the shader warm-up key) */
   if (p.o && p.scale > 1.1) Object.defineProperty(p.o, "detail", { value: Math.min(1.9, p.scale * (p.o.bulk > 1.2 ? 1.1 : 1)), enumerable: false, configurable: true });
   if (p.lift) p.o.lift = p.lift;
+  // its coat and what its skin is made of (skin.js); not enumerable, like detail
+  if (p.o) Object.defineProperty(p.o, "coat", { value: coatOf(name, c, p.type, p.o), enumerable: false, configurable: true });
   return p;
 }
 
@@ -1020,11 +1031,11 @@ function speciesPlan(n, c, size, flags) {
       return { type: "kitten", o: {}, native: 1, scale: n === "kitten" ? 1 : big ? 1.7 : 1.2 };
     }
     case "g":
-      if (n === "gremlin") return H({ h: .55, hunch: .3, ears: "big", headK: 1.5, skin: "#2e3328", skinOpt: { roughness: .45 }, claws: true, pose: "claw" }, 1, { scale: .8 });   // wet: it came out of the water
+      if (n === "gremlin") return H({ h: .55, hunch: .3, ears: "big", headK: 1.5, skin: "#2e3328", skinOpt: { roughness: .45 }, claws: true, pose: "claw", grin: true }, 1, { scale: .8 });   // wet: it came out of the water
       return H({ h: .8, hunch: .55, legs: .55, horns: "small", skin: "#55524b", skinOpt: { roughness: 1 }, claws: true, pose: "crouch", wings: /winged/.test(n) ? "bat" : null, wingCol: "#4a4741" });
     case "h":
-      if (n === "hobbit") return H({ h: .66, bulk: .95, legs: .38, feet: 1.6, head: "round", hair: "#3a2c1e", bob: 1.9, sway: .8 }, 1, { scale: .85 });
-      if (/dwarf/.test(n)) return H({ h: .62, bulk: 1.35, legs: .34, beard: n === "dwarf king" ? "#5a4a38" : true, hat: n === "dwarf king" ? "crown" : "cap", headK: 1.15, bob: .6, sway: 2 }, 1, { scale: .9 });
+      if (n === "hobbit") return H({ h: .66, bulk: .95, legs: .38, feet: 1.6, head: "round", hair: "#3a2c1e", bob: 1.9, sway: .8, mood: "wide", stout: true }, 1, { scale: .85 });
+      if (/dwarf/.test(n)) return H({ h: .62, bulk: 1.35, legs: .34, beard: n === "dwarf king" ? "#5a4a38" : true, hat: n === "dwarf king" ? "crown" : "cap", headK: 1.15, bob: .6, sway: 2, stout: true }, 1, { scale: .9 });
       if (n === "bugbear") return H({ h: .85, bulk: 1.3, hunch: .25, ears: "round", skin: "#3d3122", belly: true, claws: true, pose: "hulk" }, 3, { scale: 1.05 });
       return H({ h: .85, bulk: .9, robe: true, cloth: "#2b2232", head: "tentacles", skin: "#4a3e4c", headK: 1.1 }, 2, { scale: n === "master mind flayer" ? 1.1 : 1 });
     case "i":
@@ -1032,17 +1043,17 @@ function speciesPlan(n, c, size, flags) {
       if (n === "imp" || n === "quasit") return H({ h: .5, hunch: .2, horns: "small", tail: true, ears: "pointy", skin: "#3e2a26", wings: n === "quasit" ? "bat" : null }, 0, { scale: .75 });
       if (n === "tengu") return H({ h: .7, head: "beak", skin: "#3b2e28", cloth: "#2a2020", wings: "feather", wingK: .3 }, 1, { scale: .85 });
       if (n === "lemure") return H({ h: .7, hunch: .5, legs: .2, bulk: 1.3, skin: "#4a3a30", skinOpt: { flatShading: false, roughness: .4 }, head: "flat" }, 2);
-      return H({ h: .55, hunch: .45, claws: true, skin: "#3a2e2a", pose: "claw" }, 1, { scale: .7 });   // manes
+      return H({ h: .55, hunch: .45, claws: true, skin: "#3a2e2a", pose: "claw", grin: true }, 1, { scale: .7 });   // manes
     case "j": return { type: "blob", o: { kind: "blob", clear: .5, quiver: .6 }, native: 2, scale: 1.05 };
     case "k": return H({ h: .6, hunch: .3, head: "snout", ears: "pointy", tail: true, skin: "#3a3226", hat: n === "kobold lord" ? "cap" : n === "kobold shaman" ? "hood" : null }, 1, { scale: n === "large kobold" ? .9 : .82 });
-    case "l": return H({ h: .45, bulk: .9, hat: "tophat", beard: "#5a3a22", skin: "#3a3328", cloth: "#22301e" }, 0, { scale: .7 });
+    case "l": return H({ h: .45, bulk: .9, hat: "tophat", beard: "#5a3a22", skin: "#3a3328", cloth: "#22301e", mood: "wide", grin: true }, 0, { scale: .7 });
     case "m": return { type: "odd", o: { kind: "mimic" }, native: 2, scale: n === "small mimic" ? 1 : n === "large mimic" ? 1.25 : 1.5 };
     /* slight and barefoot-light, bare arms, hair to the waist: not the human doll in a nightgown. Water nymphs wet,
        wood nymphs leaf-dark, mountain nymphs pale as rock dust */
     case "n": {
       const water = n === "water nymph", mount = n === "mountain nymph";
       return H({ h: .86, bulk: .66, hair: water ? "#1a262e" : mount ? "#5a544a" : "#22301c", hairLong: true, hairOpt: water ? { roughness: .3 } : undefined,
-        skin: water ? "#4e5452" : "#5a4c40", skinOpt: water ? { roughness: .35 } : undefined, robe: true, bareArms: true, cloth: water ? "#2c3a40" : mount ? "#4a463e" : "#2c3426", sway: 1.6 }, 2, { scale: .95 });
+        skin: water ? "#4e5452" : "#5a4c40", skinOpt: water ? { roughness: .35 } : undefined, robe: true, bareArms: true, cloth: water ? "#2c3a40" : mount ? "#4a463e" : "#2c3426", sway: 1.6, mood: "calm" }, 2, { scale: .95 });
     }
     case "o": {
       const gob = n === "goblin", hob = n === "hobgoblin", uruk = n === "Uruk-hai", shaman = n === "orc shaman";
@@ -1088,13 +1099,13 @@ function speciesPlan(n, c, size, flags) {
     case "y": return { type: "orb", o: { kind: "light", r: .12, dark: n === "black light" }, native: 1 };
     case "z": return H({ h: .9, bulk: 1.5, hunch: .4, claws: true, head: "snout", skin: "#3a3226", pose: "hulk" }, 3, { scale: 1.2 });
     case "A":
-      if (n === "couatl") return { type: "serpent", o: { r: .055, segs: 7, wings: true, fly: true, skin: "#3a4030" }, native: 3, scale: 1.2 };
+      if (n === "couatl") return { type: "serpent", o: { r: .055, lenK: 14, wings: true, fly: true, skin: "#3a4030" }, native: 3, scale: 1.2 };
       if (n === "ki-rin") return Q({ form: "horse", len: 1.2, leg: .38, girth: 1.1, neck: .7, tail: "long", mane: true, hooves: true, horn: "uni", fur: "#5a4e30", maneCol: "#3a3020" }, 3, { scale: 1 });
       return H({ h: .85, robe: true, cloth: "#57544c", skin: "#6a5e50", wings: "feather", wingCol: "#6a675e", wingK: .5, hat: n === "Angel" ? "halo" : null }, 2, { scale: n === "Archon" ? 1.25 : 1.05 });
     case "B":
       if (n === "raven") return { type: "bird", o: { fly: true, fur: "#1b1918" }, native: 1, scale: 1 };
       return { type: "bat", o: {}, native: 0, scale: n === "bat" ? 1 : 1.3 };
-    case "C": return { type: "centaur", o: { fur: n === "forest centaur" ? "#2f2a1e" : n === "mountain centaur" ? "#3a3530" : "#4a3a28" }, native: 3, scale: 1.05 };
+    case "C": return { type: "centaur", o: { kind: n.split(" ")[0], fur: n === "forest centaur" ? "#2f2a1e" : n === "mountain centaur" ? "#3a3530" : "#4a3a28" }, native: 3, scale: 1.05 };
     case "D": {
       /* one body, told apart by what the scales are made of rather than by their hue (NetHack's colour is in
          the eyes and lightly in the skin): a black dragon is dark and wet-glossy, silver and gold are metal,
@@ -1119,7 +1130,7 @@ function speciesPlan(n, c, size, flags) {
     }
     case "G": {
       const king = n === "gnome king", wiz = n === "gnomish wizard";
-      return H({ h: .55, bulk: 1.05, beard: n !== "gnome" || null, hat: king ? "crown" : wiz ? "wizard" : "cone", headK: 1.2, skin: "#3a3226", bob: 1.3, sway: 1.5 }, 1, { scale: king ? .82 : .76 });
+      return H({ h: .55, bulk: 1.05, beard: n !== "gnome" || null, hat: king ? "crown" : wiz ? "wizard" : "cone", headK: 1.2, skin: "#3a3226", bob: 1.3, sway: 1.5, mood: "wide", stout: true }, 1, { scale: king ? .82 : .76 });
     }
     case "H": {
       const o = { h: .9, bulk: 1.45, hunch: .1, skin: "#4a3c30", belly: /hill|ettin|Cyclops/.test(n), pose: "hulk" };
@@ -1145,7 +1156,7 @@ function speciesPlan(n, c, size, flags) {
     case "M": {
       const race = n.replace(" mummy", "");
       const s = { kobold: .8, gnome: .76, orc: .95, dwarf: .88, elf: 1, human: 1, ettin: 1.5, giant: 1.6 }[race] || 1;
-      return H({ h: .82, bulk: race === "dwarf" ? 1.3 : 1, hunch: .25, pose: "mummy", gait: "drag", wrap: true, skin: "#6a6250", skinOpt: { roughness: 1 }, twoHeads: race === "ettin" }, 2, { scale: s });
+      return H({ h: .82, bulk: race === "dwarf" ? 1.3 : 1, hunch: .25, pose: "mummy", gait: "drag", wrap: true, skin: "#6a6250", skinOpt: { roughness: 1 }, twoHeads: race === "ettin", stout: race === "gnome" || race === "dwarf" }, 2, { scale: s });
     }
     case "N": {
       const hatch = /hatchling/.test(n);
@@ -1157,7 +1168,8 @@ function speciesPlan(n, c, size, flags) {
     case "R": return Q({ len: 1, leg: .16, girth: 1.25, antennae: true, tail: n === "rust monster" ? "paddle" : "thin", ears: "none", snout: .5, fur: n === "rust monster" ? "#4a3324" : "#2e2a36" }, 2, { scale: 1.2 });
     case "S": {
       const cobra = n === "cobra", py = n === "python";
-      return { type: "serpent", o: { r: py ? .085 : n === "garter snake" ? .045 : .06, segs: py ? 8 : 6, rise: cobra ? 2 : 0, hood: cobra, skin: n === "garter snake" ? "#2c3424" : "#2f2d24" }, native: 1, scale: py ? 1.2 : n === "garter snake" ? .8 : 1 };
+      return { type: "serpent", o: { r: py ? .085 : n === "garter snake" ? .045 : .06, lenK: py ? 12 : n === "garter snake" ? 16 : 15, rise: cobra ? 2 : 0, hood: cobra, viper: n === "pit viper" || n === "water moccasin",
+        skin: n === "garter snake" ? "#2c3424" : n === "water moccasin" ? "#262420" : "#2f2d24" }, native: 1, scale: py ? 1.2 : n === "garter snake" ? .8 : 1 };
     }
     case "T": return H({ h: .92, bulk: 1.25, hunch: .5, arms: .52, claws: true, ears: "pointy", head: "snout", pose: "hulk", gait: "lope", skin: n === "ice troll" ? "#4a5258" : n === "rock troll" ? "#4a4640" : n === "water troll" ? "#2a3a3a" : "#33362a",
       skinOpt: n === "water troll" ? { roughness: .4 } : n === "rock troll" ? { roughness: 1 } : undefined }, 3, { scale: n === "Olog-hai" ? 1.4 : 1.3 });
@@ -1175,12 +1187,12 @@ function speciesPlan(n, c, size, flags) {
     }
     case "Z": {
       if (n === "skeleton") return H({ h: .82, bulk: .6, head: "skull", skin: "#8a8272", skinOpt: { roughness: .7 }, armsFwd: false, gait: "shamble" });
-      if (n === "ghoul") return H({ h: .7, bulk: .8, hunch: .55, claws: true, skin: "#3c3a30", skinOpt: { roughness: .38 }, pose: "claw", gait: "shamble", ears: "pointy" }, 1);   // wet from what it eats
+      if (n === "ghoul") return H({ h: .7, bulk: .8, hunch: .55, claws: true, skin: "#3c3a30", skinOpt: { roughness: .38 }, pose: "claw", gait: "shamble", ears: "pointy", grin: true, oddEye: true }, 1);   // wet from what it eats
       const race = n.replace(" zombie", "");
       const o = { h: .8, armsFwd: true, skin: "#3a3628", skinOpt: { roughness: 1 }, hunch: .12 };   // dried out
       if (race === "gnome") return { type: "gzombie", o: {}, scale: .85 };
       if (race === "kobold") Object.assign(o, { h: .6, head: "snout", ears: "pointy" });
-      if (race === "dwarf") Object.assign(o, { h: .62, bulk: 1.3, beard: "#3a342a" });
+      if (race === "dwarf") Object.assign(o, { h: .62, bulk: 1.3, beard: "#3a342a", stout: true });
       if (race === "orc") Object.assign(o, { tusks: true, hunch: .3, bulk: 1.15 });
       if (race === "elf") Object.assign(o, { ears: "pointy", bulk: .85 });
       if (race === "ettin") Object.assign(o, { twoHeads: true, bulk: 1.4 });
@@ -1230,23 +1242,23 @@ function speciesPlan(n, c, size, flags) {
         /Minion|Nalzok/.test(n) ? { skin: "#3a1e18" } : {}, look, fly && look.wings === undefined ? { wings: "bat" } : {}), 3, { scale: SZ[size] / SZ[3] * 1.2 });
     }
     case ";": {
-      if (/eel/.test(n)) return { type: "serpent", o: { r: .07, segs: 8, skin: "#2a3234", skinOpt: { flatShading: false, roughness: .3 }, wave: 1.4 }, native: 4, scale: 1.3 };
+      if (/eel/.test(n)) return { type: "serpent", o: { r: .07, lenK: 13, skin: "#2a3234", skinOpt: { flatShading: false, roughness: .3 }, wave: 1.4 }, native: 4, scale: 1.3 };
       if (n === "jellyfish") return { type: "swimmer", o: { kind: "jelly" }, native: 1, scale: 1 };
       if (n === "kraken") return { type: "swimmer", o: { kind: "kraken" }, native: 4, scale: 1.5 };
       return { type: "swimmer", o: { kind: n === "shark" ? "shark" : "piranha", skin: n === "shark" ? "#3a3e42" : "#3a2e2a" }, native: 1, scale: n === "shark" ? 1.8 : .9 };
     }
     case ":": {
-      if (/crocodile/.test(n)) return { type: "newt", o: {}, native: 0, scale: n === "crocodile" ? 2.6 : 1.8 };
+      if (/crocodile/.test(n)) return { type: "croc", o: { baby: n !== "crocodile" }, native: 3, scale: n === "crocodile" ? 1.2 : .7 };
       return { type: "newt", o: {}, native: 0, scale: n === "newt" ? 1 : n === "salamander" ? 1.8 : n === "iguana" ? 1.35 : 1.2 };
     }
-    case "~": return { type: "serpent", o: { r: .13, segs: 3, taper: .02, noEyes: true, skin: "#4a4236", skinOpt: { flatShading: false, roughness: .5 }, wave: .3 }, native: 7, scale: 1 };
+    case "~": return { type: "serpent", o: { r: .13, lenK: 5.5, noEyes: true, skin: "#4a4236", skinOpt: { flatShading: false, roughness: .5 }, wave: .3 }, native: 7, scale: 1 };
   }
   return null;
 }
 
 /* the @ crowd: one person, dressed for a hundred jobs */
 function humanPlan(n) {
-  const o = { h: .82, bulk: 1, skin: "#4a3e32", cloth: "#36302a" };
+  const o = { h: .82, bulk: 1, skin: "#4a3e32", cloth: "#36302a", mood: "calm" };
   if (/elf|Elvenking/i.test(n)) Object.assign(o, { bulk: .82, ears: "pointy", cloth: "#2a3226", hair: "#3a3428", h: .86 });
   if (n === "Elvenking") o.hat = "crown";
   if (/^were/.test(n)) Object.assign(o, { hunch: .15, hair: "#2a221c", cloth: "#33302a" });

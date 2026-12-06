@@ -1,0 +1,29 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 2868dd57d..7f8722772 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1201,6 +1201,24 @@ sdnethack_events(int *buf, int max)
+     return n;
+ }
+ 
++/* sdnethack 0040: what a beam or a blast is made of, from the glyph NetHack
++   draws it with (it's on the screen already, as its colour; hallucinating, the
++   glyph is a random one, and so is this): a zap glyph 1 + its beam type (1
++   magic missile, 2 fire, 3 cold, 4 sleep, 5 death or disintegration, 6
++   lightning, 7 poison gas, 8 acid: AD_* numbers), an explosion 16 + its kind
++   (dark, noxious, muddy, wet, magical, fiery, frosty), else 0 */
++EMSCRIPTEN_KEEPALIVE int sdnethack_glyph_fx(int glyph);
++
++int
++sdnethack_glyph_fx(int glyph)
++{
++    if (glyph_is_cmap_zap(glyph))
++        return 1 + ((glyph - GLYPH_ZAP_OFF) >> 2);
++    if (glyph_is_explosion(glyph))
++        return 16 + (glyph - GLYPH_EXPLODE_OFF) / MAXEXPCHARS;
++    return 0;
++}
++
+ /* the species a monster, statue or corpse glyph shows (an index into mons[]),
+    else -1; the glyph is already on the map, so this tells the 3D view nothing
+    new (corpses: patch 0027, farlook says "newt corpse" too) */

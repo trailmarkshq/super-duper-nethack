@@ -26,8 +26,9 @@
 <script type="module">
 import * as THREE from "./three.js";
 import { MONS } from "./symnames.js";
+import { thinOnly } from "./skin.js";
 import { mkFigure, planOf, idleBody } from "./bodies.js";
-import { monMotion, poseAt, durOf, impactOf, accentBody, MOTIONS } from "./motions.js";
+import { blowSeq, poseAt, durOf, impactOf, accentBody, MOTIONS } from "./motions.js";
 
 // NetHack's 16 colours, as the game draws them
 const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d",
@@ -41,7 +42,7 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
 const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
-const ctx = { C, dissolve: (m) => m };
+const ctx = { C, dissolve: (m) => thinOnly(m) };   // (the game's dissolve() does the rest; the thin parts' light, skin.js, shows here too)
 
 // a worn stone floor, a lamp, and the pale sourceless light of a lit room (toggle)
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }));
@@ -78,8 +79,7 @@ function show(ch) {
     f.group.traverse((o) => { if (o.isMesh && o.castShadow !== false) o.castShadow = !o.material.transparent; });
     const lab = document.createElement("div"); lab.className = "lab"; lab.innerHTML = `<b style="color:${col}">${ch === " " ? "␣" : ch.replace("<", "&lt;")}</b> ${m[0]}`; labels.appendChild(lab);
     // its attacks, one motion each, as the game plays them (motions.js): the same attacker's next blow follows on
-    const seq = []; let at0 = 0;
-    for (const a of m[5] || []) { const mo = monMotion(a); seq.push({ mo, t0: at0 }); at0 += durOf(mo) * .62; }
+    const seq = blowSeq(m[5], f.parts, pl.type);
     if (seq.length) lab.title = seq.map((q) => q.mo).join(", ");
     ents.push(Object.assign(f, { type: pl.type, phase: Math.random() * 10, anim: null, lab, x, z, baseScale: pl.scale, seq, name: m[0] }));
   });
@@ -88,9 +88,13 @@ function show(ch) {
   lamp.position.set(0, 1.1, view.tz + .5);
 }
 // the camera looks down at the game's angle; the wheel brings it closer, dragging slides it
-const view = { span: 5, zoom: 1, tx: 0, tz: 0 };
+const view = { span: 5, zoom: 1, tx: 0, tz: 0, el: null };
 window.bestiary = { view, show, lamp, cam, scene, get ents() { return ents; }, set lit(v) { lit = v; }, set walk(v) { walk = v; }, set strike(v) { strike = v; }, turn: (a) => { turn = a; }, imp: null, MOTIONS };   // for poking at from the console; turn(Math.PI / 2) is side on, imp = 1 freezes each first blow at its impact (.62 at the top of its wind-up)
-function placeCam() { const s = view.span * view.zoom; cam.position.set(view.tx, s * 1.45, view.tz + s * 1.05); cam.lookAt(view.tx, 0, view.tz - .3); }
+function placeCam() {
+  const s = view.span * view.zoom;
+  if (view.el != null) { const d = s * 1.8; cam.position.set(view.tx, .25 + d * Math.sin(view.el), view.tz + d * Math.cos(view.el)); cam.lookAt(view.tx, .25, view.tz); return; }   // view.el: the camera's elevation (radians), for looking at a body side on
+  cam.position.set(view.tx, s * 1.45, view.tz + s * 1.05); cam.lookAt(view.tx, 0, view.tz - .3);
+}
 addEventListener("wheel", (ev) => { ev.preventDefault();
   const before = hit.clone(); view.zoom = Math.min(1.6, Math.max(.12, view.zoom * Math.exp(ev.deltaY * .0015)));
   if (ev.deltaY < 0) { view.tx += (before.x - view.tx) * .15; view.tz += (before.z - view.tz) * .15; } }, { passive: false });
@@ -134,11 +138,11 @@ function draw() {
     let fwd = 0, up = 0, lean = 0, roll = 0, sq = 0, side = 0;
     e.pose = null; e.lunge = null;
     if (strike && e.seq.length) {
-      const per = 2, k = ents.indexOf(e), fz = window.bestiary.imp, u0 = fz != null ? impactOf(e.seq[0].mo) * fz : ((t - k * .07) % per + per) % per;
+      const per = 2, k = ents.indexOf(e), fz = window.bestiary.imp, u0 = fz != null ? impactOf(e.seq[0].mo, e.seq[0].o) * fz : ((t - k * .07) % per + per) % per;
       e.seq.forEach((q, n) => {
-        let u = u0 - q.t0; if (u < 0 || u >= durOf(q.mo)) return;
+        let u = u0 - q.t0; if (u < 0 || u >= durOf(q.mo, q.o)) return;
         if (e.type !== "kitten" && fz == null) u = Math.floor(u * 12) / 12;
-        const p = e.pose = poseAt(q.mo, u); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
+        const p = e.pose = poseAt(q.mo, u, q.o); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
         e.lunge = { motion: q.mo, side: n };
       });
       if (e.lab.dataset.mo !== "1") { e.lab.dataset.mo = "1"; e.lab.innerHTML += `<br><span style="opacity:.7">${e.seq.map((q) => q.mo).join(" · ")}</span>`; }

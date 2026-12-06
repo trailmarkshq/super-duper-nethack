@@ -14,9 +14,19 @@
 // distance (NEAR_FRAC: how much of the frame's height a body may fill) unless "Keep your distance" is off.
 
 import * as THREE from "./three.js";
+import { bounceU } from "./bounce.js";
 const D = Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const fovOf = (mm) => 2 * Math.atan(12 / mm);   // a 24 mm high negative
 const NEAR_FRAC = .44;
+/* the aperture: an f-number, and the blur it makes as a real lens would: a point at depth z, with the lens focused at
+   fd, spreads over (f^2 / N) (1/fd - 1/z) of a 24 mm negative, f the focal length. So a long lens blurs far more than
+   a short one at the same f-number, and focusing close more than far. LENS_U: millimetres in a square, at the scale the
+   world is photographed at (a model's, not life's: life's would need f/0.1 for a miniature). The slider is in stops
+   from f/1 (fst 0) to f/128 (fst 14, where nothing blurs); a setup gives its f-number as f */
+const LENS_U = 70, FST_MAX = 14;
+const fNum = (fst) => 2 ** (fst / 2);
+const FSTOPS = [1, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22, 32, 45, 64, 90, 128];
+const fmtF = (fst) => { const r = Math.round(fst); if (Math.abs(fst - r) < .01) return "f/" + FSTOPS[r]; const n = fNum(fst); return "f/" + (n < 10 ? n.toFixed(1) : Math.round(n)); };
 // Nor do they get more pixels than they have in play: coming closer, the picture's pixels grow instead (wantPx), so a
 // body is about BODY_PX of them tall wherever the camera stands, until the picture is down to MIN_ROWS of them.
 const BODY_PX = 72, MIN_ROWS = 110;
@@ -28,15 +38,18 @@ const STAMP = "SUPER-DUPER NETHACK \u00b7 TRAILMARKS HQ";   // on a bordered pri
 const BORDERS = [["none", "None"], ["white", "White"], ["black", "Black"], ["caption", "White, with a line"]];
 /* what's round the stage: NetHack's map remembers a place once seen (walls, floor, doors, what lay there), not who was in it */
 const AROUND = [["none", "Nothing"], ["letters", "Letters"], ["mem", "Memory"], ["whole", "As seen"]], REACH = 40;
+const BOKEH = [["round", "Round"], ["blades", "Six blades"], ["cat", "Cat's eye"], ["ana", "Anamorphic"]];
 const SHUTTERS = [["once", "Instant"], ["long", "Long exposure"], ["zoom", "Zoom burst"], ["twist", "Twist"], ["pan", "Pan"]];
 
+/* the light a setup brings (Light as it is leaves them as the game has them) */
+const LIGHTK = ["lamp", "room", "fill", "key", "az", "el", "lr", "tone", "shaft", "flash"];
 /* what a photograph starts from: the scene as the game lights it */
 const BASE = {
   yaw: 0, pitch: 54 * D, dist: 12, roll: 0, lens: 50, sx: 0, sy: 0, near: true, cut: true, cutGap: .9,
-  ap: 0, foc: 0, ft: 0, fs: 0,
+  fst: FST_MAX, foc: 0, ft: 0, fs: 0,
   lamp: 1, room: 1, fill: 1, key: 0, az: 180, el: 25, lr: 2.2, tone: .15, haze: 0, fog: 1, shaft: 0,
-  film: "none", exp: 0, con: 0, sat: 0, warm: 0, vig: .5, grain: .6, hal: .6, px: 3, ss: false, chunk: true,
-  around: "mem", reach: REACH, mk: null, stone: false, dust: true, turn: null, aspect: "film", border: "none", shutter: "once", stamp: true,
+  film: "none", exp: 0, con: 0, sat: 0, warm: 0, vig: .5, grain: .6, hal: .6, px: 3, ss: false, chunk: false,
+  around: "mem", reach: REACH, mk: null, stone: false, dust: true, turn: null, aspect: "film", border: "none", shutter: "once", stamp: true, asis: false, bokeh: "round", flash: false, moment: true,
 };
 
 /* ---------------------------------------------------------------- the setups
@@ -50,89 +63,111 @@ const SETUPS = [
     id: "silhouette", name: "Against the light", n: 4, make(c, v) {
       const yaw = c.yawFor({ pitch: 7 * D, back: 1.6, room: 2.2, pref: c.front }, 0);
       return { yaw, pitch: 7 * D, lens: 85, ...c.fit(.36, 85), sx: side(v) * .12, sy: -.2, turn: v === 2 ? yaw + Math.PI : yaw + side(v) * Math.PI / 2,
-        lamp: 0, room: .12, fill: .05, key: 1.8, az: 180, el: 20, lr: 1.8, tone: .2, haze: .5, fog: .5, shaft: .55, ap: .22, vig: .75, meter: .66, con: .22 };
+        // a fire behind them, low (or, the other two, the cold of an opening onto the dark)
+        lamp: 0, room: .15, fill: .08, key: 1.3, az: 180, el: 9, lr: 1.6, tone: v < 2 ? .92 : .04, haze: .38, fog: .5, shaft: .4, f: 11, vig: .75, meter: .62, con: .22 };
     },
   },
   {
     id: "rim", name: "Edge of light", n: 2, make(c, v) {
       const yaw = c.yawFor({ pitch: 14 * D, room: 1.6, pref: c.front }, 0);
       return { yaw, pitch: 14 * D, lens: 105, ...c.fit(.36, 105), sx: side(v) * .3, sy: -.14, turn: yaw + side(v) * 50 * D,
-        lamp: .25, room: .1, fill: .25, key: 2.4, az: side(v) * -140, el: 38, lr: 1.8, tone: .1, haze: .12, fog: .5, shaft: .25, ap: .45, vig: .8, meter: .52, con: .2 };
+        // two lights: their own lamp warm on the face, and a cold edge from high behind, picking out the outline
+        lamp: .9, room: .25, fill: .15, key: 1.5, az: side(v) * -135, el: 52, lr: 1.8, tone: 0, haze: .08, fog: .5, shaft: .12, f: 8, vig: .8, meter: .54, con: .2 };
     },
   },
   {
     id: "long", name: "Long lens", n: 3, make(c, v) {
       // along the line that stacks the most behind the subject
       const pitch = [10, 7, 15][v] * D, lens = [300, 600, 200][v], yaw = c.yawFor({ pitch, stack: 1.4, back: .5, cut: 2, pref: 0 }, v);
-      return { yaw, pitch, lens, ...c.frame([3.0, 2.4, 4.4][v], lens), tgt: c.group(yaw), sy: -.1, cutGap: 1.1, haze: .22, fog: .5, ap: .16, vig: .4, meter: .6, con: .1 };
+      return { yaw, pitch, lens, ...c.frame([3.0, 2.4, 4.4][v], lens), tgt: c.group(yaw), sy: -.1, cutGap: 1.1, haze: .22, fog: .5, f: [32, 64, 22][v], vig: .4, meter: .6, con: .1 };   // stopped down: a long lens blurs a lot at any f-number
     },
   },
   {
     id: "mini", name: "Miniature", n: 4, make(c, v) {   // tilt-shift: a level band, a slanted one, from higher up, and a narrow one far out
       const pitch = [40, 36, 62, 48][v] * D, lens = 135, yaw = v === 1 ? 25 * D : 0;
-      return { yaw, pitch, lens, ...c.plan(pitch, lens, [8, 7, 9, 13][v]), cut: false, ap: [.85, .85, .8, 1][v], ft: [34, 34, 20, 38][v] * 1, fs: v === 1 ? 34 : 0,
-        lamp: 1.1, room: 1.1, fill: 1.9, fog: .25, hal: .3, sat: .4, con: .12, vig: .25, grain: .2, px: 2, meter: .64, around: "whole" };
+      return { yaw, pitch, lens, ...c.plan(pitch, lens, [8, 7, 9, 13][v]), cut: false, f: [2, 2, 2, 1.4][v], ft: [34, 34, 20, 38][v] * 1, fs: v === 1 ? 34 : 0,
+        lamp: 1.1, room: 1.1, fill: 1.9, fog: .25, hal: .3, sat: .4, con: .12, vig: .25, grain: .2, meter: .64, around: "whole" };
     },
   },
   {
     id: "standoff", name: "Stand-off", n: 2, why: (c) => c.foe, make(c, v) {   // the two of them side on, low, a long way off
       const a = c.sub, b = c.foe, yaw = c.best([c.line + Math.PI / 2, c.line - Math.PI / 2], 5 * D, v), gap = Math.hypot(a.x - b.x, a.z - b.z);
       return { yaw, pitch: 5 * D, lens: 135, ...c.frame(Math.max(1.7, (gap + 1.6) / c.asp), 135), tgt: c.mid, turn: c.line, sy: -.26, cutGap: 1,
-        lamp: .5, room: .25, fill: .3, key: 1.6, az: 180, el: 22, lr: 2.6, tone: .25, haze: .35, fog: .5, shaft: .45, ap: .2, vig: .7, meter: .62, con: .15 };
+        // one light straight down on the ground between them, as through a hole in the roof
+        lamp: .35, room: .2, fill: .2, key: 2.2, az: 0, el: 80, lr: 2.4, tone: .55, haze: .3, fog: .5, shaft: .5, f: 22, vig: .75, meter: .6, con: .18 };
     },
   },
   {
     id: "shoulder", name: "Over the shoulder", n: 2, why: (c) => c.foe, make(c, v) {   // focus on the other one
       const a = c.sub, gap = Math.hypot(a.x - c.foe.x, a.z - c.foe.z), behind = 2.3, off = Math.asin(Math.min(.62, .7 / gap)), yaw = c.best([c.line + Math.PI + off, c.line + Math.PI - off], 8 * D, v, c.foe, gap + behind), sd = wrap(yaw - c.line - Math.PI) > 0 ? 1 : -1;
       return { yaw, pitch: 8 * D, lens: 55, dist: gap + behind, tgt: { x: c.foe.x, y: (c.foe.y || 0) + c.foe.h * .55, z: c.foe.z }, focusOn: c.foe, near: false, sx: sd * -.12, cutGap: gap + .5,
-        ap: .52, lamp: 1, room: .8, fill: .6, fog: .3, vig: .7, meter: .6 };
+        f: 5.6, lamp: 1, room: .8, fill: .6, fog: .3, vig: .7, meter: .6 };
     },
   },
   {
     id: "low", name: "From the floor", n: 2, make(c, v) {   // a wide lens low down: they loom
       const yaw = c.yawFor({ pitch: -2 * D, back: .6, room: 1.8, pref: c.front + side(v) * .5 }, 0);
       return { yaw, pitch: -6 * D, lens: 28, ...c.fit(.44, 28), tgt: { x: c.sub.x, y: c.sub.y + c.sub.h * .62, z: c.sub.z }, sx: side(v) * .16, sy: .02, turn: yaw + side(v) * 30 * D,
-        lamp: .5, room: .35, fill: .25, key: 1.9, az: 165 * side(v), el: 30, lr: 2, tone: .3, haze: .3, fog: .6, shaft: .5, vig: .75, meter: .62, con: .12 };
+        // lit from below, as by a torch dropped at their feet: the light that makes anything loom
+        lamp: .3, room: .4, fill: .2, key: 1.7, az: side(v) * 22, el: -5, lr: 1.1, tone: .95, haze: .12, fog: .6, shaft: 0, f: 11, vig: .75, meter: .6, con: .14 };
     },
   },
   {
     id: "dutch", name: "Off level", n: 2, make(c, v) {
       const yaw = c.yawFor({ pitch: 16 * D, pref: c.front + side(v) * .6 }, 0);
       return { yaw, pitch: 16 * D, roll: side(v) * 15, lens: 35, ...c.fit(.3, 35), tgt: c.foe ? c.mid : undefined, sx: side(v) * .2, sy: -.06,
-        lamp: .9, room: .3, fill: .2, key: 1.5, az: side(v) * -80, el: 18, lr: 2.4, tone: .1, haze: .25, fog: .8, vig: .8, meter: .6, con: .2 };
+        // a cold light high to one side and in front, as from a crooked opening onto the dark
+        lamp: .9, room: .4, fill: .2, key: 1.4, az: side(v) * 58, el: 55, lr: 2.2, tone: .18, haze: .15, fog: .8, f: 11, vig: .8, meter: .6, con: .2 };
     },
   },
   {
     id: "chiaro", name: "One hard light", n: 2, make(c, v) {
       const yaw = c.yawFor({ pitch: 11 * D, pref: c.front }, 0);
       return { yaw, pitch: 11 * D, lens: 105, ...c.fit(.38, 105), sx: side(v) * .26, sy: -.12, turn: yaw + side(v) * 35 * D,
-        lamp: .12, room: .03, fill: .04, key: 2.6, az: side(v) * 82, el: 32, lr: 1.5, tone: .8, haze: 0, fog: .25, ap: .4, vig: .9, meter: .56, con: .3, sat: -.15 };
+        lamp: .12, room: .03, fill: .04, key: 2.6, az: side(v) * 82, el: 32, lr: 1.5, tone: .8, haze: 0, fog: .25, f: 11, vig: .9, meter: .56, con: .3, sat: -.15 };
     },
   },
   {
     id: "shadows", name: "Long shadows", n: 2, make(c, v) {
       const pitch = 40 * D, yaw = c.yawFor({ pitch, pref: 0, front: .8, back: .8, room: 2.2 }, 0);
       return { yaw, pitch, lens: 70, ...c.frame(5.2, 70), tgt: { x: c.sub.x + Math.sin(yaw) * .9, y: .1, z: c.sub.z + Math.cos(yaw) * .9 }, turn: yaw + side(v) * Math.PI / 2,
-        lamp: 0, room: .08, fill: .15, key: 3, az: 180 - side(v) * 22, el: 14, lr: 2.6, tone: .35, haze: .05, fog: .3, vig: .6, meter: .6, con: .25 };
+        // a low sun's raking light from the side: the shadows run across the floor, not at us
+        lamp: 0, room: .1, fill: .15, key: 2.6, az: side(v) * 100, el: 8, lr: 2.6, tone: .8, haze: .05, fog: .3, f: 16, vig: .6, meter: .6, con: .25 };
     },
   },
   {
     id: "noir", name: "Noir", n: 2, make(c, v) {
       const yaw = c.yawFor({ pitch: 9 * D, back: .8, room: 1.8, pref: c.front + side(v) * .4 }, 0);
       return { yaw, pitch: 9 * D, roll: side(v) * 5, lens: 60, ...c.fit(.36, 60), sx: side(v) * .34, sy: -.16, turn: yaw + side(v) * 60 * D,
-        lamp: .6, room: .15, fill: .1, key: 2.2, az: side(v) * -125, el: 28, lr: 2.2, tone: .1, haze: .25, fog: .5, shaft: .45, ap: .15, film: "noir", vig: .85, grain: .8, meter: .5 };
+        // a hard light high and to the side in front, as through a window: half the face, and a beam in the smoke
+        lamp: .4, room: .1, fill: .1, key: 2.2, az: side(v) * 55, el: 48, lr: 2.2, tone: .5, haze: .25, fog: .5, shaft: .3, f: 16, film: "noir", vig: .85, grain: .8, meter: .5 };
+    },
+  },
+  {
+    id: "flash", name: "Flash", n: 2, make(c, v) {   // a hard light from the camera: everything near it bleached flat, the rest dropping to black, a hard shadow behind
+      const pitch = [12, 32][v] * D, yaw = c.yawFor({ pitch, pref: c.front }, 0);
+      return { yaw, pitch, lens: 28, ...c.fit(.5, 28), sx: side(v) * .08, sy: -.06, flash: true,   // close, on a wide lens: the light falls off fast behind
+        lamp: .15, room: .04, fill: 0, key: 2.4, tone: .3, haze: 0, fog: .15, shaft: 0, f: 8, around: "mem", mk: .14, vig: .3, con: .3, sat: .12, meter: .64 };
+    },
+  },
+  {
+    id: "door", name: "Through the doorway", n: 2, why: (c) => c.doors.length, make(c, v) {   // from the next room or the corridor, the subject framed in a doorway
+      // the second: another doorway, or with only the one, closer to it on a wider lens
+      const d0 = c.doors[v % c.doors.length], d = v && c.doors.length === 1 ? { ...d0, b: Math.max(1.2, d0.b * .6) } : d0, yaw = Math.atan2(d.ux, d.uz), far = d.d + d.b, lens = clamp(24 * d.b / 1.6, 24, 85);
+      const ty = c.sub.y + c.sub.h * .5, pitch = Math.asin(clamp((.8 - ty) / far, -.3, .3));   // the camera at a body's height, under the wall's top, so the doorway frames
+      return { yaw, pitch, lens, dist: far, near: false, cut: false, focusOn: c.sub, sy: -.04, f: 4, lamp: 1, room: 1, fill: .8, fog: .25, haze: 0, vig: .55, meter: .6, con: .14 };
     },
   },
   {
     id: "alone", name: "Alone", n: 2, make(c, v) {   // almost all of the frame is the dark, and what's remembered
       const pitch = [24, 34][v] * D, yaw = c.yawFor({ pitch, pref: 0, cut: 6 }, 0);
-      return { yaw, pitch, lens: 28, ...c.fit(.1, 28), sx: side(v) * .32, sy: -.3, cutGap: 5, fog: 1, haze: 0, room: .9, vig: .8, around: v ? "whole" : "mem", stone: !!v, mk: .6, meter: .62 };
+      return { yaw, pitch, lens: 28, ...c.fit(.1, 28), sx: side(v) * .32, sy: -.3, cutGap: 5, fog: 1, haze: 0, room: .9, vig: .8, around: v ? "whole" : "mem", stone: !!v, mk: .6, f: 16, meter: .62 };
     },
   },
   {
     id: "place", name: "The whole place", n: 3, make(c, v) {   // all that's known of the level, as a model on a table
       const pitch = [48, 35.26, 60][v] * D, lens = [200, 200, 135][v], yaw = v === 1 ? 45 * D : v === 2 ? -20 * D : 0;
-      return { yaw, pitch, lens, ...c.level(yaw, pitch, lens), cut: false, around: v === 2 ? "mem" : "whole", stone: v !== 2, mk: 1, reach: REACH, ap: v === 1 ? 0 : .16, focusOn: c.sub, near: false, fog: .25, lamp: 1.2, room: .45, fill: 1.4, hal: .4, sat: .2, con: .1, vig: .35, grain: .25, px: 2, meter: .6 };
+      return { yaw, pitch, lens, ...c.level(yaw, pitch, lens), cut: false, around: v === 2 ? "mem" : "whole", stone: v !== 2, mk: 1, reach: REACH, f: [11, 0, 8][v], focusOn: c.sub, near: false, fog: .25, lamp: 1.2, room: .45, fill: 1.4, hal: .4, sat: .2, con: .1, vig: .35, grain: .25, meter: .6 };
     },
   },
   {
@@ -151,9 +186,10 @@ const CTL = [
     ["roll", "Roll", -45, 45, 1, deg], ["sx", "Shift", -.8, .8, .01, pct], ["sy", "Rise", -.8, .8, .01, pct],
     ["turn", "Turn subject", -180, 180, 5, deg], ["near", "Keep your distance"], ["cut", "Walls give way"],
   ]],
-  ["Focus", [["ap", "Blur", 0, 1, .01, pct], ["foc", "Nearer, further", -6, 6, .05, (v) => v.toFixed(1)], ["ft", "Tilt", -80, 80, 1, deg], ["fs", "Swing", -80, 80, 1, deg]]],
+  ["Focus", [["fst", "Aperture", 0, FST_MAX, 1 / 3, fmtF], ["bokeh", "Bokeh", BOKEH], ["foc", "Nearer, further", -6, 6, .05, (v) => v.toFixed(1)], ["ft", "Tilt", -80, 80, 1, deg], ["fs", "Swing", -80, 80, 1, deg]]],
   ["Around", [["around", "Out of sight", AROUND], ["reach", "Reach", 2, REACH, 1, (v) => (v >= REACH ? "all" : v + "")], ["mk", "Its light", 0, 2, .02, pct], ["stone", "Stone where nothing's known"]]],
   ["Light", [
+    ["asis", "Light as it is (the setup's own off)"], ["flash", "Extra light on the camera (a flash)"],
     ["lamp", "Lamp", 0, 2, .02, pct], ["room", "Room", 0, 2, .02, pct], ["fill", "Dark", 0, 3, .02, pct],
     ["key", "Extra light", 0, 4, .05, pct], ["az", "from", -180, 180, 2, deg], ["el", "height", -5, 85, 1, deg], ["lr", "distance", .5, 6, .05, (v) => v.toFixed(1)], ["tone", "colour", 0, 1, .02, (v) => (v < .35 ? "cold" : v > .65 ? "warm" : "pale")],
     ["fog", "Fog", 0, 2, .02, pct], ["haze", "Haze", 0, 2, .02, pct], ["shaft", "Beams", 0, 2, .02, pct],
@@ -161,7 +197,7 @@ const CTL = [
   ["Print", [
     ["film", "Film", FILMS], ["exp", "Exposure", -3, 4, .05, (v) => (v > 0 ? "+" : "") + v.toFixed(1)], ["con", "Contrast", -.6, .8, .02, pct], ["sat", "Colour", -1, 1, .02, pct], ["warm", "Warmth", -1, 1, .02, pct],
     ["vig", "Vignette", 0, 1, .02, pct], ["grain", "Grain", 0, 1, .02, pct], ["hal", "Halation", 0, 1, .02, pct], ["px", "Pixel size", 1, 12, 1, (v) => v + "px"], ["chunk", "Bigger pixels close up"],
-    ["aspect", "Frame", ASPECTS], ["border", "Border", BORDERS], ["stamp", "Studio stamp on the border"], ["shutter", "Shutter", SHUTTERS], ["dust", "Dust"], ["ss", "Smooth edges"],
+    ["aspect", "Frame", ASPECTS], ["border", "Border", BORDERS], ["moment", "What happened, on the line"], ["stamp", "Studio stamp on the border"], ["shutter", "Shutter", SHUTTERS], ["dust", "Dust"], ["ss", "Smooth edges"],
   ]],
 ];
 
@@ -169,7 +205,15 @@ const CTL = [
 const VS = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`;
 /* the lens: focus on a plane that may lean (tilt) or turn (swing), and the beams thrown by the extra light */
 const LENS = `
-  uniform sampler2D tIn,tDepth; uniform mat4 uInvProj; uniform vec2 uRes; uniform float uAp,uMaxR,uFd,uExp,uShaft; uniform vec3 uN,uLs,uShC; varying vec2 vUv;
+  uniform sampler2D tIn,tDepth; uniform mat4 uInvProj; uniform vec2 uRes; uniform float uAp,uMaxR,uFd,uExp,uShaft; uniform vec3 uN,uLs,uShC; uniform int uBok; varying vec2 vUv;
+  /* the bokeh: how far q (from a blurred point to the pixel it spreads onto) is in its shape, 1 at the edge of one of
+     radius 1. at: where the point is in the frame, from the middle (the cat's eye is cut off toward the edges) */
+  float bok(vec2 q,float r,vec2 at){
+    if(uBok==1){ float a=atan(q.y,q.x)+0.26, s=1.0471976; return length(q)*cos(mod(a,s)-s*0.5)/cos(s*0.5); }   // six blades
+    if(uBok==2){ vec2 v=at*0.95*r; return max(length(q),length(q+v)); }   // cat's eye: two discs overlapping, more apart toward the edges
+    if(uBok==3) return length(vec2(q.x*1.8,q.y));   // anamorphic: tall ovals
+    return length(q);
+  }
   vec3 vpos(vec2 uv){ vec4 v=uInvProj*vec4(uv*2.0-1.0,min(texture2D(tDepth,uv).x,0.99999)*2.0-1.0,1.0); return v.xyz/v.w; }
   float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
   float coc(vec2 uv,out float z){ vec3 P=vpos(uv); z=-P.z; vec3 r=P/z; float inv=-dot(uN,r)/(uN.z*uFd); return clamp(uAp*uFd*(inv-1.0/z),-uMaxR,uMaxR); }   // + is beyond the plane of focus, - is before it
@@ -181,7 +225,7 @@ const LENS = `
         float rr=sqrt((float(i)+0.5)/72.0)*uMaxR, a=a0+float(i)*2.3999632; vec2 suv=uv+vec2(cos(a),sin(a))*rr/uRes;
         if(suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0) continue;
         suv=(floor(suv*uRes)+0.5)/uRes; float z, cs=abs(coc(suv,z)); if(z>z0+0.05) cs=min(cs,abs(c0));   // what's behind never spreads over what's sharp in front
-        float w=smoothstep(rr-0.8,rr+0.8,cs); vec3 s=texture2D(tIn,suv).rgb; s=min(s,vec3(6.0)); sum+=s*w; ws+=w;
+        float m=bok(vec2(-cos(a),-sin(a))*rr,cs,vec2((suv.x-0.5)*uRes.x/uRes.y,suv.y-0.5)); float w=smoothstep(m-0.8,m+0.8,cs); vec3 s=texture2D(tIn,suv).rgb; s=min(s,vec3(6.0)); sum+=s*w; ws+=w;
       }
       c=sum/ws;
     }
@@ -254,6 +298,7 @@ export class Photo {
   open() {
     const w = this.w; if (this.on || !w.ok || !w.active && !w.port?.ended || w.trans || w.fin || !w.lampReach) return;
     this.clock.hold(); this.on = true; this.live = false; this.hidden = false; this.keys.clear(); this.exposed = false;
+    try { const m = this.momentNow(); this.moment = m ? "\u201c" + m.said + "\u201d" + (m.how ? " " + m.how : "") : ""; } catch (e) { this.moment = ""; console.warn("[photo] moment", e); }   // what just happened (the line under a caption print)
     this.gameAsp = w.cam.aspect;
     this.game = { yaw: w.camYaw, pitch: clamp(w.camTilt, 5 * D, 89 * D), dist: w.camDist, lens: w.look.lens, tgt: { x: w.camLook.x, y: .25, z: w.camLook.z }, px: w.look.px, ss: w.look.ss, grain: w.look.grain, hal: w.look.hal, around: w.mem3U.value ? "mem" : w.look.mem ? "letters" : "none", mk: w.mem3U.value ? w.memL / 6 : null, stone: false, near: false, cut: false };
     if ((w.overview || 0) > .05) Object.assign(this.game, { pitch: w.look.tilt * D, dist: w.ownDist(1), tgt: { x: w.P.dx, y: .25, z: w.P.dz } });   // from the map: as it would be close to
@@ -271,6 +316,9 @@ export class Photo {
     if (!this.on) return;
     if (this.rock) { this.w.scene.remove(this.rock); this.rock.geometry.dispose(); this.rock = this.unk = null; }
     const w = this.w; this.on = false; this.live = false; this.thumbQ = null; this.run = null;
+    for (const q of w.fixShadow || []) q.drawn = null;   // the torches' shadows as the game has them again (photo drew its own into their maps)
+    this.shDone = this.shSig = this.lastKeySl = null;
+    this.moves = null;
     document.body.classList.remove("photo"); this.el.hidden = true; for (const k of ["left", "top", "width", "height", "inset"]) w.canvas.style[k] = "";
     w.cam.fov = this.old.fov; w.cam.near = this.old.near; w.cam.updateProjectionMatrix();
     this.sharpen(false); this.clock.go(); w.resize();
@@ -344,7 +392,7 @@ export class Photo {
     const mid = foe ? { x: (sub.x + foe.x) / 2, y: (sub.y + foe.y) / 2 + .4 * Math.max(sub.h, foe.h), z: (sub.z + foe.z) / 2 } : null;
     const fig = Math.max(.5, sub.h);
     return {
-      sub, foe, line, mid, asp, game: this.game, front: 0, low: { x: sub.x, y: .12, z: sub.z },
+      sub, foe, line, mid, asp, game: this.game, front: 0, low: { x: sub.x, y: .12, z: sub.z }, doors: this.doorViews(sub),
       fit: (frac, lens) => ({ dist: fig / (2 * Math.tan(fovOf(lens) / 2) * Math.min(frac, 1)) }),
       room: this.room(sub),
       /* the room the subject is in, whole if it isn't too big: how far off, and aimed between its middle and the subject */
@@ -389,6 +437,24 @@ export class Photo {
     for (let y = Math.max(0, sy - 7); y <= Math.min(20, sy + 7); y++) for (let x = Math.max(0, sx - 10); x <= Math.min(79, sx + 10); x++) if (w.floorish(x, y) && w.kAt(x, y) !== 4 && w.visCur[y * 80 + x] > .5) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     return { x: (x0 + x1 + 1) / 2, z: (y0 + y1 + 1) / 2, w: x1 - x0 + 1, d: y1 - y0 + 1 };
   }
+  /* doorways to photograph the subject through: open (not shut), in a full-height wall (a low one, on the camera's side,
+     frames nothing), in sight of the subject, with room beyond for the camera (a corridor, the next room). Best first:
+     square on to the wall, a few squares from the subject, the camera well back */
+  doorViews(sub) {
+    const w = this.w, out = [], sx = Math.floor(sub.x), sz = Math.floor(sub.z);
+    for (let y = sz - 7; y <= sz + 7; y++) for (let x = sx - 7; x <= sx + 7; x++) {
+      if (w.kAt(x, y) !== 4 || w.doorState[y * 80 + x] === 2 || !(w.memCur[y * 80 + x] > .5 || w.visCur[y * 80 + x] > .5)) continue;
+      const hz = w.isWallAt(x - 1, y) && w.isWallAt(x + 1, y), vt = w.isWallAt(x, y - 1) && w.isWallAt(x, y + 1); if (!hz && !vt) continue;
+      if (hz && (w.lowWall(x - 1, y) || w.lowWall(x + 1, y)) || vt && (w.lowWall(x, y - 1) || w.lowWall(x, y + 1))) continue;   // both jambs full height
+      const Dx = x + .5, Dz = y + .5, d = Math.hypot(Dx - sub.x, Dz - sub.z); if (d < 1.5 || d > 7) continue;
+      const ux = (Dx - sub.x) / d, uz = (Dz - sub.z) / d, sq = Math.abs(hz ? uz : ux); if (sq < .55) continue;
+      if (!this.clear(sub.x, sub.z, Dx, Dz)) continue;
+      let b = .6; while (b < 3.2) { const cx = Math.floor(Dx + ux * (b + .2)), cz = Math.floor(Dz + uz * (b + .2)); if (w.isSolid(cx, cz) || !w.floorish(cx, cz) || (cx === x && cz === y ? false : w.kAt(cx, cz) === 4 && w.doorState[cz * 80 + cx] === 2)) break; b += .2; }
+      if (b < 1.4) continue;
+      out.push({ x: Dx, z: Dz, ux, uz, d, b, sc: 2 * sq + .5 * b - .3 * Math.abs(d - 3.5) });
+    }
+    return out.sort((a, b) => b.sc - a.sc).slice(0, 3);
+  }
   clear(x0, z0, x1, z1) {
     const L = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(L / .2);
     for (let k = 1; k < n; k++) { const x = Math.floor(x0 + (x1 - x0) * k / n), y = Math.floor(z0 + (z1 - z0) * k / n); if (this.w.isSolid(x, y) || !this.w.floorish(x, y)) return false; if (this.w.doorState[y * 80 + x] === 2 && this.w.kAt(x, y) === 4) return false; }
@@ -401,10 +467,17 @@ export class Photo {
     const m = S.make(c, v % S.n); this.variants[id] = v % S.n; this.setup = id;
     const { tgt, focusOn, meter, ...rest } = m, s = this.s = { ...BASE, px: this.game.px, ss: this.game.ss, hal: this.game.hal, grain: this.game.grain, ...rest, ...(this.keep || {}) };
     this.px0 = rest.px ?? this.game.px;
-    if (s.mk === null) s.mk = clamp(.15 + .45 * Math.max(s.room, s.fill * .5), .15, 1);   // memory is as dim as the rest of it
     const a = tgt || { x: this.sub.x, y: (this.sub.y || 0) + this.sub.h * .5, z: this.sub.z };
     this.tgt.set(a.x, a.y, a.z); const f = focusOn || this.sub; this.fp.set(f.x, (f.y || 0) + f.h * .55, f.z);
     s.az = wrap(s.az * D + s.yaw) / D;   // the light stays where it's put when the camera moves on
+    s.fst = rest.f ? clamp(2 * Math.log2(rest.f), 0, FST_MAX) : FST_MAX; delete s.f;   // the setup's f-number (none: nothing blurs)
+    if (s.key > 0 && !s.flash) {   // a light needs room: where the wall's close on its side, it goes to the other side (mirrored about the view)
+      const room = () => { const p = this.lightPos(); return Math.hypot(p.x - this.fp.x, p.z - this.fp.z); }, r0 = room(), az0 = s.az;
+      if (r0 < s.lr * .75) { s.az = wrap(2 * s.yaw - s.az * D) / D; if (room() < r0 + .3) s.az = az0; }
+    }
+    this.own = Object.fromEntries(LIGHTK.map((k) => [k, s[k]]));   // the setup's own light, for when Light as it is goes off again
+    if (s.asis) for (const k of LIGHTK) s[k] = BASE[k];
+    if (s.mk === null) s.mk = clamp(.15 + .45 * Math.max(s.room, s.fill * .5), .15, 1);   // memory is as dim as the rest of it
     this.home = { s, tgt: this.tgt.clone(), fp: this.fp.clone() };
     this.metering = meter ? { to: meter, n: 3 } : null;
     s.cap = BODY_PX; if (id === "played") s.cap = Math.max(BODY_PX, this.tallest() / s.px);   // as played is as played, however close that was
@@ -412,7 +485,7 @@ export class Photo {
     if (!quiet) { this.fitPx(true); this.sync(); this.mark(); }
     this.redraw(); return true;
   }
-  reset() { this.s = { ...this.home.s, ...this.keep }; this.tgt.copy(this.home.tgt); this.fp.copy(this.home.fp); this.s.cap = this.home.s.cap ?? BODY_PX; this.px = 0; this.fitPx(true); this.sync(); this.redraw(); }
+  reset() { this.s = { ...this.home.s, ...this.keep }; for (const k of LIGHTK) this.s[k] = this.s.asis ? BASE[k] : this.own[k]; this.tgt.copy(this.home.tgt); this.fp.copy(this.home.fp); this.s.cap = this.home.s.cap ?? BODY_PX; this.px = 0; this.fitPx(true); this.sync(); this.redraw(); }
   nextSubject(d) { this.subs = this.subjects(); this.subI = (this.subI + d + this.subs.length) % this.subs.length; this.use(this.setup) || this.use("played"); this.startThumbs(); this.note(this.sub.name); }
   step(d) { const av = this.available(), i = av.findIndex((q) => q.id === this.setup); this.use(av[(i + d + av.length) % av.length].id); }
   variant() { const S = SETUPS.find((q) => q.id === this.setup); this.use(this.setup, ((this.variants[this.setup] || 0) + 1) % S.n); this.redoThumb(this.setup); }
@@ -421,16 +494,24 @@ export class Photo {
   // ---------------------------------------------------------------- the frame
   /* how tall, in screen pixels of the whole window, the biggest body in the picture is drawn; one that's out of focus,
      or at the edge, or isn't the subject, counts for less, and if there's nobody, what's at the middle of it counts */
+  /* how far the plane of focus is, along the view, from the state alone (apply has it as this.fd once the camera is set) */
+  focusDist() {
+    const s = this.s, cp = Math.cos(s.pitch), sp = Math.sin(s.pitch), sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+    const d = (this.fp.x - this.tgt.x) * -sy * cp + (this.fp.y - this.tgt.y) * -sp + (this.fp.z - this.tgt.z) * -cy * cp + s.dist;
+    return Math.max(.3, Math.max(.3, d) + s.foc);
+  }
+  /* the blur's size, as a part of the frame's height, of a point at infinity (it's that times 1 - fd/z nearer) */
+  blurK(fd) { const s = this.s, n = fNum(s.fst); return s.fst >= FST_MAX - .01 ? 0 : s.lens * s.lens / (24 * n * LENS_U * fd); }
   tallest() {
     this.fence(); const s = this.s, asp = this.aspect(), fh = innerWidth / innerHeight > asp ? innerHeight : innerWidth / asp, tan = Math.tan(fovOf(s.lens) / 2);
     const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch), sy = Math.sin(s.yaw), cy = Math.cos(s.yaw), cx = this.tgt.x + sy * cp * s.dist, cyy = this.tgt.y + sp * s.dist, cz = this.tgt.z + cy * cp * s.dist;
-    const deep = (x, y, z) => -((x - cx) * sy * cp + (y - cyy) * sp + (z - cz) * cy * cp), fd = Math.max(.3, Math.max(.3, deep(this.fp.x, this.fp.y, this.fp.z)) + s.foc);
+    const deep = (x, y, z) => -((x - cx) * sy * cp + (y - cyy) * sp + (z - cz) * cy * cp), fd = this.focusDist();
     let best = 0, any = false;
     for (const q of this.subs) {
       const h = clamp(q.h, .4, 1.6), x = q.x, y = (q.y || 0) + q.h * .5, z = q.z, d = deep(x, y, z); if (d < .25) continue;
       const nx = ((x - cx) * cy - (z - cz) * sy) / (d * tan * asp) + s.sx, ny = ((y - cyy) * cp - (x - cx) * sy * sp - (z - cz) * cy * sp) / (d * tan) + s.sy, k = h / (d * tan);   // k: in half heights of the frame
       if (Math.abs(nx) > 1 + k * .35 / asp || Math.abs(ny) > 1 + k * .35) continue;
-      const f = k / 2, blur = s.ap * s.ap * .3 * Math.abs(1 - fd / d); any = true; best = Math.max(best, f * clamp(1 - blur / Math.min(f * .1, .03), 0, 1) * (q === this.sub ? 1 : .7 * clamp(1.6 - .9 * Math.max(Math.abs(nx), Math.abs(ny)), .4, 1)));
+      const f = k / 2, blur = this.blurK(fd) * Math.abs(1 - fd / d); any = true; best = Math.max(best, f * clamp(1 - blur / Math.min(f * .1, .03), 0, 1) * (q === this.sub ? 1 : .7 * clamp(1.6 - .9 * Math.max(Math.abs(nx), Math.abs(ny)), .4, 1)));
     }
     if (!any) best = 1 / (s.dist * tan * 2);
     return best * fh;
@@ -456,7 +537,8 @@ export class Photo {
     if (!this.ex) {
       st.inset = "auto"; st.left = Math.round((W - panel - vw) / 2) + "px"; st.top = Math.round((H - strip - vh) / 2) + "px"; st.width = vw + "px"; st.height = vh + "px";
       const f = this.el.querySelector(".frame"); f.style.cssText = `left:${st.left};top:${st.top};width:${vw}px;height:${vh}px`; f.className = "frame " + this.s.border + (this.grid ? " thirds" : "");
-      f.querySelector(".line").textContent = this.s.border === "caption" ? this.caption() : "";
+      const mo = this.s.border === "caption" && this.s.moment ? this.moment : ""; f.classList.toggle("two", !!mo);
+      f.querySelector(".line").textContent = this.s.border === "caption" ? (mo ? mo + "\n" : "") + this.caption() : "";
       f.querySelector(".stamp").textContent = this.s.stamp && this.s.border !== "none" ? STAMP : "";
     }
     return { w: vw, h: vh, fw, fh };
@@ -474,7 +556,7 @@ export class Photo {
     const w = this.w, RT = (o) => new THREE.WebGLRenderTarget(4, 4, Object.assign({ minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, depthBuffer: false }, o));
     this.hdrA = w.makeRT(4, 4, false); this.hdrB = w.makeRT(4, 4, false); this.dev = RT(); this.acc = RT({ type: w.rt.texture.type }); this.tiny = RT({ minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.tiny.setSize(64, 36);
     const mat = (fs, u, o) => new THREE.ShaderMaterial(Object.assign({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false }, o)), U = (value) => ({ value });
-    this.lens = mat(LENS, { tIn: U(this.hdrA.texture), tDepth: U(w.rt.depthTexture), uInvProj: U(new THREE.Matrix4()), uRes: U(new THREE.Vector2()), uAp: U(0), uMaxR: U(1), uFd: U(5), uExp: U(1), uShaft: U(0), uN: U(new THREE.Vector3(0, 0, 1)), uLs: U(new THREE.Vector3()), uShC: U(new THREE.Color()) });
+    this.lens = mat(LENS, { tIn: U(this.hdrA.texture), tDepth: U(w.rt.depthTexture), uInvProj: U(new THREE.Matrix4()), uRes: U(new THREE.Vector2()), uAp: U(0), uBok: U(0), uMaxR: U(1), uFd: U(5), uExp: U(1), uShaft: U(0), uN: U(new THREE.Vector3(0, 0, 1)), uLs: U(new THREE.Vector3()), uShC: U(new THREE.Color()) });
     const pal = ["#0a0a0c", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d", "#5a5852", "#e8862e", "#82dd6f", "#efd54e", "#7b95ff", "#e07ce8", "#7fe0e2", "#f1efe6"].map((h) => { const c = new THREE.Color(h); return new THREE.Vector3(c.r, c.g, c.b); });
     this.film = mat(DEVELOP, { tIn: U(w.postRT.texture), uRes: U(new THREE.Vector2()), uCon: U(0), uSat: U(0), uWarm: U(0), uVig: U(0), uGrain: U(0), uSeed: U(new THREE.Vector2()), uFilm: U(0), uPal: U(pal) });
     const RAMP = " .`:-+=<%&#$@", N = RAMP.length, cv = document.createElement("canvas"); cv.width = N * 24; cv.height = 40;
@@ -518,23 +600,36 @@ export class Photo {
     if (s.lamp !== 1 && w.P.parts.bulbMat) { const b = w.P.parts.bulbMat.color; setV(b, b.clone().multiplyScalar(Math.max(.1, Math.min(1.3, s.lamp)))); if (w.bloom) set(w.bloom.material, "opacity", w.bloom.material.opacity * Math.min(1.4, s.lamp)); }
     set(w.nightLight, "intensity", w.nightLight.intensity * s.fill); set(w.ambient, "intensity", w.ambient.intensity * (.25 + .75 * s.fill));
     for (const rl of w.roomLights) set(rl.L, "intensity", rl.L.intensity * s.room);
+    for (const q of [...(w.fixShadow || []), ...(w.fixLights || [])]) set(q.L, "intensity", q.L.intensity * s.room);   // the torches too: they carry the rooms (fixtures.js)
+    set(bounceU, "value", bounceU.value * Math.min(1, s.room));   // and their light off the walls (bounce.js), baked from them
     set(pm.uFogDark, "value", s.room < .5 ? 1 : pm.uFogDark.value);
+    /* the torches' shadow maps are drawn by the game a few at a time (fixtures.js), and not at all while the clock is
+       stopped: so the photograph's own changes (the subject turned, the scene let move) would show the old shadows */
+    this.keySl = null; this.shNow = [s.turn, this.sub?.name, this.live ? performance.now() : 0].join();
+    if (this.shNow !== this.shDone && w.fixShadow) { for (const q of w.fixShadow) if (q.f) { q.L.shadow.needsUpdate = true; q.drawn = null; } }
     // ---- and ours
     const col = this.lightColour(); this.lightAt = null;
     if (s.key > 0) {
-      const p = this.lightAt = this.lightPos(), rl = this.borrow(set, setV), L = rl.L;
-      setV(L.position, p); setV(L.color, col); set(L, "intensity", 5 * s.key); set(L, "distance", 9 + 2 * s.lr); set(L, "decay", 1.5);
-      setV(pm.uPh.value, p.x, p.y, p.z, s.key * .5); setV(pm.uPhC.value, col); set(pm.uPhR, "value", 3.2); set(pm.uPhZ, "value", this.sd);
+      /* a flash: on the camera, a hand's width over the lens (pulled in short of a wall), falling off as light does (the
+         square of the distance) and as bright on the subject at any distance: what's behind drops to black */
+      const fr = s.flash ? Math.max(.4, cam.position.distanceTo(this.fp) - .05) : 0;
+      const p = this.lightAt = s.flash ? this.lightPos(s.yaw / D, s.pitch / D, fr).add(new THREE.Vector3(0, .12, 0)) : this.lightPos(), rl = this.borrow(set, setV), L = rl.L;
+      const fd2 = s.flash ? p.distanceTo(this.fp) : 0;
+      setV(L.position, p); setV(L.color, col); set(L, "intensity", s.flash ? 5 * s.key * Math.max(1, fd2 * fd2 / 2.2) : 5 * s.key); set(L, "distance", s.flash ? fd2 + 10 : 9 + 2 * s.lr); set(L, "decay", s.flash ? 2 : 1.5);
+      if (this.keySl) { const sg = this.shNow + "|" + p.toArray().map((v) => v.toFixed(3)) + "|" + L.distance; if (sg !== this.shSig || this.keySl !== this.lastKeySl) L.shadow.needsUpdate = true; this.shSig = sg; }   // its map only when it moved, or the scene did
+      setV(pm.uPh.value, p.x, p.y, p.z, s.key * .5); if (this.sub.e) setV(pm.uPhSub.value, this.sub.x, this.sub.z, (this.sub.y || 0) + this.sub.h, .2);   // the subject shades the lit air (world post: phSub_) setV(pm.uPhC.value, col); set(pm.uPhR, "value", 3.2); set(pm.uPhZ, "value", this.sd);
       for (const e of [w.P, ...w.ents]) if (e.uSelf?.rim) { const d = Math.hypot(e.dx - p.x, e.dz - p.z), k = .5 * Math.min(1.6, s.key) * Math.max(0, 1 - d / 8); setV(e.uSelf.rim.value, col.r * k, col.g * k, col.b * k); }
     } else for (const e of w.ents) if (e.uSelf?.rim) { const r = e.uSelf.rim.value; setV(r, r.clone().multiplyScalar(Math.max(s.lamp, s.fill * .5))); }
     setV(w.rimL.value, (this.lightAt || (w.lampLevel > .5 ? w.lampLight.position : w.nightLight.position)).clone().applyMatrix4(cam.matrixWorldInverse));
+    if (this.lastKeySl && this.lastKeySl !== this.keySl) this.lastKeySl.L.shadow.needsUpdate = true;   // given back to its torch: its own shadow again
+    this.lastKeySl = this.keySl; this.shDone = this.shNow;
     this.memory(undo, set);
     // ---- walls in the way
     setV(w.cutU.value, s.cut ? Math.max(0, dist - s.cutGap) : 0, .5);
     if (s.cut) for (const [, p] of w.props) if (p.pivot && p.group?.visible) { const z = -new THREE.Vector3(p.i % 80 + .5, .4, ((p.i / 80) | 0) + .5).applyMatrix4(cam.matrixWorldInverse).z; if (z < dist - .3) set(p.group, "visible", false); }
     if (s.cut) for (const q of this.subs) if (q !== this.sub && q.e && Math.hypot(q.x - cam.position.x, q.z - cam.position.z) < .75) set(q.e.group, "visible", false);   // and a body it would stand inside
     // ---- focus and dust out of focus
-    const A = s.ap * s.ap * .3; setV(w.dustMat.uniforms.uBk.value, A * w.renderer.domElement.height, this.fd, .05 * w.renderer.domElement.height);
+    const A = this.blurK(this.fd); setV(w.dustMat.uniforms.uBk.value, A * w.renderer.domElement.height, this.fd, .05 * w.renderer.domElement.height);
     set(w.dustMat.uniforms.uPx, "value", Math.max(1, Math.round(w.renderer.domElement.height / 270)));
     return () => { while (undo.length) undo.pop()(); };
   }
@@ -545,8 +640,8 @@ export class Photo {
   memory(undo, set) {
     const w = this.w, s = this.s, d = w.visData, mode = w.swal ? "none" : s.around, R = s.reach;
     set(w.mem3U, "value", mode === "mem" || mode === "whole" ? 1 : 0); set(w.memLU, "value", 6 * s.mk);
-    const stone = s.stone && !w.swal && !/planes/i.test(w.where?.dname || "");
-    if (stone && !this.rock) {
+    const rocky = !w.swal && !/planes/i.test(w.where?.dname || ""), stone = s.stone && rocky;
+    if (rocky && !this.rock) {
       const K = this.unk = new Uint8Array(w.memCur.length); this.rock = w.unknownStone(K); w.scene.add(this.rock);
       const un = K.slice();   // it thins out away from what's known, raggedly, rather than ending in a straight edge
       for (let i = 0; i < K.length; i++) if (un[i]) {
@@ -555,7 +650,8 @@ export class Photo {
         K[i] = Math.max(1, 255 * clamp(1 - (near - 2 + 1.6 * Math.sin(x * 1.7 + y * 2.3) * Math.sin(y * 1.1 - x * .6)) / 4.5, 0, 1) * clamp(Math.min(x, 79 - x, y, 20 - y) / 2.2, 0, 1));
       }
     }
-    if (this.rock) set(this.rock, "visible", stone);
+    if (this.rock) set(this.rock, "visible", rocky);
+    set(w.sinkU, "value", rocky && !s.cut ? 1 : 0);   // the rock comes down to the ground where it stops being drawn (world dissolve, "rock"); not when walls give way: then it's cut open like the rest (sunk by the cut, it reshaped with every turn of the camera)
     const was = d.slice(), x0 = this.tgt.x, z0 = this.tgt.z, e = w.cam.matrixWorldInverse.elements, nearZ = s.cut ? this.sd - s.cutGap : -1, at = (i) => {
       let m = w.memCur[i];
       if (stone && this.unk[i]) { m = this.unk[i] / 255; if (m && nearZ > 0) { const x = i % 80 + .5, z = ((i / 80) | 0) + .5; m *= clamp((-(e[2] * x + e[6] * .5 + e[10] * z + e[14]) - nearZ + .5) / 3, 0, 1); } }   // the mass of it thins out toward the camera: cut like a wall, it would show that it's hollow if (R >= REACH || !m) return m;
@@ -565,6 +661,24 @@ export class Photo {
       const st = stone && this.unk[i], m = mode === "none" && !st ? 0 : at(i); d[i * 4 + 2] = m * 255;
       if (mode === "whole") d[i * 4] = Math.max(w.visCur[i], (st ? .4 : .62) * m) * 255;   // (mostly lit, and a little of memory's own light: there are more rooms than lights)
       else if (st && mode !== "mem") d[i * 4] = m * 255;
+    }
+    /* the tunnels' rock. NetHack never remembers stone (it's drawn blank), so out of sight the rock would come apart
+       right at the tunnel's edge and stand as thin see-through fins. In memory, the rock the hero has seen stands as
+       what's remembered does; and in any mode, the stone just behind rock that's drawn is drawn as much, fading
+       over a square or two, so the rock is a mass that comes apart further out, like a wall's far side */
+    if (this.rock) {
+      const stand0 = mode === "mem" || mode === "whole", cls = w.cls, n = w.memCur.length, sh = this.rockShown ||= new Float32Array(n);
+      const put = (i, m) => { if (m * 255 <= d[i * 4 + 2] && (stand0 || m * 255 <= d[i * 4])) return; d[i * 4 + 2] = Math.max(d[i * 4 + 2], m * 255); if (mode === "whole") d[i * 4] = Math.max(d[i * 4], .4 * m * 255); else if (!stand0) d[i * 4] = Math.max(d[i * 4], m * 255); };
+      const toCam = (x, y) => nearZ > 0 ? clamp((-(e[2] * (x + .5) + e[6] * .5 + e[10] * (y + .5) + e[14]) - nearZ + .5) / 3, 0, 1) : 1;   // thinning out toward the camera, as the stone does
+      if (stand0) for (let i = 0; i < n; i++) if (w.isRock(i % 80, (i / 80) | 0)) { const x = i % 80, y = (i / 80) | 0, u = R >= REACH ? 1 : clamp((R - Math.hypot(x + .5 - x0, y + .5 - z0)) / (R * .5), 0, 1); put(i, u * u * (3 - 2 * u) * toCam(x, y)); }
+      for (let i = 0; i < n; i++) sh[i] = w.isRock(i % 80, (i / 80) | 0) ? Math.max(d[i * 4], stand0 ? d[i * 4 + 2] : 0) / 255 : 0;
+      for (let i = 0; i < n; i++) {
+        if (cls[i] !== 0 && cls[i] !== 255) continue;
+        const x = i % 80, y = (i / 80) | 0; let m = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if ((dx || dy) && X >= 0 && Y >= 0 && X < 80 && Y < 21) m = Math.max(m, sh[Y * 80 + X] * clamp(1 - (Math.hypot(dx, dy) - 1) / 1.4, 0, 1)); }
+        if (m) m *= toCam(x, y);
+        if (m > .01) put(i, m);
+      }
     }
     w.visTex.needsUpdate = true; undo.push(() => { d.set(was); w.visTex.needsUpdate = true; });
     const stand = mode === "mem" || mode === "whole", v = (i) => Math.max(w.visCur[i], stand ? at(i) : 0);
@@ -583,15 +697,25 @@ export class Photo {
   }
   lightColour() { const c = this.w.C(this.s.tone < .5 ? "#93a3c4" : "#d8d2c3"), k = this.s.tone < .5 ? this.s.tone * 2 : this.s.tone * 2 - 1; return c.lerp(this.w.C(this.s.tone < .5 ? "#d8d2c3" : "#ffac60"), k); }
   /* round the subject, but never in or behind a wall */
-  lightPos() {
-    const s = this.s, w = this.w, a = s.az * D, e = s.el * D, o = this.fp; let hx = Math.sin(a) * Math.cos(e), hz = Math.cos(a) * Math.cos(e), r = s.lr;
-    for (let q = .3; q < r; q += .1) { const x = Math.floor(o.x + hx * q), z = Math.floor(o.z + hz * q), y = o.y + Math.sin(e) * q; if (w.isSolid(x, z) && y < (w.lowWall(x, z) ? .5 : 1.4)) { r = Math.max(.35, q - .2); break; } }
+  lightPos(az = this.s.az, el = this.s.el, lr = this.s.lr) {
+    const w = this.w, a = az * D, e = el * D, o = this.fp; let hx = Math.sin(a) * Math.cos(e), hz = Math.cos(a) * Math.cos(e), r = lr;
+    for (let q = .3; q < r; q += .1) { const x = Math.floor(o.x + hx * q), z = Math.floor(o.z + hz * q), y = o.y + Math.sin(e) * q; if ((w.isSolid(x, z) && y < (w.lowWall(x, z) ? .5 : 1.4)) || w.kAt(x, z) === 4) { r = Math.max(.35, q - .2); break; } }   // (a doorway too: a light out in the corridor lights the room only through it)
     if (r < .9) return new THREE.Vector3(o.x + hx * r, Math.max(.08, o.y + Math.max(Math.sin(e) * r, .9 - r)), o.z + hz * r);   // no room there: it goes up instead
     return new THREE.Vector3(o.x + hx * r, Math.max(.08, o.y + Math.sin(e) * r), o.z + hz * r);
   }
   /* a light with a shadow, lent by the rooms: one that isn't in use, else the one further from here; if its room is
      in the picture, a light without a shadow stands in for it */
   borrow(set, setV) {
+    const w = this.w;
+    if (w.look?.fixtures !== false && w.fixShadow?.length) {
+      /* while torches carry the rooms (fixtures.js) the room lights cast no shadow, and which do can't change without
+         recompiling every lit material: so it's one of the torches' shadowed lights, the one furthest from here, and
+         if a torch was using it an unshadowed light stands in for that torch */
+      const far = (q) => (q.f ? Math.hypot(q.f.pos.x - this.tgt.x, q.f.pos.z - this.tgt.z) : 1e9), sl = w.fixShadow.reduce((a, b) => (far(b) > far(a) ? b : a));
+      if (sl.f && sl.L.intensity > 0) { const sp = w.fixLights.find((q) => q.L.intensity === 0); if (sp) { setV(sp.L.position, sl.L.position); setV(sp.L.color, sl.L.color); set(sp.L, "distance", sl.L.distance); set(sp.L, "decay", sl.L.decay); set(sp.L, "intensity", sl.L.intensity); } }
+      sl.drawn = null; this.keySl = sl;   // drawn from here now: the game draws it again for its torch when it next can
+      return sl;
+    }
     const R = this.w.roomLights, d = (r) => (r.zone && r.level > .03 ? Math.hypot(r.zone.cx - this.tgt.x, r.zone.cz - this.tgt.z) : 1e3);
     const rl = d(R[1]) >= d(R[0]) ? R[1] : R[0];
     if (d(rl) < 1e3) { const sp = R.slice(2).find((r) => d(r) === 1e3); if (sp) { setV(sp.L.position, rl.L.position); set(sp.L, "distance", rl.L.distance); set(sp.L, "decay", rl.L.decay); set(sp.L, "intensity", rl.L.intensity); } }
@@ -610,7 +734,7 @@ export class Photo {
     const w = this.w, s = this.s, r = w.renderer, pm = w.postMat.uniforms, lu = this.lens.uniforms, cam = w.cam;
     pm.uStage.value = 1; r.setRenderTarget(this.hdrA); r.render(w.postScene, w.postCam);
     lu.uInvProj.value.copy(cam.projectionMatrixInverse); lu.tDepth.value = w.rt.depthTexture; lu.uFd.value = this.fd; lu.uExp.value = 2 ** s.exp;
-    lu.uAp.value = s.ap * s.ap * .3 * w.rtH; lu.uMaxR.value = Math.max(1, Math.min(lu.uAp.value, .05 * w.rtH));
+    lu.uAp.value = this.blurK(this.fd) * w.rtH; lu.uBok.value = Math.max(0, BOKEH.findIndex((b) => b[0] === s.bokeh)); lu.uMaxR.value = Math.max(1, Math.min(lu.uAp.value, .05 * w.rtH));
     { const a = s.ft * D, b = s.fs * D; lu.uN.value.set(Math.sin(b) * Math.cos(a), Math.sin(a), Math.cos(a) * Math.cos(b)); }
     lu.uShaft.value = 0;
     if (s.shaft > 0 && (this.lightAt || w.lampLevel > .1)) {
@@ -682,6 +806,23 @@ export class Photo {
     const where = !wh ? "" : /Dungeons of Doom/.test(wh.dname) ? `dungeon level ${wh.depth}` : `${wh.dname.replace(/^The /, "the ")}, level ${wh.depth}`;
     return [name, where, turn ? `turn ${turn}` : ""].filter(Boolean).join(", ");
   }
+  /* what just happened, in the game's own words: the messages of the move the photograph stops (taken when it opens).
+     A kill is the moment if there was one, with what did it, which NetHack's "You kill the jackal!" doesn't say: a
+     missile or a beam named in the same move ("The dagger hits the jackal."), a kick, else what's in your hands (the
+     inventory says: gear.js) or your bare hands. A death is the blow and "You die...". Else the last thing said */
+  momentNow() {
+    const w = this.w, DULL = /^(You see here|You see no objects|There is a|There are|Things that are here|You have a little trouble|Never mind|Unknown command|You read:|Hello|Welcome|Be careful|Restoring|Saving|--More--)/;
+    const ms = (w.port?.messages || []).map((m) => String(m.text || "").trim()).filter((t) => t && !DULL.test(t) && !/\?\s*\[/.test(t)); if (!ms.length) return null;
+    const die = ms.findIndex((t) => /\bYou die\.\.\./.test(t)); if (die >= 0) return { said: (die > 0 ? ms[die - 1] + " " : "") + ms[die] };
+    const k = ms.findLastIndex((t) => /^You (kill|destroy)\b/.test(t)); if (k < 0) return { said: ms[ms.length - 1] };
+    /* only the blow that did it: the message just before (a pet's fight earlier in the move isn't how) */
+    const prev = k > 0 ? ms[k - 1] : "", shot = prev.match(/^(?:The|Your) ((?:[a-z-]+ ){0,3}?[a-z-]+) (?:hits|strikes|blasts|burns|freezes|shocks|zaps) (?:the |it\b|[A-Z])/);
+    let how = "";
+    if (shot) how = "with " + (/^[aeiou]/.test(shot[1]) ? "an " : "a ") + shot[1];
+    else if (/^You kick\b/.test(prev)) how = "with a kick";
+    else if (!prev || /^You (hit|smite|strike|bash|whack|thrust|slash)\b/.test(prev)) { const wep = w.gear?.wep?.n; how = wep ? "with " + (/^[aeiou]/.test(wep) ? "an " : "a ") + wep : "with your bare hands"; }
+    return { said: ms[k], how };
+  }
   /* the picture at print size: its own pixels, each a whole number of the file's */
   async render() {
     const w = this.w, s = this.s, k = Math.max(1, Math.round(2880 / Math.max(w.rtW, w.rtH)));
@@ -690,15 +831,16 @@ export class Photo {
     try {
       w.renderer.setSize(this.ex[0], this.ex[1], false); w.upMat.uniforms.uScale.value.set(k, k); w.dustMat.uniforms.uScr.value.set(...this.ex);
       if (keepAcc) { const undo = this.apply(); this.present(this.acc.texture); undo(); } else this.shot();
-      cv = document.createElement("canvas"); const b = s.border === "none" ? 0 : Math.round(Math.min(...this.ex) * .045), foot = s.border === "caption" ? Math.round(b * 2.1) : b;
+      const mo = s.border === "caption" && s.moment ? this.moment : "";
+      cv = document.createElement("canvas"); const b = s.border === "none" ? 0 : Math.round(Math.min(...this.ex) * .045), foot = s.border === "caption" ? Math.round(b * (mo ? 3.1 : 2.1)) : b;
       cv.width = this.ex[0] + 2 * b; cv.height = this.ex[1] + b + foot; const g = cv.getContext("2d");
       g.fillStyle = s.border === "black" ? "#000" : "#efece4"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(w.renderer.domElement, b, b);
-      if (s.border === "caption") { g.font = `italic ${Math.round(b * .62)}px "IM Fell English", Georgia, serif`; g.fillStyle = "#4a463f"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(this.caption(), cv.width / 2, b + this.ex[1] + foot / 2, this.ex[0]); }
+      if (s.border === "caption") { g.font = `italic ${Math.round(b * .62)}px "IM Fell English", Georgia, serif`; g.fillStyle = "#4a463f"; g.textAlign = "center"; g.textBaseline = "middle"; if (mo) { g.fillText(mo, cv.width / 2, b + this.ex[1] + foot * .3, this.ex[0]); g.font = `italic ${Math.round(b * .44)}px "IM Fell English", Georgia, serif`; g.fillStyle = "#6e695f"; g.fillText(this.caption(), cv.width / 2, b + this.ex[1] + foot * .58, this.ex[0]); } else g.fillText(this.caption(), cv.width / 2, b + this.ex[1] + foot / 2, this.ex[0]); }
       // the studio's stamp, small in the border's bottom right, as a darkroom stamps its prints (under the line, on a caption print)
       if (s.stamp && s.border !== "none") {
         g.font = `500 ${Math.round(b * .2)}px "IBM Plex Mono", Menlo, monospace`; g.fillStyle = s.border === "black" ? "#5a5650" : "#a29d92"; g.textAlign = "right"; g.textBaseline = "middle";
         if ("letterSpacing" in g) g.letterSpacing = `${Math.round(b * .05)}px`;
-        g.fillText(STAMP, cv.width - b, s.border === "caption" ? b + this.ex[1] + foot * .86 : b + this.ex[1] + b / 2);
+        g.fillText(STAMP, cv.width - b, s.border === "caption" ? b + this.ex[1] + foot * (mo ? .88 : .86) : b + this.ex[1] + b / 2);
       }
     } finally { this.ex = null; const acc = this.exposed; w.resize(); if (acc) { this.exposed = false; } this.redraw(); }
     return new Promise((res) => cv.toBlob(res, "image/png"));
@@ -720,8 +862,31 @@ export class Photo {
   flashFrame() { const f = this.el.querySelector(".frame"); f.classList.remove("snap"); void f.offsetWidth; f.classList.add("snap"); }
 
   // ---------------------------------------------------------------- moving about
+  /* for filming (a trailer): o turns the camera round what it looks at, p pushes in toward it (Shift: the other way
+     round, or out). Each eases in, holds its speed, and eases out to a stop at a second press; the two run on their
+     own, so they go together (a turn while pushing in). The same key the other way eases out first, then turns back */
+  glide(kind, dir) {
+    const ms = this.moves ||= {}, m = ms[kind];
+    if (m && m.want && m.dir === dir) { m.want = 0; m.next = null; return; }   // the same again: ease out
+    if (m && m.v > 0 && m.dir !== dir) { m.want = 0; m.next = dir; return; }   // the other way: ease out, then back
+    ms[kind] = { dir, v: m ? m.v : 0, want: 1, next: null }; this.flyT = performance.now(); this.redraw();
+  }
+  glideStep(dt) {
+    const EASE = 1.5, s = this.s;
+    for (const kind of ["orbit", "push"]) {
+      const m = this.moves[kind]; if (!m) continue;
+      m.v = clamp(m.v + (m.want ? dt : -dt) / EASE, 0, 1);
+      const k = m.v * m.v * (3 - 2 * m.v);   // smoothstep: no jolt at either end
+      if (kind === "orbit") s.yaw = wrap(s.yaw + m.dir * .32 * k * dt);   // about 18 degrees a second
+      else s.dist = Math.max(.3, s.dist * Math.exp(-m.dir * .16 * k * dt));   // about a sixth of the way a second
+      if (!m.want && m.v <= 0) { delete this.moves[kind]; if (m.next) this.glide(kind, m.next); }
+    }
+    this.sync(); this.redraw();
+  }
   fly() {
-    const t = performance.now(), dt = Math.min(.05, (t - (this.flyT || t)) / 1000); this.flyT = t; if (!this.keys.size || this.run) return;
+    const t = performance.now(), dt = Math.min(.05, (t - (this.flyT || t)) / 1000); this.flyT = t;
+    if (this.moves && Object.keys(this.moves).length && !this.run) this.glideStep(dt);
+    if (!this.keys.size || this.run) return;
     const s = this.s, K = this.keys, v = s.dist * 2 * Math.tan(fovOf(s.lens) / 2) * .6 * dt, r = (a, b) => (K.has(a) ? 1 : 0) - (K.has(b) ? 1 : 0);
     const ax = r("ArrowRight", "ArrowLeft"), az = r("ArrowDown", "ArrowUp"), ay = r("PageUp", "PageDown"), ro = r("x", "z"), le = r("=", "-");
     if (!(ax || az || ay || ro || le)) return;
@@ -740,6 +905,7 @@ export class Photo {
     if (slide) return;   // a slider or a list has its own use for these
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (/^(Arrow|PageUp|PageDown)/.test(k) || "zx-=".includes(k)) { e.preventDefault(); this.keys.add(k); return; }
+    if ((k === "o" || k === "p") && !e.repeat) { e.preventDefault(); this.glide(k === "o" ? "orbit" : "push", e.shiftKey ? -1 : 1); return; }
     const act = { Escape: () => (this.hidden ? this.hide(false) : this.close()), Tab: () => this.nextSubject(e.shiftKey ? -1 : 1), ",": () => this.step(-1), ".": () => this.step(1), v: () => this.variant(), " ": () => this.setLive(!this.live), n: () => this.stepTime(), g: () => { this.grid = !this.grid; this.w.resize(); }, h: () => this.hide(!this.hidden), r: () => this.reset(), s: () => this.take("save"), Enter: () => this.take("save"), c: () => this.take("copy") }[k];
     if (act) { e.preventDefault(); if (!e.repeat || k === "n") act(); }
   }
@@ -778,12 +944,12 @@ export class Photo {
   redoThumb(id) { (this.thumbQ ||= []).push(id); }
   thumb() {
     const id = this.thumbQ.shift(), cv = this.el.querySelector(`.strip [data-setup="${id}"] canvas`); if (!cv) return;
-    const keep = { s: this.s, tgt: this.tgt.clone(), fp: this.fp.clone(), home: this.home, setup: this.setup, m: this.metering, v: this.variants[id] };
+    const keep = { s: this.s, tgt: this.tgt.clone(), fp: this.fp.clone(), home: this.home, setup: this.setup, m: this.metering, v: this.variants[id], own: this.own };
     try {
       this.thumbing = true;
       if (this.use(id, this.variants[id] || 0, true)) { if (this.metering) { this.metering.n = 2; const sy = this.sync; this.sync = () => {}; this.meter(); this.sync = sy; } this.shot(); cv.getContext("2d").drawImage(this.w.renderer.domElement, 0, 0, cv.width, cv.height); }
     } catch (e) { console.warn("[photo] thumb", id, e); } finally {
-      this.thumbing = false; delete this.sync; this.s = keep.s; this.tgt.copy(keep.tgt); this.fp.copy(keep.fp); this.home = keep.home; this.setup = keep.setup; this.metering = keep.m;
+      this.thumbing = false; delete this.sync; this.s = keep.s; this.tgt.copy(keep.tgt); this.fp.copy(keep.fp); this.home = keep.home; this.setup = keep.setup; this.metering = keep.m; this.own = keep.own;
     }
   }
   drawStrip(av) {
@@ -807,7 +973,7 @@ export class Photo {
       h += `</div></details>`;
     });
     h += `<div class="acts"><button data-do="save"><kbd>s</kbd>save</button><button data-do="copy"><kbd>c</kbd>copy</button><button data-do="live"><kbd>Space</kbd><span class="lv">let it move</span></button><button data-do="tick"><kbd>n</kbd>a moment on</button><button data-do="reset"><kbd>r</kbd>undo changes</button><button data-do="hide"><kbd>h</kbd>hide</button><button data-do="close"><kbd>Esc</kbd>back</button></div>`
-      + `<p class="help">drag: round &middot; Shift+drag: across &middot; Alt+drag: look about &middot; wheel: nearer &middot; Shift+wheel: lens &middot; arrows, PgUp PgDn: move &middot; click: focus &middot; <kbd>,</kbd> <kbd>.</kbd> setups &middot; <kbd>g</kbd> thirds</p></aside><div class="strip"></div>`;
+      + `<p class="help">drag: round &middot; Shift+drag: across &middot; Alt+drag: look about &middot; wheel: nearer &middot; Shift+wheel: lens &middot; arrows, PgUp PgDn: move &middot; click: focus &middot; <kbd>,</kbd> <kbd>.</kbd> setups &middot; <kbd>g</kbd> thirds &middot; <kbd>o</kbd> turn round it, <kbd>p</kbd> push in (Shift: the other way; again: ease to a stop)</p></aside><div class="strip"></div>`;
     el.innerHTML = h; document.body.appendChild(el);
     this.pointer(el.querySelector(".stage"));
     const ctl = new Map(CTL.flatMap(([, r]) => r.map((x) => [x[0], x])));
@@ -815,7 +981,10 @@ export class Photo {
       const k = e.target.dataset?.k; if (!k) return; const s = this.s, c = ctl.get(k);
       if (e.target.type === "checkbox") s[k] = e.target.checked; else if (Array.isArray(c[2])) s[k] = e.target.value;
       else if (k === "lens") this.zoomLens(Math.exp(+e.target.value)); else if (k === "turn") s.turn = s.yaw + e.target.value * D; else if (k === "az") s.az = wrap(e.target.value * D + s.yaw) / D; else s[k] = +e.target.value;
-      if (["aspect", "border", "stamp", "shutter", "around", "reach", "stone", "chunk"].includes(k)) { this.keep[k] = s[k]; e.target.blur(); }
+      if (["aspect", "border", "stamp", "shutter", "around", "reach", "stone", "chunk", "asis", "bokeh", "moment"].includes(k)) { this.keep[k] = s[k]; e.target.blur(); }
+      if (k === "asis") for (const q of LIGHTK) s[q] = s.asis ? BASE[q] : this.own[q];   // on: the game's light; off: the setup's again
+      if (k === "flash" && s.flash && !s.key) s.key = 2.4;   // a flash that fires
+      if (k === "moment") this.layout();
       if (k === "film") e.target.blur();
       if (k === "px") { s.chunk = this.keep.chunk = false; this.keep.px = s.px; }   // your own size, from here on
       if (k === "chunk" && s.chunk) { delete this.keep.px; s.px = this.px0; }   // back to the setup's
@@ -842,6 +1011,7 @@ export class Photo {
       const v = k === "turn" ? (s.turn === null ? wrap((this.sub.e?.group.rotation.y || 0) - s.yaw) : wrap(s.turn - s.yaw)) / D : k === "px" ? this.px || s.px : k === "az" ? wrap(s.az * D - s.yaw) / D : s[k];
       if (document.activeElement !== i) i.value = k === "lens" ? Math.log(v) : v; const o = i.nextElementSibling; if (o) o.textContent = fmt(v);
     }
+    for (const k of LIGHTK) { const off = !!s.asis || (s.flash && ["az", "el", "lr"].includes(k)), i = this.el.querySelector("#ph_" + k); if (i) { i.disabled = off; i.previousElementSibling?.classList.toggle("off", off); i.closest("label.chk")?.classList.toggle("off", off); } }
     const lv = this.el.querySelector(".lv"); if (lv) lv.textContent = this.live ? "stop it" : "let it move";
   }
   note(t) { const n = this.el.querySelector(".note"); n.textContent = t; n.classList.add("on"); clearTimeout(this.noteTO); this.noteTO = setTimeout(() => n.classList.remove("on"), 1500); }

@@ -202,6 +202,7 @@ function buildPeg(k, gear, lamp) {
 
   // ---- the head: the hood, or a helmet over a face in shadow
   const hd = parts.head = grp(inner, 0, headY, 0);
+  let helmEyes = null;   // (a visor moves them to its slit)
   const hoodUp = !helm && !/Samurai|Wizard|Tourist/.test(role || ""), furHood = hoodUp && role === "Valkyrie", hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
   const shade = mat("#120f0d", { roughness: 1 });
   if (hoodUp) {
@@ -236,13 +237,13 @@ function buildPeg(k, gear, lamp) {
   } else {
     part(Sp(hr, 8, 6), shade, 0, 0, 0, hd);
     if (role !== "Tourist") { const col = part(k.To(hr * .62, hr * .22, 5, 10), hoodM, 0, -hr * 1.02, -hr * .1, hd); col.rotation.x = PI / 2 + .25; }   // the hood, down (a tourist never had one)
-    if (helm) buildHelm(k, hd, helm, hr, metal);
+    if (helm) helmEyes = buildHelm(k, hd, helm, hr, metal);
   }
   // two points of light in the dark of the face: white, like the @ on the map
   /* in a hood, set back inside it. Bare-headed (or under a hat), higher on the face, under a brow of shadow:
      seen from the game's camera, eyes at the middle of a dark ball read as being at the chin */
   const bare = !hoodUp && !helm;
-  if (!g.blind) k.eyesOn(hd, "#e9e4d6", hr * .3, bare ? hr * .14 : -hr * .04, hoodUp ? hr * .7 : bare ? hr * 1.0 : hr * 1.06, hr * .1, .85);
+  if (!g.blind) k.eyesOn(hd, "#e9e4d6", hr * .3, helmEyes ? helmEyes.y : bare ? hr * .14 : -hr * .04, helmEyes ? helmEyes.z : hoodUp ? hr * .7 : bare ? hr * 1.0 : hr * 1.06, hr * .1, .85);
   if (bare) { const br = part(new THREE.SphereGeometry(hr * 1.035, 10, 4, PI * .18, PI * .64, PI * .26, PI * .14), mat("#070605", { roughness: 1 }), 0, 0, 0, hd); br.userData.brow = true; }
   else part(Cy(hr * 1.05, hr * 1.05, hr * .3, 8, 1, true), mat(/towel/.test(g.blind) ? "#8a8478" : "#1b1816"), 0, 0, 0, hd);
   if (g.lenses) for (const sd of [-1, 1]) part(k.To(hr * .2, hr * .04, 4, 10), metal("#8a8f92"), sd * hr * .3, -hr * .02, hr * .9, hd);
@@ -444,23 +445,148 @@ export function fedora(k, hd, hr, col) {
   return hat;
 }
 
+/* A helmet's shell, lathed round the head: for each angle a round it (0 the face, ±PI the nape), it runs down from
+   th0(a) to th1(a) (angles from straight up), so one shell can be open at the face and long at the neck, or be only a
+   strip of it (a0..a1: a rib, a visor, a tier of a neck guard). r its radius, point how far the crown rises to a point,
+   flare how far the lower edge stands out, bulge(a, th) a push out (ribs, a snout), dent the hammer's work: all
+   times the head's radius */
+function helmShell(k, hd, hr, m, o) {
+  const A = o.A || 14, Rn = o.R || 5, a0 = o.a0 ?? -PI, a1 = o.a1 ?? PI, full = a1 - a0 >= PI * 2 - 1e-6, cols = full ? A : A + 1;
+  const pos = [], ix = [], y0 = o.y ?? hr * .06, z0 = o.z ?? -hr * .04;
+  const hsh = (x, y) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); };
+  for (let i = 0; i < cols; i++) {
+    const a = a0 + (a1 - a0) * i / A, t0 = o.th0 ? o.th0(a) : 0, t1 = o.th1(a);
+    for (let j = 0; j <= Rn; j++) {
+      const u = j / Rn, th = t0 + (t1 - t0) * u;
+      const r = hr * (o.r || 1.12) * (1 + (o.flare || 0) * Math.pow(u, 3)) * (o.bulge ? o.bulge(a, th) : 1) * (1 + (o.dent ? (hsh(i % A, j) - .5) * o.dent : 0));
+      const hz = Math.sin(th) * r, y = Math.cos(th) * r + (o.point || 0) * hr * Math.pow(Math.max(0, 1 - th / 1.25), 2.2);
+      pos.push(Math.sin(a) * hz, y + y0, Math.cos(a) * hz + z0);
+    }
+  }
+  for (let i = 0; i < A; i++) {
+    const i2 = full ? (i + 1) % A : i + 1;
+    for (let j = 0; j < Rn; j++) { const p = i * (Rn + 1) + j, q = i2 * (Rn + 1) + j; ix.push(p, p + 1, q, q, p + 1, q + 1); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix);
+  const ng = g.toNonIndexed(); ng.computeVertexNormals();
+  return k.part(ng, m, 0, 0, 0, hd);
+}
+/* where the shell is at angle a round and th down, as a point on the head */
+const helmAt = (hr, a, th, r = 1.12, y0 = .06, z0 = -.04) => new THREE.Vector3(Math.sin(a) * Math.sin(th) * r * hr, (Math.cos(th) * r + y0) * hr, (Math.cos(a) * Math.sin(th) * r + z0) * hr);
+const hsm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/* open at the face, down over the ears and the nape: front (the brow) and back are angles from straight up */
+const faceRim = (front, back, w0 = .55, w1 = 1.25) => (a) => front + (back - front) * hsm(w0, w1, Math.abs(a));
+
+/* a tube along points, its radius running from r0 to r1: a plume's tail, a horn */
+function helmTube(k, hd, pts, r0, r1, m, sides = 5) {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], d = b.clone().sub(a), L = d.length(), u0 = i / (pts.length - 1), u1 = (i + 1) / (pts.length - 1);
+    const c = k.part(k.Cy(r0 + (r1 - r0) * u1, r0 + (r1 - r0) * u0, L * 1.08, sides), m, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, hd);
+    c.quaternion.setFromUnitVectors(UP, d.normalize());
+  }
+}
+
+/* Helmets by what they look like, as NetHack has them: each known name wears its unknown one's look (objects.h), so
+   naming a helmet doesn't change it. A helmet has to read at forty pixels from above and in front: each has its own
+   outline (the plume's tail, the crest's fin, the visor's snout, the kabuto's flared tiers, the hard hat's brim) and
+   leaves the face open where the eyes are, or shows them through a slit. Returns where the eyes go, when it moves them */
 function buildHelm(k, hd, h, hr, metal) {
   const { part, Sp, Cy, Co, B, mat } = k;
-  const dome = (m, s) => part(new THREE.SphereGeometry(hr * (s || 1.13), 8, 4, 0, PI * 2, 0, PI * .55), m, 0, hr * .1, -hr * .04, hd);
-  if (/fedora/.test(h)) { fedora(k, hd, hr); return; }
-  if (/conical|cornuthaum|dunce/.test(h)) { const m = mat(/dunce/.test(h) ? "#a09a8a" : "#33304a"); part(Cy(hr * 1.4, hr * 1.4, hr * .07, 10), m, 0, hr * .6, 0, hd); const c = part(Co(hr * .9, hr * 3.6, 8), m, 0, hr * 2.4, -hr * .1, hd); c.rotation.x = -.12; return; }
-  if (/dented pot/.test(h)) { const m = metal("#4c4b48", { roughness: .55 }); part(Cy(hr * 1.12, hr * 1.05, hr * .95, 9), m, 0, hr * .7, 0, hd).rotation.z = .08; part(B(hr * 1.1, hr * .14, hr * .2), m, hr * 1.5, hr * .85, 0, hd); return; }
-  if (/crystal|brilliance/.test(h)) { dome(k.clear("#cfe0e6", .5, { roughness: .06 }), 1.2); return; }
-  if (/leather hat|leather helm/.test(h)) { dome(mat("#5b4630", { roughness: .7 })); return; }
-  if (/skull cap|orcish/.test(h)) { dome(metal("#5f5c57", { roughness: .6 }), 1.1); return; }
-  if (/hard hat|dwarvish/.test(h)) { const m = metal("#6f6a62"); dome(m); part(Cy(hr * 1.45, hr * 1.45, hr * .07, 10), m, 0, hr * .2, 0, hd); return; }
-  const m = metal("#8a8e91", { roughness: .34 });
-  dome(m); part(B(hr * .16, hr * .7, hr * .1), m, 0, -hr * .1, hr * 1.08, hd);   // dome and nasal
-  if (/plumed/.test(h)) for (let q = 0; q < 4; q++) part(Co(hr * .12, hr * 1.3, 4), mat("#5e2f2a"), 0, hr * (1.2 + q * .04), -hr * (.2 + q * .35), hd).rotation.x = -1 - q * .25;
-  else if (/crested/.test(h)) part(B(hr * .14, hr * .5, hr * 1.7), m, 0, hr * 1.18, -hr * .1, hd);
-  else if (/visored/.test(h)) part(new THREE.CylinderGeometry(hr * 1.16, hr * 1.16, hr * .5, 9, 1, true, -PI * .35, PI * .7), m, 0, hr * .05, 0, hd);
-  else if (/etched/.test(h)) part(Cy(hr * 1.14, hr * 1.14, hr * .1, 9), metal("#9a8a5a"), 0, hr * .2, -hr * .04, hd);
-  else if (/kabuto/.test(h)) { part(Cy(hr * 1.6, hr * 1.8, hr * .4, 9, 1, true), m, 0, hr * .05, -hr * .25, hd); for (const sd of [-1, 1]) part(Co(hr * .1, hr * 1.1, 3), metal("#9a8240"), sd * hr * .5, hr * 1.3, hr * .55, hd).rotation.z = -sd * .5; }
+  const look = /fedora/.test(h) ? "fedora" : /conical|cornuthaum|dunce/.test(h) ? "conical" : /dented pot/.test(h) ? "pot"
+    : /crystal|brilliance/.test(h) ? "crystal" : /etched|caution/.test(h) ? "etched" : /crested|opposite/.test(h) ? "crested"
+    : /visored|telepathy/.test(h) ? "visored" : /leather/.test(h) ? "leather" : /skull cap|orcish/.test(h) ? "orcish"
+    : /hard hat|dwarvish/.test(h) ? "hard" : /kabuto/.test(h) ? "kabuto" : /plumed|^helmet\b/.test(h) ? "plumed" : "plain";
+  const shell = (m, o) => helmShell(k, hd, hr, m, o);
+  const band = (m, th1, o = {}) => shell(m, Object.assign({ th0: (a) => th1(a) - (o.w || .16), th1, R: 1, r: (o.r || 1.12) + .035, A: o.A || 14 }, o));   // a band along the rim
+  const rib = (m, a, th1, w = .07, r = 1.15) => shell(m, { a0: a - w, a1: a + w, A: 1, R: 6, th1: () => th1, r });
+  const dark = mat("#100d0b", { roughness: 1 });
+  switch (look) {
+    case "fedora": fedora(k, hd, hr); return null;
+    case "conical": { const m = mat(/dunce/.test(h) ? "#a09a8a" : "#33304a"); part(Cy(hr * 1.4, hr * 1.4, hr * .07, 10), m, 0, hr * .6, 0, hd); const c = part(Co(hr * .9, hr * 3.6, 8), m, 0, hr * 2.4, -hr * .1, hd); c.rotation.x = -.12; return null; }
+    case "pot": { const m = metal("#4c4b48", { roughness: .55 }); const p = part(Cy(hr * 1.12, hr * 1.05, hr * .95, 9), m, 0, hr * .7, 0, hd); p.rotation.z = .08; part(k.To(hr * 1.08, hr * .06, 3, 12), m, 0, hr * .25, 0, hd).rotation.x = PI / 2; part(B(hr * 1.1, hr * .14, hr * .2), m, hr * 1.5, hr * .85, 0, hd); return null; }
+    case "crystal": {   // a helm of brilliance: cut from one crystal, its facets catching the lamp, a spark at the brow
+      const m = k.clear("#d6e8ee", .42, { roughness: .04, side: THREE.DoubleSide });
+      shell(m, { A: 9, R: 3, r: 1.2, point: .25, th1: faceRim(1.32, 2.05) });
+      if (k.lum) part(new THREE.OctahedronGeometry(hr * .13), k.lum("#cfeaff", 1.5), 0, hr * .5, hr * 1.12, hd);
+      return null;
+    }
+    case "etched": {   // a helm of caution: a round pale helm, its bands and ribs etched in gold
+      const m = metal("#a7abac", { roughness: .3 }), gold = metal("#a08a4a", { roughness: .3, metalness: .6 }), th1 = faceRim(1.36, 2.05);
+      shell(m, { point: .12, th1, flare: .08 });
+      band(gold, th1, { w: .14, flare: .08 });
+      for (const a of [0, PI / 2, -PI / 2, PI]) rib(gold, a, th1(a) - .1, .06, 1.14);
+      return null;
+    }
+    case "crested": {   // a helm of opposite alignment: bronze, closed at the cheeks, a stiff dark crest from brow to nape
+      const m = metal("#8c7142", { roughness: .38, metalness: .55 }), th1 = (a) => { const x = Math.abs(a); return x < .62 ? 1.5 : 1.5 + .62 * hsm(.62, 1.2, x); };
+      shell(m, { point: .08, th1, flare: .1 });
+      for (const sd of [-1, 1]) shell(m, { a0: sd > 0 ? .2 : -.95, a1: sd > 0 ? .95 : -.2, A: 4, R: 2, th0: () => 1.62, th1: () => 2.15, r: 1.13, flare: .05 });   // the cheek pieces, a slit between
+      part(B(hr * .14, hr * .42, hr * .1), m, 0, hr * .02, hr * 1.1, hd);   // the nose guard
+      const crest = mat("#2a201a", { roughness: 1 });
+      for (let q = 0; q < 8; q++) {
+        const f = -.55 + q / 7 * 2.35, p = helmAt(hr, 0, Math.abs(f), 1.12 + .28, .14), t = q === 0 || q === 7 ? .6 : 1;
+        const c = part(B(hr * .13, hr * .5 * t, hr * .42), crest, 0, p.y, f < 0 ? Math.abs(p.z) : -Math.abs(p.z), hd);
+        c.rotation.x = -f;
+      }
+      return null;
+    }
+    case "visored": {   // a helm of telepathy: a pointed bascinet, its visor drawn out to a snout, the eyes in the slit
+      const m = metal("#959a9d", { roughness: .3 }), th1 = faceRim(1.3, 2.2, .5, 1.3);
+      shell(m, { point: .5, th1, flare: .06 });
+      shell(m, { a0: -1.3, a1: 1.3, A: 8, R: 4, th0: () => 1.56, th1: (a) => 2.2 - .2 * Math.cos(a), r: 1.16, bulge: (a, th) => 1 + .38 * Math.pow(Math.cos(a), 6) * Math.sin(Math.min(PI, (th - 1.56) * 2.6)) });
+      for (let q = 0; q < 3; q++) part(B(hr * .05, hr * .05, hr * .05), dark, hr * (.22 + q * .1), -hr * (.2 + q * .06), hr * 1.32 - q * hr * .05, hd);   // breaths
+      band(metal("#6c7073"), th1, { w: .12, flare: .06 });
+      return { y: hr * .2, z: hr * 1.08 };
+    }
+    case "leather": {   // an elven leather helm: a close cap, a seam over the top, flaps falling to points by the ears
+      const m = mat("#5b4630", { roughness: .75 }), th1 = (a) => faceRim(1.34, 1.95)(a) + .42 * Math.exp(-Math.pow((Math.abs(a) - 1.1) / .28, 2));
+      shell(m, { r: 1.09, point: .14, th1 });
+      rib(mat("#3e2f20", { roughness: .8 }), 0, 2.2, .05, 1.11);
+      band(mat("#3e2f20", { roughness: .8 }), faceRim(1.34, 1.95), { w: .1 });
+      return null;
+    }
+    case "orcish": {   // an orcish helm: crude iron, beaten round unevenly, low over the eyes, a spike
+      const m = metal("#4a4440", { roughness: .62 }), th1 = faceRim(1.52, 1.95, .5, 1.1);
+      shell(m, { r: 1.1, th1, dent: .16, A: 11, R: 4 });
+      band(mat("#2e2926", { roughness: .7 }), th1, { w: .18, dent: .12, A: 11 });
+      for (let q = 0; q < 9; q++) { const a = (q / 9 - .5) * PI * 1.9; part(Sp(hr * .07, 4, 3), metal("#6a625a"), ...helmAt(hr, a, th1(a) - .1, 1.17).toArray(), hd); }   // rivets
+      part(Co(hr * .14, hr * .55, 4), metal("#5e5650"), 0, hr * 1.42, -hr * .1, hd).rotation.x = -.15;
+      return null;
+    }
+    case "hard": {   // a dwarvish iron helm: round and tall, a ridge over it, a brim all round
+      const m = metal("#6f6a62"), th1 = faceRim(1.42, 1.75);
+      shell(m, { r: 1.13, point: .1, th1 });
+      rib(m, 0, 1.55, .06, 1.18);
+      const br = part(Cy(hr * 1.55, hr * 1.5, hr * .06, 12), m, 0, hr * .2, hr * .05, hd); br.rotation.x = .1;
+      return null;
+    }
+    case "kabuto": {   // a kabuto: a ribbed bowl lacquered dark, a neck guard flaring in tiers, gold horns at the brow
+      const lac = metal("#2a2422", { roughness: .3, metalness: .3 }), lace = mat("#7a2a24", { roughness: .7 }), gold = metal("#b0903f", { roughness: .3, metalness: .65 });
+      shell(lac, { A: 16, r: 1.12, point: .06, th1: faceRim(1.36, 1.6), bulge: (a) => 1 + .035 * Math.cos(a * 8) });
+      for (let q = 0; q < 3; q++) {
+        const t0 = 1.55 + q * .2, o = { a0: .75, a1: PI * 2 - .75, A: 12, R: 1, th0: () => t0, th1: () => t0 + .3, r: 1.2 + q * .13, flare: .22 };
+        shell(lac, o);
+        band(lace, () => t0 + .3, { a0: o.a0, a1: o.a1, A: 12, flare: o.flare, w: .05, r: o.r + .02 });
+      }
+      for (const sd of [-1, 1]) { const f = part(B(hr * .08, hr * .5, hr * .42), lac, sd * hr * 1.15, hr * .05, hr * .55, hd); f.rotation.set(0, sd * .7, -sd * .25); }   // the turnbacks
+      for (const sd of [-1, 1]) helmTube(k, hd, [new THREE.Vector3(sd * hr * .12, hr * .55, hr * 1.1), new THREE.Vector3(sd * hr * .55, hr * 1.1, hr * 1.2), new THREE.Vector3(sd * hr * .85, hr * 1.85, hr * 1.05)], hr * .1, hr * .03, gold, 4);
+      return null;
+    }
+  }
+  // the helmet (as found, a plumed helmet): a nasal helm, rising a little to a point, a horsehair plume falling behind
+  const m = metal("#8a8e91", { roughness: .34 }), th1 = faceRim(1.38, 2.15);
+  shell(m, { point: .3, th1, flare: .08 });
+  band(metal("#62666a"), th1, { w: .14, flare: .08 });
+  part(B(hr * .16, hr * .66, hr * .1), m, 0, -hr * .04, hr * 1.1, hd);   // the nasal
+  if (look === "plumed") {
+    const red = mat("#7a2a24", { roughness: 1 }), top = helmAt(hr, 0, 0, 1.12).add(new THREE.Vector3(0, hr * .32, 0));
+    part(Cy(hr * .07, hr * .1, hr * .22, 5), m, top.x, top.y - hr * .1, top.z, hd);   // its holder
+    for (const sd of [-1, 0, 1]) {   // three locks of it, a little apart, so it's a tail and not a rope
+      const pts = []; for (let q = 0; q <= 7; q++) { const u = q / 7; pts.push(new THREE.Vector3(sd * hr * .13 * (.3 + u), top.y + hr * (.7 * Math.sin(u * PI * .85) - 1.9 * u * u + (sd ? -.08 : 0)), top.z + hr * (.15 - 1.75 * u))); }
+      helmTube(k, hd, pts, hr * (sd ? .2 : .27), hr * .07, red, 5);
+    }
+  }
+  return null;
 }
 
 function buildShield(k, am, s, hand, metal) {

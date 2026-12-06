@@ -86,7 +86,10 @@ if (world) {
   };
 }
 const loading = document.querySelector(".loading");
-globalThis.sdnethack = { port, view, world, sound };   // for poking at from the devtools console
+// the sound census (census.js): counts what happens in play that could make a sound; local test builds only
+let census = null;
+if (world && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) census = new (await import("./census.js")).Census({ port, world, sound });
+globalThis.sdnethack = { port, view, world, sound, census };   // for poking at from the devtools console
 // the pack folds away when you click its title
 document.querySelector(".invpanel")?.addEventListener("click", (e) => {
   if (e.target.closest(".head")) e.currentTarget.classList.toggle("folded");
@@ -374,6 +377,9 @@ const Module = {
     if (world?.ok) world.setModule(this);
     port.listSaves = !WIZ;   // the saved-games list before the name prompt (wizard mode won't restore them)
     port.onEnded = () => {
+      // quit before there was a hero (at "Shall I pick a character for you?" and the role menus, patch 0036):
+      // back to the title and "Who are you?", not a dead page
+      if (!hangup && !document.body.classList.contains("playing")) return location.reload();
       if (!hangup) return persistSaves(this);
       writeOutNow(this);
       hangupDone?.(true);

@@ -336,6 +336,8 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 #photo .frame .stamp{position:absolute;right:0;top:calc(100% + 3px);font:500 6.5px/6px var(--mono);letter-spacing:.14em;color:#a29d92;white-space:nowrap}
 #photo .frame.black .stamp{color:#5a5650}
 #photo .frame.caption .stamp{top:calc(100% + 25px)}
+#photo .frame.caption.two .line{white-space:pre;line-height:17px;font-size:12px}
+#photo .frame.caption.two .stamp{top:calc(100% + 40px)}
 #photo .frame.caption .line{background:#efece4;left:-12px;right:-12px;padding:2px 12px 12px;margin-top:0}   /* over the frame's border, so the line isn't cut */
 #photo .frame.thirds{background:
   linear-gradient(90deg,transparent calc(33.333% - .5px),rgba(216,210,195,.3) 0 calc(33.333% + .5px),transparent 0 calc(66.666% - .5px),rgba(216,210,195,.3) 0 calc(66.666% + .5px),transparent 0),
@@ -358,6 +360,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 #photo summary::before{content:"+ ";color:var(--ember)}
 #photo details[open] summary::before{content:"\2013  "}
 #photo .ctl{grid-template-columns:auto minmax(0,1fr) 5.5ch;gap:6px 10px;margin-top:8px;font-size:11.5px}
+#photo .ctl label.off,#photo .ctl input:disabled+output{opacity:.38}
 #photo .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;border-top:1px solid var(--rule);padding:10px 0 8px}
 #photo .help{margin:0;font-size:10.5px;line-height:1.6;color:var(--bone-faint)}
 #photo .help kbd{color:var(--bone-dim);margin:0}
@@ -400,13 +403,15 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label for="cYaw">Camera turn</label><input id="cYaw" type="range" min="-180" max="180" step="5"><output id="oYaw"></output>
         <label for="cLens">Lens</label><input id="cLens" type="range" min="18" max="135" step="1"><output id="oLens"></output>
         <label for="cRun">Run speed</label><input id="cRun" type="range" min="4" max="40" step="1"><output id="oRun"></output>
-        <label for="cFlora">Depth look (test)</label><input id="cFlora" type="range" min="0" max="12" step="1"><output id="oFlora"></output>
         <label for="cBounce">Bounce light</label><input id="cBounce" type="range" min="0" max="40" step="1"><output id="oBounce"></output>
+        <label for="cFill">Room fill</label><input id="cFill" type="range" min="0" max="1.5" step="0.05"><output id="oFill"></output>
         <label for="cHal">Halation</label><input id="cHal" type="range" min="0" max="1" step="0.05"><output id="oHal"></output>
         <label for="cMark">Zoomed out</label><select id="cMark"><option value="letter">Letters</option><option value="ring">Rings</option><option value="none">Figures only</option></select><output></output>
+        <label for="cFig">Figures</label><select id="cFig"><option value="1">As built</option><option value="1.1">10% larger</option><option value="1.2">20% larger</option></select><output></output>
         <label for="cMemo">Memory</label><select id="cMemo"><option value="letters">Letters</option><option value="built">Built</option><option value="none">Nothing</option></select><output></output>
-        <label for="cSnd">Sound</label><select id="cSnd"><option value="film">Cinematic</option><option value="dry">Close and dry</option><option value="lofi">Lo-fi</option><option value="sparse">Sparse</option><option value="off">Off</option></select><output></output>
-        <label for="cVol">Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05"><output id="oVol"></output>
+        <!-- sound is parked (off by default): Sound, Volume and F8 are hidden, still wired in main.js -->
+        <label for="cSnd" hidden>Sound</label><select id="cSnd" hidden><option value="film">Cinematic</option><option value="dry">Close and dry</option><option value="lofi">Lo-fi</option><option value="sparse">Sparse</option><option value="off">Off</option></select><output hidden></output>
+        <label for="cVol" hidden>Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05" hidden><output id="oVol" hidden></output>
         <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
         <label class="chk" for="cMem3"><input id="cMem3" type="checkbox"> Sokoban: memory built</label>
         <label class="chk" for="cFilm"><input id="cFilm" type="checkbox"> Film framing (wide frame, subtitles, status on top)</label>
@@ -414,6 +419,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label class="chk" for="cActs"><input id="cActs" type="checkbox"> What you can do, beside the square under the pointer</label>
         <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
         <label class="chk" for="cFix"><input id="cFix" type="checkbox"> Lit rooms lit by torches and strip lights (else sourceless)</label>
+        <label class="chk" for="cReach"><input id="cReach" type="checkbox"> Long light reach (test: torches, strip lights and windows reach twice as far)</label>
         <label class="chk" for="cCineC"><input id="cCineC" type="checkbox"> Cinematic camera (fights, arrivals, big kills)</label>
         <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
         <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>
@@ -439,7 +445,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
           <dt>Ctrl+P</dt><dd>earlier messages</dd>
           <dt>?</dt><dd>NetHack's help; its keys do everything else</dd>
           <dt>F2</dt><dd>text map</dd>
-          <dt>F8</dt><dd>sound style</dd>
+          <dt hidden>F8</dt><dd hidden>sound style</dd>
           <dt>F9</dt><dd>photo mode</dd>
         </dl>
         <p><a class="leave" href="text.html">Switch to plain text mode</a></p>
@@ -458,8 +464,9 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 <div id="nogl" hidden>This needs WebGL, and this browser didn't provide it. The <a href="text.html" style="color:inherit">plain text mode</a> works without it.</div>
 <script type="module" src="main.js"></script>
 <script>
-  // the title stays until you start: the first key or click takes it away
-  for (const ev of ["keydown", "pointerdown"]) addEventListener(ev, () => document.body.classList.add("untitled"), { once: true, capture: true });
+  // the title stays until you start: the first key or click takes it away. On pointerup, not pointerdown:
+  // taking it away slides the name prompt up, and a press on a saved name would lose its click as it moves
+  for (const ev of ["keydown", "pointerup"]) addEventListener(ev, () => document.body.classList.add("untitled"), { once: true, capture: true });
   // Look and ? give the keyboard straight back, or the next key you play draws a focus ring on them
   for (const el of document.querySelectorAll("#look > summary, #help > summary")) el.addEventListener("click", () => el.blur());
 </script>

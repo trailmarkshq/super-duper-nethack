@@ -265,7 +265,8 @@ export function buildGrimeChunk(world, c, group, cellRng, K) {
       fi++;
       if (!floorK(x + dx, y + dy)) continue;
       const rnd = cellRng(x, y, 110 + fi), u = .2 + rnd() * .6, a = dy ? x + u : y + u;
-      const fx = dy ? a : x + (dx > 0 ? 1 : 0), fz = dy ? y + 1 : a;
+      const ins = world.insetAt ? world.insetAt(x, y, dy ? u : (dx > 0 ? 1 : 0), dy ? 1 : u) : [0, 0];   // (kept levels: the face stands back)
+      const fx = (dy ? a : x + (dx > 0 ? 1 : 0)) + ins[0], fz = (dy ? y + 1 : a) + ins[1];
       const wet = world.seep(fx + dx * .3, fz + dy * .3);
       // ---- water down the wall
       if (wet > .25 && rnd() < wet * dripK * .7) {
@@ -403,7 +404,7 @@ export function buildGrimeChunk(world, c, group, cellRng, K) {
   // ---- the tunnels: water down the rock where it seeps, a puddle under it; webs where the air is still, in the
   // corners at the back of a dead end and the outside of a bend (thicker and more of them, deeper down)
   const corr = (x, y) => world.kAt(x, y) === K.CORR, rock = (x, y) => world.isRock(x, y);
-  if (!world.base) for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
+  if (!(world.base >= 1)) for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
     if (!corr(x, y) || !rock(x, y - 1)) continue;
     const rnd = cellRng(x, y, 150), ex = x + .25 + rnd() * .5;
     const face = (a, h, o) => rockFace(world, a, y, 0, -1, h, o);

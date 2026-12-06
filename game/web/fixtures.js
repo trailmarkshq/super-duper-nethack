@@ -19,6 +19,10 @@
 import * as THREE from "./three.js";
 const SH = 3, POOL = 8;   // shadowed fixture lights; unshadowed ones
 const TORCH = { col: "#ff9450", I: 4.6, dist: 4.6, decay: 1.55 }, TUBE = { col: "#cfe2db", I: 4, dist: 4.8, decay: 1.4 };
+/* daylight down a window well (basement.js wellsFor): warm, soft, out over the patch of floor it falls on */
+const WIN = { col: "#ffdcae", I: 3.6, dist: 5.2, decay: 1.35 };
+/* the second level's strip lights (still kept, depth.js care): warm white tubes, not the cold ones further down */
+const TUBE_KEPT = { col: "#f4e4c8", I: 4, dist: 4.8, decay: 1.4 };
 const FLOOR = new Set([2, 7, 11]);   // K.ROOM, K.FEAT, K.FOUNT
 const DOOR = 4, STAIRS = 26, LADDER = 27;
 
@@ -102,6 +106,7 @@ const EMBER_VS = `attribute float aSeed; uniform float uTime, uA; varying float 
   }`;
 const EMBER_FS = `varying float vA; void main(){ if (vA < 0.02) discard; gl_FragColor = vec4(vec3(1.0,0.62,0.25) * vA, vA); }`;
 
+export function setFixtureReach(on) { reachOn = !!on; }
 export function initFixtureLights(world) {
   world.fixShadow = []; world.fixLights = [];
   for (let k = 0; k < SH; k++) {
@@ -144,11 +149,32 @@ function mats(world) {
 }
 
 /* what this level's lights are */
-export function fixtureKind(world) { return world.base ? "tube" : "torch"; }
+export function fixtureKind(world) { return world.care > .9 ? "window" : world.base >= 1 ? "tube" : "torch"; }   // (Dlvl 1: windows; 2 and 3: strip lights; 4: torches, and a few strip lights left over)
+
+/* a window well's daylight, registered by basement.js: it lights while NetHack has the floor in front lit */
+/* pos: the opening, where its shadows come from. bpos: the patch of floor the sun falls on, which lights the room
+   back up, the walls round the window most (an unshadowed pool light, BOUNCE of the window's own) */
+const BOUNCE = .4;
+/* Look > Long light reach (a test, 2026-12-03): past a torch's 4.6 its light is gone, and with it every shadow; the
+   far side of a room was lit only by the shadowless fill. With the switch on, the fixtures reach 1.9 times as far,
+   falling off a little faster (REACH_DECAY) so the pool round each looks the same close to: the far side gets a
+   weak light of its own, from somewhere, with shadows (a torch: about 3.5 times as much at four squares, still some
+   at six). The shadow maps follow a light's reach by themselves. The pool lights without shadows reach further
+   through walls too: that's the thing to watch */
+let reachOn = false;
+const REACH = () => reachOn ? 1.9 : 1, REACH_DECAY = .25;
+export function addWindow(world, c, i, pos, id, bpos) {
+  (c.fixtures ||= []).push({ kind: "window", id: "w" + id, i, pos: new THREE.Vector3(...pos), bpos: new THREE.Vector3(...bpos), on: 0, want: 0, k: 0, sh: 0, start: -9, ph: 0 });
+}
+
+/* a surface that gives light (a tube, a window's pane): the same program as the tubes', so nothing compiles in play */
+export function glowMat(world, col, emis) {
+  return world.dissolve(new THREE.MeshStandardMaterial({ color: world.C(col), roughness: .35, emissive: world.C(emis), emissiveIntensity: 0 }), "attr");
+}
 
 /* called by basement.js for each whole strip light: its middle, the way it runs (t) and out from the wall (n) */
 export function addTube(world, c, group, i, pos, t, n) {
-  const C = world.C, F = mats(world), mat = world.dissolve(new THREE.MeshStandardMaterial({ color: C("#9a978e"), roughness: .35, emissive: C("#dceae4"), emissiveIntensity: 0 }), "attr");
+  const C = world.C, F = mats(world), mat = glowMat(world, "#9a978e", world.care > 0 ? "#f6ead4" : "#dceae4");
   c.own.push(mat);
   const geo = new THREE.CylinderGeometry(.017, .017, .56, 6); geo.rotateZ(Math.PI / 2);
   const m = new THREE.Mesh(geo, mat), basis = new THREE.Matrix4().makeBasis(t, new THREE.Vector3(0, 1, 0), n);
@@ -156,11 +182,11 @@ export function addTube(world, c, group, i, pos, t, n) {
   // the band of light down the wall under it, laid on the stone
   const W = world.W, dx = Math.round(n.x), dy = Math.round(n.z), x = i % W - dx, y = ((i / W) | 0) - dy, a = dy ? pos[0] : pos[2];
   const Pt = new Patches(); Pt.add(world, x, y, dx, dy, a - .42, a + .42, .02, pos[1] - .03, .008, 4, 8);
-  const bm = new THREE.MeshBasicMaterial({ color: C("#a3bdb4"), alphaMap: F.bandTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const bm = new THREE.MeshBasicMaterial({ color: C(world.care > 0 ? "#c2b49c" : "#a3bdb4"), alphaMap: F.bandTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
   c.own.push(bm);
   const band = new THREE.Mesh(Pt.geo(), bm); band.renderOrder = 6; band.visible = false; group.add(band);
   (c.fixtures ||= []).push({ kind: "tube", id: "u" + Math.round(pos[0] * 100) + "," + Math.round(pos[2] * 100), i, band, pos: new THREE.Vector3(pos[0] + n.x * .1, pos[1] - .07, pos[2] + n.z * .1), mat, on: 0, want: 0, k: 0, sh: 0, start: -9,
-    faulty: hash(x, y, 7) < .18, ph: hash(x, y, 9) * 50 });
+    faulty: hash(x, y, 7) < .18 * (1 - (world.care || 0)), ph: hash(x, y, 9) * 50 });
 }
 
 /* torches along the walls. With intent first: a pair flanking a door (most doors), one over the stairs; then,
@@ -273,7 +299,8 @@ export function updateFixtures(world, t, dt, hx, hz, reduceMotion) {
     if (want && !f.want) f.start = t;            // just lit: it catches (a torch) or stutters on (a tube)
     f.want = want;
     let on;
-    if (!want) on = Math.max(0, f.on - dt * (f.kind === "tube" ? 20 : 2.5));
+    if (!want) on = Math.max(0, f.on - dt * (f.kind === "tube" ? 20 : f.kind === "window" ? 1.2 : 2.5));
+    else if (f.kind === "window") on = Math.min(1, f.on + dt * 1.2);
     else if (f.kind === "tube") {
       const s = t - f.start;
       on = s > 1.1 || reduceMotion ? 1 : (s < .08 || (s > .22 && s < .3) || (s > .4 && s < .62 && hash(Math.floor(s * 30), f.ph | 0, 3) < .5) ? .15 : 1);
@@ -286,7 +313,7 @@ export function updateFixtures(world, t, dt, hx, hz, reduceMotion) {
     if (f.kind === "torch") {
       const show = a > .02; f.flame.visible = f.embers.visible = f.glow.visible = show;
       if (show) { f.flame.material.uniforms.uA.value = a; f.embers.material.uniforms.uA.value = reduceMotion ? 0 : a; f.glow.material.opacity = .2 * a * f.fl; }
-    } else {
+    } else if (f.kind === "tube") {
       f.mat.emissiveIntensity = 1.3 * f.on * (f.v > .02 ? 1 : 0);
       f.band.visible = a > .02; f.band.material.opacity = .2 * a;
     }
@@ -295,13 +322,23 @@ export function updateFixtures(world, t, dt, hx, hz, reduceMotion) {
   // its middle. A light hands its shadow over only once it's free: the old one fades out first.
   const hr = world.fixRoom[Math.floor(hz) * world.W + Math.floor(hx)] || 0;
   if (hr) world.fixHeroRoom = hr;
-  const room = world.fixHeroRoom || 0, mine = all.filter((f) => enabled && f.on > .5 && world.fixRoom[f.i] === room);
+  /* (by want, not by how bright it is this instant: a faulty tube's stutter used to hand its shadow away and back,
+     the room's light shifting for a second after every flicker) */
+  const room = world.fixHeroRoom || 0, mine = all.filter((f) => enabled && f.want && world.fixRoom[f.i] === room);
   if (mine.length > SH) {
     let cx = 0, cz = 0; for (const f of mine) { cx += f.pos.x; cz += f.pos.z; } cx /= mine.length; cz /= mine.length;
     mine.sort((a, b) => Math.hypot(a.pos.x - cx, a.pos.z - cz) - Math.hypot(b.pos.x - cx, b.pos.z - cz)); mine.length = SH;
   }
   const live = new Set(all);
-  for (const s of world.fixShadow) if (s.f && (!live.has(s.f) || (!mine.includes(s.f) && s.f.sh < .01))) s.f = null;   // a disposed one goes at once
+  /* a fixture gone from the scene: its chunk rebuilt (an object picked up, a square seen). If the rebuilt one is
+     there, the shadow goes on with it as it was; if the chunk isn't back yet, the light holds where it is a moment
+     (gone: a fraction of a second) rather than going out and fading back in once it is */
+  for (const s of world.fixShadow) if (s.f && !live.has(s.f)) {
+    const nf = all.find((f) => f.id === s.f.id);
+    if (nf) { if (!world.fixShadow.some((q) => q.f === nf)) { nf.sh = s.f.sh; s.f = nf; s.drawn = nf; } else s.f = null; }
+    else if ((s.gone ??= t) < t - .3) { s.f = null; s.gone = undefined; }
+  } else if (s.f) s.gone = undefined;
+  for (const s of world.fixShadow) if (s.f && live.has(s.f) && !mine.includes(s.f) && s.f.sh < .01) s.f = null;
   for (const f of mine) if (!world.fixShadow.some((s) => s.f === f)) { const s = world.fixShadow.find((q) => !q.f); if (s) { s.f = f; f.sh = 0; } }
   for (const f of all) {
     const held = world.fixShadow.some((s) => s.f === f);
@@ -314,13 +351,13 @@ export function updateFixtures(world, t, dt, hx, hz, reduceMotion) {
      shadow, so they shone through walls, and another room's torches seen through a doorway lit the corridor you
      walked, on and off as its squares came into sight and went. Other rooms keep their sourceless light (below) */
   const ours = (f) => !room || world.fixRoom[f.i] === room;
-  const cand = all.filter((f) => f.on > .05 && f.v > .3 && f.sh < .99 && ours(f)).sort((a, b) => Math.hypot(a.pos.x - hx, a.pos.z - hz) - Math.hypot(b.pos.x - hx, b.pos.z - hz)).slice(0, POOL);
+  const cand = all.filter((f) => f.on > .05 && f.v > .3 && (f.sh < .99 || f.kind === "window") && ours(f)).sort((a, b) => Math.hypot(a.pos.x - hx, a.pos.z - hz) - Math.hypot(b.pos.x - hx, b.pos.z - hz)).slice(0, POOL);
   for (const f of all) f.k += ((cand.includes(f) ? 1 : 0) - f.k) * Math.min(1, dt * 3);
-  const lit = all.filter((f) => f.k > .01 && f.sh < .99).sort((a, b) => b.k - a.k).slice(0, POOL);
+  const lit = all.filter((f) => f.k > .01 && (f.sh < .99 || f.kind === "window")).sort((a, b) => b.k - a.k).slice(0, POOL);
   const dip = 1 - .75 * (world.dipK || 0);
   const put = (L, f, amt, keepPos) => {
-    const P = f.kind === "tube" ? TUBE : TORCH;
-    L.color.set(P.col); L.distance = P.dist; L.decay = P.decay;
+    const P = f.kind === "tube" ? (world.care > 0 ? TUBE_KEPT : TUBE) : f.kind === "window" ? WIN : TORCH;
+    L.color.set(P.col); L.distance = P.dist * REACH(); L.decay = P.decay + (REACH() > 1 ? REACH_DECAY : 0);
     // a torch's light shivers a little with its flame, so its shadows are alive
     if (keepPos) { /* its shadow map isn't redrawn this frame: the light stays where the map was drawn from */ }
     else if (f.kind === "torch" && !reduceMotion) L.position.set(f.pos.x + (n2(t * 5 + f.ph, 1.3) - .5) * .03, f.pos.y + (n2(t * 6 + f.ph, 4.1) - .5) * .02, f.pos.z + (n2(t * 5 + f.ph, 7.7) - .5) * .03);
@@ -340,7 +377,14 @@ export function updateFixtures(world, t, dt, hx, hz, reduceMotion) {
     put(s.L, s.f, s.f.sh, !redraw);
     if (redraw) { s.L.shadow.needsUpdate = true; s.drawn = s.f; }
   });
-  world.fixLights.forEach((s, j) => { const f = lit[j]; if (f) put(s.L, f, f.k * (1 - f.sh)); else s.L.intensity = 0; s.f = f || null; });
+  world.fixLights.forEach((s, j) => {
+    const f = lit[j]; s.f = f || null;
+    if (!f) { s.L.intensity = 0; return; }
+    if (f.kind !== "window") { put(s.L, f, f.k * (1 - f.sh)); return; }
+    // a window's pool light is its bounce off the floor, and its direct light too while it has no shadow of its own
+    put(s.L, f, f.k * (BOUNCE + (1 - BOUNCE) * (1 - f.sh))); s.L.position.lerpVectors(f.bpos, f.pos, 1 - f.sh);
+    s.L.distance = WIN.dist * .8 * REACH();
+  });
   // each lit zone: how far its sourceless light gives way to the fixtures burning in its room (a zone is a cut of
   // the lit area, a big room has several; the room decides)
   const burning = new Set(); if (enabled) for (const f of all) if (f.on > .5 && ours(f)) burning.add(world.fixRoom[f.i]);

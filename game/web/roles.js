@@ -123,7 +123,7 @@ export function dressRole(k, c) {
         const pale = mat("#d9cfb6", { roughness: .6 });
         part(B(.03, .19, .008), pale, 0, 0, .014, s); part(B(.19, .03, .008), pale, 0, .02, .014, s);
       }
-      if (!c.hoodUp && !/plumed|fedora|hat|pot/.test(g.helm || "")) for (let q = 0; q < 4; q++) part(Co(hr * .13, hr * 1.4, 4), mat("#7a2a24"), 0, hr * (1.2 + q * .04), -hr * (.2 + q * .35), hd).rotation.x = -1 - q * .25;
+      if (!c.hoodUp && !/^helmet\b|plumed|crested|fedora|hat|pot|kabuto|conical|cornuthaum|dunce/.test(g.helm || "")) for (let q = 0; q < 4; q++) part(Co(hr * .13, hr * 1.4, 4), mat("#7a2a24"), 0, hr * (1.2 + q * .04), -hr * (.2 + q * .35), hd).rotation.x = -1 - q * .25;
       parts.stance = { lean: -.035, drop: 0, roll: .8 };
       break;
     }
@@ -191,10 +191,12 @@ export function dressRole(k, c) {
     case "Tourist": {   // a straw sun hat (when no helmet), its red band, sunglasses pushed up on it
       if (!g.helm) {
         const straw = mat("#d6bf7c", { roughness: .9 }), band = mat("#27324a", { roughness: .6 }), lens = mat("#101214", { roughness: .08, metalness: .5 });
-        const hat = k.grp(hd, 0, hr * .2, -hr * .16); hat.rotation.x = -.52;   // worn back a little, so the brim shades the eyes but doesn't hide them
-        part(Cy(hr * 1.32, hr * 1.38, hr * .06, 14), straw, 0, hr * .5, 0, hat);
-        part(Cy(hr * .84, hr * .98, hr * .62, 12), straw, 0, hr * .84, 0, hat);
-        part(Cy(hr * .99, hr * .99, hr * .1, 12, 1, true), band, 0, hr * .6, 0, hat);
+        /* worn back a little, so the brim shades the eyes but doesn't hide them; down on the head, the crown's
+           opening as wide as the head where it sits, so it grips it and doesn't perch on top */
+        const hat = k.grp(hd, 0, hr * .04, -hr * .1); hat.rotation.x = -.34;
+        part(Cy(hr * 1.36, hr * 1.42, hr * .06, 14), straw, 0, hr * .3, 0, hat);
+        part(Cy(hr * .86, hr * 1.0, hr * .6, 12), straw, 0, hr * .6, 0, hat);
+        part(Cy(hr * 1.0, hr * 1.0, hr * .1, 12, 1, true), band, 0, hr * .38, 0, hat);
       }
       if (g.shirt && !g.suit && !g.cloak) {   // sunglasses hooked into the open shirt, one arm down the placket
         const lens = mat("#101214", { roughness: .08, metalness: .5 }), sg = k.grp(body, -.05, .56, rAt(.56) + .012);   // off to one side of the camera, so the two don't stack

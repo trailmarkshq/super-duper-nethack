@@ -373,6 +373,9 @@ export class WinPort {
     const color = M.getValue(gi + GI.color, "i32");
     const glyph = M.getValue(gi + GI.glyph, "i32");
     const sym = M.getValue(gi + GI.symidx, "i32");
+    // NetHack's shield effect (shieldeff: S_ss1..S_ss4, flashed over whoever resists): the view draws its own
+    // (patch 0039, world3d.js shieldFx), and the one under it stays on the map meanwhile
+    if (sym >= 82 && sym <= 85) return;
     const g = this.globals()?.iflags;
     if (flags & MG.HERO) this.heroAt = x + y * COLNO;
     this.map[y][x] = {
@@ -407,7 +410,8 @@ export class WinPort {
   }
 
   async shim_doprev_message() {
-    const lines = this.history.slice(-60).map((m) => ({ text: m.text, attr: m.attr }));
+    // the latest on top (2026-12-02, user), so the one you missed is where you start reading
+    const lines = [...this.history, ...this.messages].filter((m) => m.text).slice(-60).reverse().map((m) => ({ text: m.text, attr: m.attr }));
     await this.showText(lines.length ? lines : [{ text: "(no previous messages)", attr: 0 }], "Message history");
     return 0;
   }

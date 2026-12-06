@@ -26,17 +26,18 @@
 <body>
 <div id="bar"><span id="title">line-up</span></div>
 <div id="labels"></div>
-<div id="foot">one square apart, at the game's camera, lens and pixel size · the lamp follows the pointer · wheel to zoom, drag to move · each body is what the 3D view builds</div>
+<div id="foot">one square apart, at the game's camera, lens and pixel size · the lamp follows the pointer · wheel to zoom, drag to move, shift- or right-drag to turn (Q / E, double-click to square up) · each body is what the 3D view builds</div>
 <script type="module">
 import * as THREE from "./three.js";
 import { MONS } from "./symnames.js";
+import { thinOnly, WBK } from "./skin.js";
 import { mkFigure, planOf, idleBody, BODY } from "./bodies.js";
 import { restBeast } from "./beasts.js";
 import { parseGear, heroIdle, weaponKind } from "./gear.js";
 import { heroStreaks, setAlignment } from "./roles.js";
 const WHO_OF = { Archeologist: ["dwarf", "male", "Bodil"], Barbarian: ["orc", "female", "Grisha"], Caveman: ["gnome", "male", "Ugg"], Healer: ["gnome", "female", "Mira"], Knight: ["human", "male", "Aldric"], Monk: ["human", "female", "Lin"], Priest: ["elf", "female", "Aerin"], Ranger: ["elf", "male", "Tamsin"], Rogue: ["orc", "male", "Snag"], Samurai: ["human", "male", "Kenji"], Tourist: ["human", "female", "Doris"], Valkyrie: ["dwarf", "female", "Sigrid"], Wizard: ["gnome", "male", "Fizzwick"] };   // a mix of races and sexes, to see them side by side
 const ALIGN_OF = { Archeologist: "Lawful", Barbarian: "Chaotic", Caveman: "Lawful", Healer: "Neutral", Knight: "Lawful", Monk: "Lawful", Priest: "Lawful", Ranger: "Chaotic", Rogue: "Chaotic", Samurai: "Lawful", Tourist: "Neutral", Valkyrie: "Lawful", Wizard: "Neutral" };   // a typical alignment each, so all three eye colours show
-import { monMotion, motionForKind, poseAt, durOf, accentBody, poseHero, unposeHero, whipAt } from "./motions.js";
+import { blowSeq, motionForKind, poseAt, durOf, accentBody, poseHero, unposeHero, whipAt, flinchAt } from "./motions.js";
 
 const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d",
   "#a8a69d", "#e8862e", "#82dd6f", "#efd54e", "#7b95ff", "#e07ce8", "#7fe0e2", "#f1efe6"];
@@ -55,6 +56,8 @@ const CASTS = {
     ["human mummy", "M"], ["gnome mummy", "M"], ["human zombie", "Z"], ["ghoul", "Z"], ["gargoyle", "g"], ["winged gargoyle", "g"], ["gremlin", "g"], ["iron golem", "'"]],
   shop: [["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"],
     ["watchman", "@"], ["shopkeeper", "@"], ["shopkeeper", "@"], ["Croesus", "@"]],
+  scaly: [["crocodile", ":"], ["baby crocodile", ":"], ["garter snake", "S"], ["snake", "S"], ["water moccasin", "S"], ["pit viper", "S"], ["python", "S"], ["cobra", "S"],
+    ["red naga", "N"], ["golden naga hatchling", "N"], ["plains centaur", "C"], ["forest centaur", "C"], ["mountain centaur", "C"], ["giant eel", ";"], ["newt", ":"], ["lizard", ":"]],
   late: [["troll", "T"], ["forest centaur", "C"], ["hill giant", "H"], ["minotaur", "H"], ["red dragon", "D"], ["lich", "L"], ["vampire lord", "V"],
     ["mind flayer", "h"], ["xorn", "X"], ["umber hulk", "U"], ["black pudding", "P"], ["skeleton", "Z"], ["purple worm", "w"], ["ettin", "H"]],
 };
@@ -87,7 +90,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 // the game's camera: a 50 mm lens, looking down at 54°
 const cam = new THREE.PerspectiveCamera(2 * Math.atan(12 / 50) * 180 / Math.PI, 1, .5, 200);
 const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
-const ctx = { C, dissolve: (m) => m };
+const ctx = { C, dissolve: (m) => thinOnly(m) };   // (the game's dissolve() does the rest; the thin parts' light, skin.js, shows here too)
 
 const floorMat = new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }), floorSil = new THREE.MeshBasicMaterial({ color: C("#a39d92") });
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), floorMat);
@@ -100,11 +103,11 @@ const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
 const black = new THREE.MeshBasicMaterial({ color: 0x000000 });
 
 const bar = document.getElementById("bar"), labels = document.getElementById("labels");
-const S = { cast: "early", hero: "Valkyrie", pet: "kitten", style: "dark", quad: "beast", shade: true, turn: 0, timing: "smooth", walk: false, strike: false, rest: "0", lit: true, sil: false, names: true };
+const S = { hurt: false, cast: "early", hero: "Valkyrie", pet: "kitten", style: "dread", quad: "beast", shade: true, skin: true, wb: ".6", turn: 0, timing: "smooth", walk: false, strike: false, rest: "0", lit: true, sil: false, names: true };
 const btn = (text, on) => { const b = document.createElement("button"); b.textContent = text; b.onclick = on; bar.appendChild(b); return b; };
-const sel = (label, opts, key) => { const l = document.createElement("label"); const s = document.createElement("select");
+const sel = (label, opts, key, fn) => { const l = document.createElement("label"); const s = document.createElement("select");
   for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; s.appendChild(o); }
-  s.value = String(S[key]); s.onchange = () => { S[key] = key === "turn" ? +s.value : s.value; if (key !== "timing" && key !== "turn") build(); }; l.append(label + " ", s); bar.appendChild(l); };
+  s.value = String(S[key]); s.onchange = () => { S[key] = key === "turn" ? +s.value : s.value; if (fn) fn(); else if (key !== "timing" && key !== "turn") build(); }; l.append(label + " ", s); bar.appendChild(l); };
 const chk = (text, key, fn) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = S[key];
   c.onchange = () => { S[key] = c.checked; fn && fn(); }; l.append(c, " " + text); bar.appendChild(l); };
 const zoomBtns = [["game zoom", 1], ["closer", .66], ["close", .3]].map(([t, z]) => { const b = btn(t, () => { view.zoom = z; zoomBtns.forEach((o) => o.classList.toggle("on", o === b)); }); b.dataset.z = z; return b; });
@@ -113,13 +116,13 @@ const castBtns = Object.keys(CASTS).map((k) => { const b = btn(k, () => { S.cast
 bar.appendChild(Object.assign(document.createElement("span"), { className: "sep" }));
 sel("hero", Object.keys(HEROES).map((k) => [k, k]), "hero");
 sel("pet", Object.keys(PETS).map((k) => [k, k]), "pet");
-sel("humanoids", [["dark", "dark"], ["current", "earlier"]], "style");
+sel("humanoids", [["dread", "dread"], ["dark", "dark"], ["current", "earlier"]], "style");
 sel("four legs", [["beast", "jointed"], ["old", "earlier"]], "quad");
-chk("ground shade", "shade", () => build());
+chk("ground shade", "shade", () => build()); chk("skin", "skin", () => build()); sel("creature light", [["0", "lamp's own"], [".35", "a little whiter"], [".6", "whiter"], [".85", "nearly white"]], "wb", () => { WBK.value = +S.wb; });
 sel("timing", [["smooth", "all smooth"], ["game", "hostiles stop-motion"], ["stop", "all stop-motion"]], "timing");
 sel("resting", [["0", "no"], ["1", "sitting"], ["2", "lying"]], "rest");
 sel("facing", [["0", "toward you"], ["1.5708", "side on"], ["0.7854", "three-quarter"]], "turn");
-chk("walking", "walk"); chk("attacking", "strike"); chk("lit room", "lit");
+chk("walking", "walk"); chk("attacking", "strike"); chk("struck", "hurt"); chk("lit room", "lit");
 chk("silhouettes", "sil", () => applySil()); chk("names", "names", () => document.body.classList.toggle("noname", !S.names));
 
 let ents = [];
@@ -133,7 +136,7 @@ function addFig(type, eyeCol, o, scale, x, z, label, kind) {
   ents.push(e); return e;
 }
 function build() {
-  BODY.style = S.style; BODY.quad = S.quad; BODY.shade = S.shade;
+  BODY.style = S.style; BODY.quad = S.quad; BODY.shade = S.shade; BODY.skin = S.skin;
   for (const e of ents) { scene.remove(e.group); e.lab.remove(); }
   ents = [];
   castBtns.forEach((b) => b.classList.toggle("on", b.dataset.k === S.cast));
@@ -150,7 +153,7 @@ function build() {
     cast.slice(r * per, r * per + per).forEach(([name, ch], q) => {
       const i = monIndex(name, ch), m = MONS[i], pl = planOf(i, ch), col = NHC[m[4]] || NHC[7];
       const e = addFig(pl.type, col, pl.o?.shop ? Object.assign({}, pl.o, { seed: r * per + q + 1, fem: q % 2 === 1 }) : pl.o, pl.scale, x0 + 2 + q, z, `<b style="color:${col}">${ch.replace("<", "&lt;")}</b><br><span>${name}</span>`, "hostile");
-      let at0 = 0; for (const a of m[5] || []) { const mo = monMotion(a); e.seq.push({ mo, t0: at0 }); at0 += durOf(mo) * .62; }
+      e.seq = blowSeq(m[5], e.parts, e.type);
     });
   }
   view.tx = 0; view.tz = 1.5; lamp.position.set(0, 1.1, 2.3);
@@ -163,19 +166,30 @@ function applySil() {
 }
 
 // the camera, as the game places it at its default zoom (about 17 squares across)
-const view = { zoom: .66, tx: 0, tz: 1.5 };
+const view = { zoom: .66, tx: 0, tz: 1.5, yaw: 0 };   // yaw: the whole line-up turned about the upright, round the point looked at
 const TILT = 54 * Math.PI / 180;
 function placeCam() {
   const tanh = Math.tan(cam.fov * Math.PI / 360), asp = cam.aspect;
   const base = Math.max(10 * Math.sin(TILT) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
   const d = base * view.zoom;
-  cam.position.set(view.tx, d * Math.sin(TILT), view.tz + d * Math.cos(TILT)); cam.lookAt(view.tx, .25, view.tz);
+  const h = d * Math.cos(TILT);
+  cam.position.set(view.tx + h * Math.sin(view.yaw), d * Math.sin(TILT), view.tz + h * Math.cos(view.yaw)); cam.lookAt(view.tx, .25, view.tz);
 }
 addEventListener("wheel", (ev) => { ev.preventDefault(); view.zoom = Math.min(1.6, Math.max(.15, view.zoom * Math.exp(ev.deltaY * .0015))); }, { passive: false });
 let drag = null;
-addEventListener("pointerdown", (ev) => { if (ev.target.closest("#bar")) return; drag = { x: ev.clientX, y: ev.clientY, tx: view.tx, tz: view.tz }; });
+// drag moves; shift-drag or right-drag turns the line-up round (Q / E a quarter-eighth at a time, double-click squares it up again)
+addEventListener("pointerdown", (ev) => { if (ev.target.closest("#bar")) return; drag = { x: ev.clientX, y: ev.clientY, tx: view.tx, tz: view.tz, yaw: view.yaw, turn: ev.shiftKey || ev.button === 2 }; });
+addEventListener("contextmenu", (ev) => { if (!ev.target.closest("#bar")) ev.preventDefault(); });
+addEventListener("dblclick", (ev) => { if (!ev.target.closest("#bar")) view.yaw = 0; });
+addEventListener("keydown", (ev) => { if (ev.target.closest?.("select, input")) return; const k = ev.key.toLowerCase(); if (k === "q") view.yaw -= Math.PI / 4; else if (k === "e") view.yaw += Math.PI / 4; });
 addEventListener("pointerup", () => { drag = null; });
-addEventListener("pointermove", (ev) => { if (!drag) return; const k = 17 * view.zoom / innerWidth; view.tx = drag.tx - (ev.clientX - drag.x) * k; view.tz = drag.tz - (ev.clientY - drag.y) * k; });
+addEventListener("pointermove", (ev) => {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (drag.turn) { view.yaw = drag.yaw - dx * 2 * Math.PI / innerWidth; return; }   // across the whole window: once round
+  const k = 17 * view.zoom / innerWidth, c = Math.cos(view.yaw), sn = Math.sin(view.yaw);   // move along the screen, however it's turned
+  view.tx = drag.tx - (dx * c + dy * sn) * k; view.tz = drag.tz - (-dx * sn + dy * c) * k;
+});
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
 addEventListener("pointermove", (ev) => {
   ndc.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, cam);
@@ -199,7 +213,7 @@ const sm = (k) => k * k * (3 - 2 * k), hq = (n) => { const s = Math.sin(n * 127.
 const v = new THREE.Vector3(), t0 = performance.now();
 function frame() { requestAnimationFrame(frame); try { draw(); } catch (err) { if (!frame.err) console.error(frame.err = err); } }
 function draw() {
-  const t = (performance.now() - t0) / 1000;
+  const t = window.lineup.T ?? (performance.now() - t0) / 1000;   // lineup.T: a held clock, to step through a motion frame by frame
   placeCam();
   room.intensity = S.lit && !S.sil ? 1.3 : 0; amb.intensity = S.lit ? .05 : .12;
   ents.forEach((e, q) => {
@@ -232,12 +246,20 @@ function draw() {
         if (u < durOf(e.swing.mo)) { const p = poseAt(e.swing.mo, u); poseHero(e, p, e.swing.side); e.posed = true; fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; }
         else if (e.posed) { unposeHero(e); e.posed = false; }
       } else e.seq.forEach((s, n) => {
-        let u = u0 - s.t0; if (u < 0 || u >= durOf(s.mo)) return;
+        let u = u0 - s.t0; if (u < 0 || u >= durOf(s.mo, s.o)) return;
         if (stop) u = Math.floor(u * 12) / 12;
-        const p = e.pose = poseAt(s.mo, u); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
+        const p = e.pose = poseAt(s.mo, u, s.o); fwd = p.fwd; up = p.up; lean = p.lean; roll = p.roll; sq = p.sq; side = p.side;
         e.lunge = { motion: s.mo, side: n };
       });
     } else if (e.posed) { unposeHero(e); e.posed = false; }
+    // struck: a blow from in front every two seconds, hit and miss in turn (the game's flinch and duck)
+    e.flinchA = 0;
+    if (S.hurt) {
+      const per = 2, n = Math.floor((t - q * .05) / per), kk = ((t - q * .05) % per + per) % per - .3, sd = n % 4 === 1 ? 1 : -1;
+      const f = n % 2 ? { x: Math.cos(e.face) * sd, z: -Math.sin(e.face) * sd, k: .2 / Math.sqrt(e.baseScale || 1), duck: true } : { x: -Math.sin(e.face), z: -Math.cos(e.face), k: (e.kind === "hero" ? .16 : .24) / Math.sqrt(e.baseScale || 1) };
+      const fl = flinchAt(f, kk, e.face);
+      if (fl) { lean += fl.lean; roll += fl.roll; sq += fl.sq; e.flinchA = fl.a; e.flinchS = fl.s; }
+    }
     const ry = e.face;
     e.group.rotation.y = ry;
     e.group.position.set(e.dx + Math.sin(ry) * fwd + Math.cos(ry) * side, e.hop + up, e.dz + Math.cos(ry) * fwd - Math.sin(ry) * side);
@@ -246,8 +268,8 @@ function draw() {
     if (e.parts.lash) { const f = new THREE.Vector3(Math.sin(e.face), 0, Math.cos(e.face)), su = S.strike && e.swing ? ((t - q * .07) % 2 + 2) % 2 : -1;
       e.parts.lash.update(t, S.strike && e.swing ? whipAt(e.swing.mo, su, f) : null, 0, f); }
     if (e.kind === "hero") heroStreaks(e, t);
-    if (e.kind !== "hero" && (e.pose || e.accents)) accentBody(e);
-    v.set(e.x, 0, e.z + .55).project(cam);
+    if (e.kind !== "hero" && (e.pose || e.accents || e.flinchA)) accentBody(e);
+    v.set(e.x + .55 * Math.sin(view.yaw), 0, e.z + .55 * Math.cos(view.yaw)).project(cam);   // just in front of it, as seen
     e.lab.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.lab.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
   });
   renderer.setRenderTarget(rt); renderer.render(scene, cam);

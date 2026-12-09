@@ -1,0 +1,12 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index 7f8722772..590790c51 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1289,6 +1289,7 @@ sdnethack_where(int *buf)
+     buf[0] = (int) u.uz.dnum;
+     buf[1] = (int) u.uz.dlevel;
+     buf[2] = (int) depth(&u.uz);
++    buf[3] = (int) svm.moves;   /* the turn: stains dry by it (web/blood.js) */
+     return 1;
+ }
+ 

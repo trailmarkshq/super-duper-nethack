@@ -27,7 +27,7 @@
 import * as THREE from "./three.js";
 import { MONS } from "./symnames.js";
 import { mkFigure, planOf } from "./bodies.js";
-import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
+import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan, WEAPON_LOOKS, TOOL_LOOKS } from "./objects.js";
 
 // NetHack's 16 colours, as the game draws them
 const NHC = ["#5a5852", "#d44a3d", "#4ea84a", "#b47a2e", "#4a6be0", "#b24cba", "#3fb3b6", "#a8a69d",
@@ -50,8 +50,8 @@ const lamp = new THREE.PointLight(C("#ffb766"), 9, 7, 1.6); lamp.castShadow = tr
 const room = new THREE.HemisphereLight(C("#b7c0cc"), C("#2a2622"), 0); scene.add(room);
 const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
 
-const WEAPONS = ["arrow", "runed arrow", "crude arrow", "silver arrow", "bamboo arrow", "crossbow bolt", "dart", "throwing star", "boomerang", "spear", "runed spear", "crude spear", "stout spear", "silver spear", "throwing spear", "trident", "dagger", "runed dagger", "crude dagger", "silver dagger", "athame", "scalpel", "knife", "stiletto", "worm tooth", "crysknife", "axe", "double-headed axe", "short sword", "runed short sword", "crude short sword", "broad short sword", "curved sword", "silver saber", "broadsword", "runed broadsword", "long sword", "two-handed sword", "samurai sword", "long samurai sword", "vulgar polearm", "hilted polearm", "forked polearm", "single-edged polearm", "angled poleaxe", "long poleaxe", "pole cleaver", "pole sickle", "pruning hook", "hooked polearm", "pronged polearm", "beaked polearm", "broad pick", "lance", "mace", "silver mace", "morning star", "war hammer", "club", "rubber hose", "staff", "thonged club", "flail", "bullwhip", "bow", "runed bow", "crude bow", "long bow", "sling", "crossbow"];
-const TOOLS = ["large box", "chest", "ice box", "bag", "key", "lock pick", "credit card", "candle", "brass lantern", "lamp", "expensive camera", "looking glass", "glass orb", "lenses", "blindfold", "towel", "saddle", "leash", "stethoscope", "tinning kit", "tin opener", "can of grease", "figurine", "magic marker", "land mine", "beartrap", "whistle", "flute", "horn", "harp", "bell", "bugle", "drum", "pick-axe", "grappling hook", "unicorn horn", "candelabrum", "silver bell"];
+const WEAPONS = WEAPON_LOOKS;
+const TOOLS = TOOL_LOOKS;
 const bar = document.getElementById("bar"), labels = document.getElementById("labels");
 let ents = [], lit = false;
 const seeded = (s) => () => { s = (s * 16807) % 2147483647; return s / 2147483647; };

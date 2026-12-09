@@ -412,6 +412,11 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <!-- sound is parked (off by default): Sound, Volume and F8 are hidden, still wired in main.js -->
         <label for="cSnd" hidden>Sound</label><select id="cSnd" hidden><option value="film">Cinematic</option><option value="dry">Close and dry</option><option value="lofi">Lo-fi</option><option value="sparse">Sparse</option><option value="off">Off</option></select><output hidden></output>
         <label for="cVol" hidden>Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05" hidden><output id="oVol" hidden></output>
+        <label class="chk" for="cSteady"><input id="cSteady" type="checkbox"> Steady pixels (the picture glides instead of crawling)</label>
+        <label class="chk" for="cValue"><input id="cValue" type="checkbox"> Room light (rim light on monsters in lit rooms, softer highlights, light falls off from the hero)</label>
+        <label class="chk" for="cExpo"><input id="cExpo" type="checkbox"> Metered light (exposed as a photograph: a bright room comes down until its walls keep their tone, the dark stays as dark as it was, colours a little fuller)</label>
+        <label class="chk" for="cGlint"><input id="cGlint" type="checkbox"> Blade glints (light runs along your blade's edge when the angle to a light is right)</label>
+        <label class="chk" for="cBlood"><input id="cBlood" type="checkbox"> Blood (the blows you land stain the floor in the weapon's shape, and it dries over the turns)</label>
         <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
         <label class="chk" for="cMem3"><input id="cMem3" type="checkbox"> Sokoban: memory built</label>
         <label class="chk" for="cFilm"><input id="cFilm" type="checkbox"> Film framing (wide frame, subtitles, status on top)</label>
@@ -420,6 +425,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
         <label class="chk" for="cFix"><input id="cFix" type="checkbox"> Lit rooms lit by torches and strip lights (else sourceless)</label>
         <label class="chk" for="cReach"><input id="cReach" type="checkbox"> Long light reach (test: torches, strip lights and windows reach twice as far)</label>
+        <label class="chk" for="cFloat"><input id="cFloat" type="checkbox"> Camera float (never quite dead still, as a film camera on a tripod: a slow drift of a pixel or so, a little looser when it's tense)</label>
         <label class="chk" for="cCineC"><input id="cCineC" type="checkbox"> Cinematic camera (fights, arrivals, big kills)</label>
         <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
         <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>

@@ -27,6 +27,7 @@ const ECF = { AUTOCOMPLETE: 0x2, WIZMODE: 0x4, NOT_AVAILABLE: 0x10, INTERNAL: 0x
 const KEY = { ESC: 27, ENTER: 10, CR: 13, BS: 8, DEL: 127, SPACE: 32, TAB: 9, CTRL_U: 21 };
 /* not bytes NetHack knows: only the name prompt's saved games are sent these (main.js the arrows, view3d a click) */
 export const SAVE_KEY = { PREV: 0x10000, NEXT: 0x10001, PICK: 0x20000 };
+export const TUTORIAL_DONE = "sdnethack-tutorial-done";   // set once the tutorial has been taken in this browser
 const isEnter = (k) => k === KEY.ENTER || k === KEY.CR;
 const isBackspace = (k) => k === KEY.BS || k === KEY.DEL;
 
@@ -665,7 +666,12 @@ export class WinPort {
     const moveSaysNo = how === PICK.ONE && /^Do you want a tutorial\?/.test(menu.prompt || "");
     this.inMenu = !moveSaysNo;   // main.js: arrow keys page the menu instead of typing a count
     this.textOpen = how === PICK.NONE;   // only to read (the farlook tip): a click on the map closes it (world3d)
-    const finish = (v) => { this.inMenu = false; this.textOpen = false; this.view.closeOverlay(); return v; };
+    const finish = (v) => {
+      this.inMenu = false; this.textOpen = false; this.view.closeOverlay();
+      // took the tutorial once: main.js puts !tutorial in the config from now on, so it isn't asked again
+      if (moveSaysNo && v?.some((i) => i.acc === "y")) try { localStorage.setItem(TUTORIAL_DONE, "1"); } catch { /* no storage */ }
+      return v;
+    };
     const picked = () => items.filter((i) => i.selectable && i.selected);
     for (;;) {
       const k = await this.nextKey();

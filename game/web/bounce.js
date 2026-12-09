@@ -36,6 +36,13 @@ export const BAKE = { glow: 40 };
   C.lightprobes_pars_fragment = C.lightprobes_pars_fragment.replace("bool isInsideLightProbeGrid", `uniform float uBounce;
 float bounceEdge( vec3 p, vec3 lo, vec3 hi ) { vec2 d = min( p.xz - lo.xz, hi.xz - p.xz ); return smoothstep( 0.0, ${EDGE.toFixed(1)}, min( d.x, d.y ) ); }
 bool isInsideLightProbeGrid`);
+  /* inside the grid is a matter of where on the map, not how high. three looks half a probe spacing out along the
+     normal, and with one layer that spacing is the grid's whole height: a face looking up from above knee height
+     (a boulder's top, a hat, a wall top) looked 0.8 up, came out over the grid and took no bounce at all, a dark
+     cap among lit faces. The lookup clamps the height anyway, so the test only needs x and z */
+  const ins = "return all( greaterThanEqual( samplePos, probesMin - margin ) ) && all( lessThanEqual( samplePos, probesMax + margin ) );";
+  if (C.lightprobes_pars_fragment.includes(ins)) C.lightprobes_pars_fragment = C.lightprobes_pars_fragment.replace(ins, "return all( greaterThanEqual( samplePos.xz, probesMin.xz - margin.xz ) ) && all( lessThanEqual( samplePos.xz, probesMax.xz + margin.xz ) );");
+  else console.warn("[bounce] probe grid bounds test not found: high faces looking up take no bounce");
   /* a floor takes part of what the probe saw below it, not only above: a probe hangs at knee height, so lava, a
      pool's glow or a lit floor round it is under it, and a floor facing straight up would see none of it */
   const a = "irradiance += getLightProbeGridIrradiance( probesSH[ i ], probesMin[ i ], probesMax[ i ], probesResolution[ i ], probeWorldPos, probeWorldNormal );";

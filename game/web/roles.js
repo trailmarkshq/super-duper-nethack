@@ -90,8 +90,25 @@ export function dressRole(k, c) {
     }
   }
 
+  /* hair on a bare head: a cap over the crown and the back, and locks standing out of it and falling, more and
+     longer the wilder (the face stays the dark ball everyone has, under its brow) */
+  const mane = (col, n, len, wild, sd) => {
+    const hair = mat(col, { roughness: .95 }), R = ((q) => () => (q = (q * 16807) % 2147483647) / 2147483647)(sd);
+    const cap = part(new THREE.SphereGeometry(hr * 1.06, 10, 5, 0, PI * 2, 0, PI * .55), hair, 0, hr * .02, -hr * .1, hd); cap.rotation.x = -.42;
+    const v = new THREE.Vector3(), u = new THREE.Vector3();
+    for (let q = 0; q < n; q++) {
+      const a = (R() * 2 - 1) * 2.1, e = -.25 + R() * 1.25, l = hr * len * (.65 + R() * .6);
+      v.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+      u.copy(v).add(new THREE.Vector3((R() - .5) * wild, -.7 - R() * .5, -.25)).normalize();
+      const me = part(Co(hr * (.16 + R() * .08), l, 4), hair, v.x * hr * .9 + u.x * l * .45, v.y * hr * .9 + u.y * l * .45 + hr * .05, v.z * hr * .9 + u.z * l * .45 - hr * .05, hd);
+      me.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), u);
+    }
+    return hair;
+  };
+
   switch (role) {
-    case "Barbarian": {   // a fur mantle round the shoulders
+    case "Barbarian": {   // bare-headed, a wild mane; a fur mantle round the shoulders
+      if (!c.hoodUp && !g.helm) mane("#4a2e1a", 22, 1.0, 1.4, 11);
       const fur = mat("#4a3826", { roughness: 1 }), tip = mat("#6a5238", { roughness: 1 });
       part(Sp(.125, 8, 5), fur, 0, .6, -.01, body).scale.set(1.05, .42, 1);
       for (let q = 0; q < 14; q++) {
@@ -101,7 +118,8 @@ export function dressRole(k, c) {
       if (c.two && /great|axe2|long|hammer/.test(wk || "")) parts.rest = { k: 0 };   // the two-hander goes up on the shoulder
       break;
     }
-    case "Caveman": {   // hair and beard spilling out of the hood: a fringe over the eyes, a shaggy beard
+    case "Caveman": {   // bare-headed: a shaggy mop, a fringe over the eyes, a shaggy beard
+      if (!c.hoodUp && !g.helm) mane("#3a2a1c", 16, .75, .8, 7);
       const hair = mat("#3a2a1c", { roughness: 1 }), R = ((q) => () => (q = (q * 16807) % 2147483647) / 2147483647)(7);
       for (let q = 0; q < 9; q++) {   // the fringe, hanging down over the top of the face
         const x = (q / 8 - .5) * hr * 1.35, me = part(Co(hr * .17, hr * (.42 + R() * .3), 3), hair, x, hr * .5 - Math.abs(x) * .35, hr * 1.02 - Math.abs(x) * .4, hd);
@@ -127,8 +145,12 @@ export function dressRole(k, c) {
       parts.stance = { lean: -.035, drop: 0, roll: .8 };
       break;
     }
-    case "Monk": {   // a dark sash on the saffron robe; fast hands
+    case "Monk": {   // bare-headed, prayer beads at the neck, a dark sash on the saffron robe; fast hands
       const sash = mat("#2c2018", { roughness: .8 });
+      { const bead = mat("#5e3f22", { roughness: .45 }), nb = 16;
+        for (let q = 0; q < nb; q++) { const a = q / nb * PI * 2, x = Math.sin(a) * .082, z = Math.cos(a) * .075 + .008, y = .628 - Math.max(0, Math.cos(a)) * .07;
+          part(Sp(q % 8 ? .0105 : .015, 5, 4), bead, x, y, z + Math.max(0, Math.cos(a)) * .02, body); }
+        part(Co(.012, .04, 5), mat("#7a2a1e", { roughness: .9 }), 0, .53, rAt(.53) + .022, body).rotation.x = PI - c.lean; }
       const t = part(k.To(rAt(.37) + .01, .016, 4, 14), sash, 0, .37, 0, body); t.rotation.x = PI / 2;
       for (const [dx, dy, l] of [[0, 0, .15], [.028, -.01, .12]]) { const e = part(B(.032, l, .008), sash, rAt(.37) * .72 + dx, .37 - l / 2 - .01 + dy, rAt(.37) * .7, body); e.rotation.order = "YXZ"; e.rotation.set(-.1, PI / 4, .1); }
       parts.streaks = [];
@@ -147,7 +169,24 @@ export function dressRole(k, c) {
       parts.stance = { lean: .02, drop: 0, roll: .7 };
       break;
     }
-    case "Rogue": parts.stance = { lean: .15, drop: .035, roll: .55 }; break;
+    case "Rogue": {   // a low hood (gear.js), a scarf over the lower face, a belt hung with pouches
+      if (c.hoodUp) {
+        const scarf = mat("#1f1b19", { roughness: .95 });   // dark, and low: below the eyes, never over them
+        part(Sp(hr * .6, 10, 6), scarf, 0, -hr * .66, hr * .56, hd).scale.set(1.05, .4, .5);
+        k.limb(hd, [hr * .55, -hr * .7, -hr * .1], [hr * .78, -hr * 1.75, -hr * .55], hr * .13, hr * .07, scarf, 5);   // its tail, down the back
+      }
+      const leather = mat("#3a2a1c", { roughness: .7 }), brass = metal("#8a7444", { roughness: .35 });
+      const bt = part(k.To(rAt(.36) + .008, .011, 4, 18), leather, 0, .36, 0, body); bt.rotation.x = PI / 2;
+      for (const [a, w] of [[.62, .042], [1.25, .036], [-.95, .04]]) { onFront(B(w, .048, .028), leather, .33, a, .022); onFront(Sp(.006, 4, 3), brass, .348, a, .038); }
+      parts.stance = { lean: .15, drop: .035, roll: .55 };
+      break;
+    }
+    case "Ranger": {   // a short hood with a mantle over the shoulders, its hem cut in leaves
+      const wool = mat("#3e4632", { roughness: .9, side: THREE.DoubleSide });
+      part(Cy(rAt(.63) + .02, rAt(.49) + .03, .14, 14, 1, true), wool, 0, .56, 0, body);
+      for (let q = 0; q < 12; q++) { const a = q / 12 * PI * 2 + .13, r = rAt(.49) + .028, d = part(Co(.026, .055, 3), wool, Math.sin(a) * r, .47, Math.cos(a) * r, body); d.rotation.order = "YXZ"; d.rotation.set(PI + c.lean * Math.cos(a), a, 0); }
+      break;
+    }
     case "Samurai": {   // the hood down: black hair, a topknot laid forward; the blade's arc
       if (!c.hoodUp && !g.helm) {
         const hair = mat("#1d1917", { roughness: .32 });

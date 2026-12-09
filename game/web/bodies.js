@@ -18,12 +18,12 @@ import { shopIdle } from "./shopkeep.js";
 import { beast, riderArm } from "./beasts.js";
 import { withDetail } from "./forms.js";
 import { paintSkin, coatOf } from "./skin.js";
-import { serpentBody, serpentIdle, crocBody, crocIdle } from "./scaly.js";
+import { serpentBody, serpentIdle, crocBody, crocIdle, lizardBody } from "./scaly.js";
 import { dragonBody, dragonIdle } from "./dragons.js";
 /* which bodies to build, flipped by lineup.html to compare: humanoids "dread" or "dark" (dwellers.js) or the
    earlier "current" (humanoid() below); four legs "beast" (beasts.js) or the earlier "old" (quad() below); and the
    ground shade painted under every monster (forms.js) */
-export const BODY = { style: "dread", quad: "beast", dragon: "new", shade: true, skin: true };   // dragon: "old" brings back the first one (before 2026-12-06), for comparison   // skin: creases, coats, finishes, thin parts (skin.js); off, the ground shade alone
+export const BODY = { style: "dread", quad: "beast", dragon: "new", cat: "new", lizard: "new", shade: true, skin: true };   // dragon: "old" brings back the first one (before 2026-12-06), for comparison; cat: "old" the prototype kitten for every cat   // skin: creases, coats, finishes, thin parts (skin.js); off, the ground shade alone
 import * as THREE from "./three.js";
 import { eyeMaterial, clothMaterial } from "./finish.js";
 const UP = new THREE.Vector3(0, 1, 0);
@@ -128,12 +128,7 @@ function classic(k, type, o = {}) {
       const pm = k.glow("#000000"); const pupil = new THREE.Mesh(new THREE.SphereGeometry(.206, 12, 6, 0, PI * 2, 0, .24), pm); pupil.rotation.x = PI / 2; pupil.position.y = .55; inner.add(pupil);
       parts.eyes.push(iris, pupil); parts.big = true; parts.watch = true; parts.fall = "drop"; return true;
     }
-    case "bat": {
-      const b = mat("#26221f");
-      part(Sp(.07), b, 0, .55, 0).scale.set(1, .9, 1.3);
-      parts.wings = [part(B(.24, .01, .14), b, -.15, .56, 0), part(B(.24, .01, .14), b, .15, .56, 0)];
-      eyes(ec, .025, .58, .07, .012, 1.6); parts.fall = "drop"; return true;
-    }
+    case "bat": batBody(k, o); return true;
     case "bee": {
       /* not an ant with wings: a bee is round and furry where an ant is lean and polished. A fuzzy thorax, a
          short waist, a fat abdomen in bands of amber and black hanging down behind with the sting at its tip,
@@ -459,14 +454,7 @@ function crawler(k, o) {
     for (const sd of [-1, 1]) k.limb(inner, [sd * .015, .05, .22], [sd * .06, .08, .32], .005, .003, c, 3);
     k.eyesOn(inner, k.ec, .02, .055, .235, .009, 1.6);
   } else if (o.kind === "scorpion") {
-    part(Sp(.08, 8, 6), c, 0, .07, 0).scale.set(1, .5, 1.6);
-    for (const [z, a] of [[.06, .5], [.02, .15], [-.02, -.15], [-.06, -.5]]) legPair(z, .06, .14, a, .009);
-    for (const sd of [-1, 1]) { const cl = grp(inner, sd * .05, .07, .12); k.limb(cl, [0, 0, 0], [sd * .06, 0, .09], .012, .01, c, 4); part(B(.04, .02, .07), c, sd * .07, 0, .14, cl); parts["claw" + sd] = cl; }
-    // the tail arcs up from behind and holds its sting over the back
-    const tl = parts.tail = grp(inner, 0, 0, 0);
-    for (let q = 0; q < 6; q++) { const a = PI - q * PI * .62 / 5; part(Sp(.028 - q * .002, 5, 4), c, 0, .08 + .13 * Math.sin(a), -.08 + .13 * Math.cos(a), tl); }
-    const a5 = PI - PI * .62; part(Co(.014, .06, 4), c, 0, .08 + .13 * Math.sin(a5) - .02, -.08 + .13 * Math.cos(a5) + .035, tl).rotation.x = 2.3;
-    k.eyesOn(inner, k.ec, .025, .1, .1, .01, 1.6);
+    scorpionBody(k, c, legPair);
   } else if (o.kind === "beetle") {
     part(new THREE.SphereGeometry(.15, 10, 6, 0, PI * 2, 0, PI / 2), c, 0, .06, -.02).scale.set(1, .9, 1.3);
     part(Sp(.06, 7, 5), c, 0, .08, .19).scale.set(1.2, .8, 1);
@@ -480,6 +468,94 @@ function crawler(k, o) {
     k.eyesOn(inner, k.ec, .02, .125, .105, .009, 1.8); k.eyesOn(inner, k.ec, .035, .115, .1, .006, 1.4);
   }
   parts.fall = "flip"; parts.kind = "crawler";
+}
+
+/* A bat: a small furred body slung under its wings, a pug face, tall ears. The wings are built as a bat's are: an arm
+   out to the wrist (parts.wings, the shoulder joints), then a hand (parts.hands) of three long fingers with the skin
+   stretched between them, its trailing edge scalloped between the finger tips. The skin is a thin sheet: the lamp
+   behind it shows through red (skin.js). In flight the arm beats and the hand folds back on each upstroke (idleBody).
+   o.vamp: a vampire bat's nose-leaf and fangs. o.fur: its colour. */
+function batBody(k, o) {
+  const { part, Sp, Co, mat, grp, inner, parts } = k;
+  const fur = mat(k.tone(o.fur || "#2c2420", .06), { roughness: 1 }), skinM = mat(k.tone(o.wing || "#211a17", .04), { roughness: .7, side: THREE.DoubleSide });
+  const bd = grp(inner, 0, .52, 0); parts.batBody = bd;
+  part(Sp(.042, 8, 6), fur, 0, 0, 0, bd).scale.set(1, .92, 1.45);   // the body
+  const hd = parts.head = grp(bd, 0, .014, .062);
+  part(Sp(.032, 8, 6), fur, 0, 0, 0, hd).scale.set(1.05, .95, 1);
+  part(Sp(.017, 6, 4), fur, 0, -.008, .026, hd).scale.set(1.1, .8, .9);   // the snout, short and blunt
+  for (const sd of [-1, 1]) {   // the ears, tall and wide
+    const ear = grp(hd, sd * .017, .02, -.004); ear.rotation.z = -sd * .28;
+    const e = part(Co(.016, .055, 4), fur, 0, .026, 0, ear); e.scale.z = .45;
+  }
+  if (o.vamp) {
+    part(Co(.008, .022, 4), fur, 0, .006, .04, hd).rotation.x = -.25;   // the nose-leaf
+    const fang = mat("#d8d0bf", { roughness: .3 }); fang.userData.noShade = true;
+    for (const sd of [-1, 1]) part(Co(.003, .012, 3), fang, sd * .007, -.022, .03, hd).rotation.x = PI;
+  }
+  k.eyesOn(hd, k.ec, .014, .008, .027, .0065, 1.6);
+  for (const sd of [-1, 1]) { const l = k.limb(bd, [sd * .015, -.02, -.04], [sd * .022, -.03, -.085], .004, .003, fur, 3); l.castShadow = false; }   // the feet, trailing
+  // the wings: the inner skin on the arm (shoulder, elbow, wrist, back to the flank), the outer on the hand
+  const sheet = (pts, tris) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pts.flat(), 3)); g.setIndex(tris); g.computeVertexNormals(); g.userData.thin = true; return g;
+  };
+  parts.wings = []; parts.hands = [];
+  for (const sd of [-1, 1]) {
+    const sh = grp(bd, sd * .03, .012, .008);
+    const E = [sd * .065, .004, -.012], W = [sd * .13, .01, .02];
+    k.limb(sh, [0, 0, 0], E, .006, .005, fur, 4); k.limb(sh, E, W, .005, .004, fur, 4);
+    const inner_ = part(sheet([[0, 0, 0], E, W, [sd * .11, -.004, -.1], [sd * .055, -.006, -.1], [0, -.01, -.075]], [0, 1, 5, 1, 4, 5, 1, 2, 4, 2, 3, 4]), skinM, 0, 0, 0, sh);
+    inner_.castShadow = true;
+    const hand = grp(sh, ...W);
+    const T1 = [sd * .1, .006, .06], T2 = [sd * .155, -.002, -.025], T3 = [sd * .09, -.006, -.12];
+    for (const T of [T1, T2, T3]) k.limb(hand, [0, 0, 0], T, .003, .0015, fur, 3);
+    const m12 = [sd * .11, .002, .004], m23 = [sd * .1, -.004, -.065], m3b = [sd * -.01, -.008, -.12];   // the scallops between the tips, pulled in
+    part(sheet([[0, 0, 0], T1, m12, T2, m23, T3, m3b], [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6]), skinM, 0, 0, 0, hand);
+    parts.wings.push(sh); parts.hands.push(hand);
+  }
+  parts.fly = true; parts.fall = "drop";
+}
+
+/* A scorpion, built as one: a flat head-shield, a back of overlapping plates widening and narrowing again, and from its
+   end the tail, five segments each on its own joint, arched up over the back to the bulb and the hooked sting held
+   forward over the head. In front the pincers, the big thing about it: an arm in two parts, a swollen hand and two
+   fingers, the outer one on a joint that opens and snaps shut (parts.chelae). Four pairs of legs, splayed. NetHack's
+   scorpion claws twice and stings: accentBody pinches with the pincers in turn and whips the tail over. */
+function scorpionBody(k, c, legPair) {
+  const { part, Sp, Co, grp, inner, parts } = k;
+  part(Sp(.05, 8, 5), c, 0, .062, .075).scale.set(1.05, .42, 1.05);   // the head-shield
+  for (let i = 0; i < 6; i++) {   // the plates of the back, each overlapping the next
+    const z = .03 - i * .036, w = .052 + .012 * Math.sin(PI * (i + 1) / 7);
+    part(Sp(.05, 8, 5), c, 0, .064 - i * .002, z).scale.set(w / .05, .42, .5);
+  }
+  // the tail: each segment on the joint of the one before, curling up and over (+x lifts a segment that points back)
+  parts.tailJ = [];
+  let par = inner, at = [0, .062, -.18];
+  const segs = [[.05, .022, .95], [.048, .021, .62], [.048, .02, .6], [.05, .019, .58], [.054, .018, .5]];
+  for (const [L, r, a] of segs) {
+    const j = grp(par, ...at); j.rotation.x = j.userData.rx = a; parts.tailJ.push(j);
+    k.limb(j, [0, 0, 0], [0, 0, -L], r, r * .88, c, 6); part(Sp(r * 1.02, 6, 4), c, 0, 0, 0, j);
+    par = j; at = [0, 0, -L];
+  }
+  const tel = grp(par, ...at); tel.rotation.x = .35;
+  part(Sp(.024, 7, 5), c, 0, 0, -.022, tel).scale.set(.85, .8, 1.25);   // the bulb
+  const sting = part(Co(.008, .045, 4), k.mat("#1a1512", { roughness: .3 }), 0, -.012, -.05, tel); sting.rotation.x = -PI / 2 - .7;   // the sting, hooked down
+  // the pincers
+  parts.chelae = [];
+  for (const sd of [-1, 1]) {
+    const arm = grp(inner, sd * .034, .062, .11); arm.rotation.y = sd * .35; arm.userData.rx = 0;
+    k.limb(arm, [0, 0, 0], [sd * .03, .012, .045], .011, .01, c, 5);
+    const el = grp(arm, sd * .03, .012, .045); el.rotation.y = -sd * .75;
+    part(Sp(.012, 5, 4), c, 0, 0, 0, el);
+    k.limb(el, [0, 0, 0], [0, 0, .05], .011, .014, c, 5);
+    part(Sp(.028, 7, 5), c, 0, 0, .075, el).scale.set(.95, .7, 1.3);   // the hand
+    const fx = part(Co(.009, .055, 4), c, -sd * .008, 0, .125, el); fx.rotation.set(PI / 2, 0, sd * .12);   // the fixed finger
+    const mv = grp(el, sd * .01, 0, .1); mv.rotation.y = mv.userData.ry = sd * .18;   // the moving finger, a little open
+    part(Co(.008, .052, 4), c, 0, 0, .024, mv).rotation.x = PI / 2;
+    parts.chelae.push({ arm, el, finger: mv, sd });
+  }
+  for (const [z, a] of [[.085, .75], [.055, .3], [.025, -.15], [-.005, -.55]]) legPair(z, .055, .15, a, .008);
+  k.eyesOn(inner, k.ec, .011, .086, .095, .0075, 1.6);   // the two on top of the head
+  k.eyesOn(inner, k.ec, .034, .07, .112, .005, 1.2);     // and the small ones at its front corners
 }
 
 /* a body that is mostly length: snakes, worms, eels, nagas, the long worm's tail */
@@ -745,7 +821,7 @@ function build(k, type, o) {
     case "vortex": vortex(k, o); break;
     case "odd": odd(k, o); break;
     case "centaur": centaur(k, o); break;
-    case "croc": crocBody(k, o); break;
+    case "croc": if (o.form) lizardBody(k, o); else crocBody(k, o); break;
     default: classic(k, "biped");
   }
 }
@@ -799,7 +875,15 @@ export function idleBody(e, tt, t) {
     case "gzombie": I.rotation.z = wave(tt, .9, ph) * .09; I.rotation.x = wave(tt, .6, ph) * .04; return;
     case "gridbug": I.rotation.y = wave(tt, 13, ph) * .18 * (wave(tt, .7, ph) > .3 ? 1 : 0); return;
     case "newt": I.rotation.y = wave(tt, .5, ph) * .2; return;
-    case "bat": { const f = wave(t, 22, ph); p.wings[0].rotation.z = f * .7; p.wings[1].rotation.z = -f * .7; I.position.y = wave(t, 2.3, ph) * .08; return; }
+    case "bat": {   // the wingbeat: the arm sweeps down and up, the hand folding back on the way up; it flutters about where it is
+      const F = p.beat || 17, s = Math.sin(t * F + ph), c = Math.cos(t * F + ph);
+      if (p.wings) p.wings.forEach((w, q) => { const sd = q ? 1 : -1; w.rotation.z = sd * (.2 + .75 * s); w.rotation.x = -.15 * c; });
+      if (p.hands) p.hands.forEach((h, q) => { const sd = q ? 1 : -1; h.rotation.y = sd * .9 * Math.max(0, c); h.rotation.z = sd * .35 * Math.max(0, c); });
+      if (p.batBody) { p.batBody.position.y = .52 - .018 * s; p.batBody.rotation.x = .12 + .08 * c; }
+      I.position.y = wave(t, 2.3, ph) * .07; I.position.x = wave(t, 3.1, ph * 1.7) * .035;
+      if (p.head) p.head.rotation.y = e.lookY || 0;
+      return;
+    }
     case "bee": {   // it hangs in the air on a blur of wings, bobbing and drifting, its abdomen pumping
       I.userData.y0 ??= I.position.y;
       I.position.y = I.userData.y0 + wave(tt, 1.9, ph) * .03; I.rotation.z = wave(tt, 1.3, ph) * .06;
@@ -909,6 +993,8 @@ export function idleBody(e, tt, t) {
       if (p.segs) p.segs.forEach((s, q) => { s.position.x = Math.sin(tt * 4 + ph - q * .9) * .015; });
       if (p.tail) p.tail.rotation.x = wave(tt, 1.2, ph) * .1;
       if (p.gaster) p.gaster.scale.y = .85 + .04 * wave(tt, 3, ph);
+      if (p.tailJ) p.tailJ.forEach((j, q) => { j.rotation.x = j.userData.rx + wave(tt, 1.1, ph - q * .5) * .05 + .06 * (e.alert || 0); j.rotation.y = wave(tt, .7, ph - q * .4) * .05; });   // the tail sways, and arches more as it closes on you
+      if (p.chelae) p.chelae.forEach((C) => { C.finger.rotation.y = C.finger.userData.ry * (1 + 1.6 * Math.max(0, wave(tt, .8, ph + C.sd * 1.3))); C.arm.rotation.x = -.15 * (e.alert || 0); });   // the pincers work
       return;
     }
     case "croc": crocIdle(e, tt, t); return;
@@ -1027,8 +1113,21 @@ function speciesPlan(n, c, size, flags) {
       if (n === "gas spore") return { type: "orb", o: { kind: "spore", r: .15 }, native: 1 };
       return { type: "orb", o: { kind: "sphere", r: .12 }, native: 1 };
     case "f": {
-      const big = /jaguar|panther|tiger|displacer/.test(n);
-      return { type: "kitten", o: {}, native: 1, scale: n === "kitten" ? 1 : big ? 1.7 : 1.2 };
+      /* one cat, grown: the small ones all head and eyes and paws (a kitten most of all), the big ones longer and
+         heavier with smaller, rounder ears and the tail carried low. Lovable first: round eyes always, never slits. */
+      if (BODY.cat === "old") return { type: "kitten", o: {}, native: 1, scale: n === "kitten" ? 1 : /jaguar|panther|tiger|displacer/.test(n) ? 1.7 : 1.2 };
+      const C = (o, sc) => Q(Object.assign({ form: "cat", ears: "cat", tail: "up" }, o), 1, { scale: sc });
+      switch (n) {
+        case "kitten": return C({ len: .8, leg: .115, girth: .92, headK: 1.4, eyeK: 1.15, pupils: true, fur: "#5c4b3b" }, 1);
+        case "housecat": return C({ len: .95, leg: .15, girth: 1, headK: 1.16, eyeK: 1.05, pupils: true, fur: "#4c4036" }, 1.12);
+        case "large cat": return C({ len: 1, leg: .165, girth: 1.1, headK: 1.1, pupils: true, fur: "#3e3630" }, 1.3);
+        case "lynx": return C({ len: .92, leg: .2, girth: 1.06, headK: 1.08, ears: "tufted", ruff: true, tail: "bob", fur: "#6a5a44" }, 1.35);
+        case "jaguar": return C({ len: 1.1, leg: .165, girth: 1.32, headK: 1.12, ears: "round", tail: "cat", fur: "#7a5a2e" }, 1.55);
+        case "panther": return C({ len: 1.14, leg: .18, girth: 1.16, headK: 1.04, ears: "round", tail: "cat", fur: "#16130f", furOpt: { roughness: .55 } }, 1.6);
+        case "tiger": return C({ len: 1.2, leg: .18, girth: 1.3, headK: 1.08, ears: "round", ruff: true, tail: "cat", fur: "#8a4e1e" }, 1.8);
+        case "displacer beast": return C({ len: 1.15, leg: .19, girth: 1.12, headK: 1.02, ears: "round", tail: "cat", tentacles: true, fur: "#1c1e26", furOpt: { roughness: .5 } }, 1.65);
+      }
+      return C({ len: 1, leg: .2, girth: 1.1, headK: 1.1, fur: "#4a3e34" }, 1.3);
     }
     case "g":
       if (n === "gremlin") return H({ h: .55, hunch: .3, ears: "big", headK: 1.5, skin: "#2e3328", skinOpt: { roughness: .45 }, claws: true, pose: "claw", grin: true }, 1, { scale: .8 });   // wet: it came out of the water
@@ -1104,7 +1203,7 @@ function speciesPlan(n, c, size, flags) {
       return H({ h: .85, robe: true, cloth: "#57544c", skin: "#6a5e50", wings: "feather", wingCol: "#6a675e", wingK: .5, hat: n === "Angel" ? "halo" : null }, 2, { scale: n === "Archon" ? 1.25 : 1.05 });
     case "B":
       if (n === "raven") return { type: "bird", o: { fly: true, fur: "#1b1918" }, native: 1, scale: 1 };
-      return { type: "bat", o: {}, native: 0, scale: n === "bat" ? 1 : 1.3 };
+      return { type: "bat", o: n === "vampire bat" ? { vamp: true, fur: "#2a1a18", wing: "#1e1412" } : n === "giant bat" ? { fur: "#3a2e24", wing: "#2a211b" } : {}, native: 0, scale: n === "bat" ? 1 : n === "giant bat" ? 1.35 : 1.25 };
     case "C": return { type: "centaur", o: { kind: n.split(" ")[0], fur: n === "forest centaur" ? "#2f2a1e" : n === "mountain centaur" ? "#3a3530" : "#4a3a28" }, native: 3, scale: 1.05 };
     case "D": {
       /* one body, told apart by what the scales are made of rather than by their hue (NetHack's colour is in
@@ -1189,15 +1288,15 @@ function speciesPlan(n, c, size, flags) {
       if (n === "skeleton") return H({ h: .82, bulk: .6, head: "skull", skin: "#8a8272", skinOpt: { roughness: .7 }, armsFwd: false, gait: "shamble" });
       if (n === "ghoul") return H({ h: .7, bulk: .8, hunch: .55, claws: true, skin: "#3c3a30", skinOpt: { roughness: .38 }, pose: "claw", gait: "shamble", ears: "pointy", grin: true, oddEye: true }, 1);   // wet from what it eats
       const race = n.replace(" zombie", "");
-      const o = { h: .8, armsFwd: true, skin: "#3a3628", skinOpt: { roughness: 1 }, hunch: .12 };   // dried out
-      if (race === "gnome") return { type: "gzombie", o: {}, scale: .85 };
+      const o = { h: .8, armsFwd: true, skin: "#3a3628", skinOpt: { roughness: 1 }, hunch: .12, beardTint: .08, hatTint: .15 };   // dried out (the beard and cap faded too: NetHack's colour is in the eyes)
+      if (race === "gnome") Object.assign(o, { h: .55, bulk: 1.05, headK: 1.2, stout: true, hat: "cone", hatCol: "#4a3a2c", beard: "#5a574c" });   // a gnome still: short and stout, its cap gone dull, the beard grey
       if (race === "kobold") Object.assign(o, { h: .6, head: "snout", ears: "pointy" });
       if (race === "dwarf") Object.assign(o, { h: .62, bulk: 1.3, beard: "#3a342a", stout: true });
       if (race === "orc") Object.assign(o, { tusks: true, hunch: .3, bulk: 1.15 });
       if (race === "elf") Object.assign(o, { ears: "pointy", bulk: .85 });
       if (race === "ettin") Object.assign(o, { twoHeads: true, bulk: 1.4 });
       if (race === "giant") Object.assign(o, { bulk: 1.45 });
-      return H(o, 2, { scale: { kobold: .82, dwarf: .9, ettin: 1.5, giant: 1.6 }[race] || 1 });
+      return H(o, 2, { scale: { kobold: .82, gnome: .78, dwarf: .9, ettin: 1.5, giant: 1.6 }[race] || 1 });
     }
     case "'": {
       const mt = n.replace(" golem", ""), gm = golemMat[mt] || golemMat.clay;
@@ -1249,7 +1348,9 @@ function speciesPlan(n, c, size, flags) {
     }
     case ":": {
       if (/crocodile/.test(n)) return { type: "croc", o: { baby: n !== "crocodile" }, native: 3, scale: n === "crocodile" ? 1.2 : .7 };
-      return { type: "newt", o: {}, native: 0, scale: n === "newt" ? 1 : n === "salamander" ? 1.8 : n === "iguana" ? 1.35 : 1.2 };
+      if (BODY.lizard === "old") return { type: "newt", o: {}, native: 0, scale: n === "newt" ? 1 : n === "salamander" ? 1.8 : n === "iguana" ? 1.35 : 1.2 };
+      const LZ = { newt: ["newt", "#4a4426", 1.05], gecko: ["gecko", "#4e5034", 1.12], iguana: ["iguana", "#3e4a2c", 1.3], lizard: ["lizard", "#3e3a28", 1.22], chameleon: ["chameleon", "#3a4630", 1.2], salamander: ["salamander", "#4a1e14", 1.65] }[n] || ["lizard", "#3e3a28", 1.1];   // (at their first size, 2026-12-06, they were lost against the floor)
+      return { type: "croc", o: { form: LZ[0], skin: LZ[1] }, native: 0, scale: LZ[2] };
     }
     case "~": return { type: "serpent", o: { r: .13, lenK: 5.5, noEyes: true, skin: "#4a4236", skinOpt: { flatShading: false, roughness: .5 }, wave: .3 }, native: 7, scale: 1 };
   }

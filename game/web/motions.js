@@ -75,6 +75,8 @@ const M = {
   // a four-legged thing crouches, then springs: off the ground, stretched out, forepaws first
   pounce: { imp: .16, dur: .46, W: { lean: -.12, fwd: -.1, sq: .14, up: -.01 },                   S: { lean: .2, fwd: .5, up: .07, sq: -.12 } },
   // a bird draws its head up and back, then drives the beak down
+  tsting: { imp: .15, dur: .44, W: { lean: -.05, fwd: -.05 },                                      S: { lean: .05, fwd: .16 } },   // a scorpion's: the body stays flat, the tail does it
+  pinch:  { imp: .11, dur: .34, W: { lean: -.08, fwd: -.05, up: .01 },                             S: { lean: .1, fwd: .3 } },
   peck:   { imp: .09, dur: .3,  W: { lean: -.22, fwd: -.05, up: .02 },                             S: { lean: .42, fwd: .22, sq: .06 } },
   // a spider, an ant: the front of it rears up off the floor, then comes down on you
   rear:   { imp: .16, dur: .44, W: { lean: -.42, up: .05, fwd: -.06 },                             S: { lean: .2, fwd: .34, sq: .1 } },
@@ -99,6 +101,8 @@ export function forBody(mo, P, type) {
   const k = P.kind;
   if ((mo === "bite" || mo === "claw") && (k === "quad" || type === "kitten")) return "pounce";
   if ((mo === "bite" || mo === "claw") && (k === "bird" || type === "bat")) return "peck";
+  if (mo === "claw" && P.chelae) return "pinch";   // a scorpion's pincers
+  if (mo === "sting" && P.tailJ) return "tsting";   // and its tail
   if ((mo === "bite" || mo === "claw") && (k === "crawler" || type === "ant")) return "rear";
   if (mo === "bite" && k === "serpent") return "coil";
   if (k === "humanoid" && P.pose === "hulk" && (mo === "claw" || mo === "msmash" || mo === "mslash")) return "slam";
@@ -243,8 +247,12 @@ export function accentBody(e) {
           add(lg.userData.knee, "x", -.9 * w);   // cocked, then snapped out straight
         }
         break;
-      case "sting":
-        add(P.tail, "x", .5 * w - .9 * s); add(P.gaster, "x", -.5 * w + .8 * s);
+      case "sting": case "tsting":
+        if (P.tailJ) P.tailJ.forEach((j, q) => add(j, "x", q ? .1 * w - .14 * s : .2 * w + .85 * s));   // cocked back, then the whole arch thrown forward from its root, the sting coming down over the head
+        else { add(P.tail, "x", .5 * w - .9 * s); add(P.gaster, "x", -.5 * w + .8 * s); }
+        break;
+      case "pinch":   // one pincer at a time: raised and opened wide, then driven forward and snapped shut
+        if (P.chelae) { const C = P.chelae[side % 2]; add(C.arm, "x", .7 * w + .2 * s); add(C.arm, "y", C.sd * (.35 * w + .2 * s)); add(C.el, "y", C.sd * (-.5 * w + .45 * s)); add(C.finger, "y", C.sd * (-.9 * w) - C.finger.userData.ry * s); }
         break;
       case "tent":
         if (P.tents) P.tents.forEach((g, q) => add(g, "x", (-.3 * w + .7 * s) * (q % 2 ? 1 : .8)));

@@ -27,12 +27,14 @@ import { buildStairs } from "./stairs.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
 import { mergeStatic, heldParts, movedParts, skinFigure } from "./merge.js";
+import { bladeGlints } from "./glint.js";
+import { Stains, bloodOf, launches, NO_BLOOD, gooPal, WALL_T, WALL_CELL } from "./blood.js";
 const NOMERGE = typeof location !== "undefined" && /[?&]nomerge\b/.test(location.search);   // A/B: every part its own mesh, as before
 import { initBounce, updateBounce, bounceU, bakeGlowU, warmBounce, resetBounce, touchBounce } from "./bounce.js";
 import { potionMaterial, glassMaterial, liquidMaterial, waterMaterial, rippleWater, waterT, CAUSTIC_GLSL } from "./finish.js";
 import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode, setFixtureReach } from "./fixtures.js";
 import { parseGear, gearKey, heroIdle } from "./gear.js";
-import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan } from "./objects.js";
+import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan, WEAPON_LOOKS, TOOL_LOOKS } from "./objects.js";
 import { isSwallowSym, whirls, insideUniforms, buildFlesh, INSIDE_GLSL } from "./swallow.js";
 import { TRAP_KIND, TRAP_CUT, SUNK, PIT, PLATE, PIT_GLSL, buildTrap } from "./traps.js";
 import { roleOf, heroStreaks, setAlignment } from "./roles.js";
@@ -46,6 +48,9 @@ const KILLCAM = false;
 /* the closest you can scroll in: as close as a fight brings you (FIGHT_ZOOM in frame). Nearer, the simple bodies
    are seen too well (their facets, joins and flat tops show), and bigger pixels don't hide that */
 const ZOOM_MIN = .8;
+/* camera float (camFloat): how far it drifts, in the picture's own pixels, across and up; and how much more when it's tense */
+const FLOAT_PX = [2.2, 1.4], FLOAT_TENSE = 1.3;   // (2026-12-10: up from [1.4, .9], to see it stronger)
+const METER_TO = .72, METER_MIN = -.9;   // metered light (meterTick): where the bright end of the picture should sit, and how far down it may go
 const LEAN_FLOOR = .86;   // the tension lean never takes the camera nearer than this of the default view (a fight's is .8)
 /* the scroll wheel goes a little nearer than that (2026-11-26, user: "just a bit further"); ZOOM_MIN still sets
    the floors the camera's own lean-ins are measured from */
@@ -126,6 +131,7 @@ const $ = (s) => document.querySelector(s);
 const MG = { HERO: 0x1, CORPSE: 0x2, INVIS: 0x4, DETECT: 0x8, PET: 0x10, STATUE: 0x40, NOTHING: 0x400, UNEXPL: 0x800 };
 // symbol index ranges (include/hack.h SYM_OFF_*): cmap 0..104, object classes, monster classes, warnings
 const SYM_O = 105, SYM_M = 123, SYM_W = 184, SYM_X = 190;
+const WARN_Y = .42, INTO_DUR = .55;   // a warning's height over the floor; how long one sense takes to gather into the next (handOver)
 const SYM_BOULDER = SYM_X + 2;   // 5.0 gives boulders their own "other" symbol, not the rock class
 const isObjSym = (s) => (s >= SYM_O && s < SYM_M) || s === SYM_BOULDER;
 const VIS = { COULD: 1, IN_SIGHT: 2, TEMP_LIT: 4 };
@@ -354,6 +360,11 @@ export class World3D {
     const visTex = this.visTex = new THREE.DataTexture(this.visData, W, H, THREE.RGBAFormat);
     visTex.magFilter = visTex.minFilter = THREE.LinearFilter; visTex.needsUpdate = true;
     const gridV = this.gridV = new THREE.Vector2(W, H);
+    /* blood on the floor (blood.js): one stain map for the level, read by the floor's shader. uStain: x shown (Look
+       "Blood"), y hallucinating, z that turn's nonsense-colour phase */
+    this.stains = new Stains(W, H); const stainU = this.stainU = { value: new THREE.Vector3(1, 0, 0) };
+    // and on the walls: an atlas of every square's four faces (blood.js wallFace), read by the wall and rock shaders
+    this.wallStains = new Stains(W * WALL_CELL[0], H * WALL_CELL[1], 20, false);
     /* per-cell fog texture: R = the fog parts here (things on the floor), G = a lit room's light spilling out (computeSpill), B = NetHack's own
        cloud (128 cloud, 255 poison cloud), A = vapour rising (fountain, water, altar) */
     this.fogData = new Uint8Array(N * 4); this.parted = new Float32Array(N);
@@ -445,6 +456,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 float sk_=smoothstep(0.4,0.95,sv_);   // down before it starts to come apart (softVis, below .66)
                 transformed.y*=mix(1.0,sk_,uSink); }`);
         }
+        if (mode === "world") { sh.uniforms.tStain = { value: this.stains.tex }; sh.uniforms.uStain = stainU; }
         sh.uniforms.uBounce = bounceU; sh.uniforms.tVis = { value: visTex }; sh.uniforms.uGrid = { value: gridV }; sh.uniforms.uMem3 = mem3U; sh.uniforms.uMemL = memLU; sh.uniforms.uCut = cutU;
         if (mat.envMap) {
           Object.assign(sh.uniforms, envU);
@@ -475,14 +487,19 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           : mode === "body" ? "float vis_=softVis(vWPos.xz,0.34,0.1,0.16)*uSelf;"
           : "float vis_=uSelf;" + (well ? " if(vWPos.y<-0.02&&cameraPosition.y>0.1){ vec2 ho_=mix(cameraPosition.xz,vWPos.xz,cameraPosition.y/(cameraPosition.y-vWPos.y)); if(floor(ho_)!=uWell) discard; }" : "");   // a hole is seen through its own opening, whether or not the floor round it is drawn
         sh.fragmentShader = sh.fragmentShader
-          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL : "") + (mode === "rock" || sinkWith ? "uniform float uSink;\n" : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
+          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL + "uniform sampler2D tStain; uniform vec3 uStain;\n" : "") + (mode === "rock" || sinkWith ? "uniform float uSink;\n" : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
           .replace("void main() {", "void main() {\n" + pre + "\nif(vis_ < bay8(gl_FragCoord.xy)+0.002) discard;\n")
           .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n" + MEMLOOK(mat.isMeshStandardMaterial));
         // what's only remembered is lit by nothing of the moment, so none of the lights are worked out for it
         if (mat.isMeshStandardMaterial) sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           float mk_=memK(); if(mk_>0.999){ ${MEMC} gl_FragColor=vec4(mc_,diffuseColor.a); return; }`);
         if (mode === "world") sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
-          if(lo_){ float ld_=plateD_(vWPos.xz-cc_-0.5,vv_.g); diffuseColor.rgb*=0.6*mix(0.25,1.0,smoothstep(0.0,0.11,ld_)); }   // a sunk plate: dark along the foot of its sides`);
+          if(lo_){ float ld_=plateD_(vWPos.xz-cc_-0.5,vv_.g); diffuseColor.rgb*=0.6*mix(0.25,1.0,smoothstep(0.0,0.11,ld_)); }   // a sunk plate: dark along the foot of its sides
+          // blood (blood.js): the colour from the map's left half, how wet from its right; hallucinating, any colour
+          vec2 su_=vec2(vWPos.x/uGrid.x*0.5,vWPos.z/uGrid.y); vec4 bl_=texture2D(tStain,su_); float bw_=texture2D(tStain,su_+vec2(0.5,0.0)).r*uStain.x;
+          if(uStain.y>0.5){ float h_=fract(dot(floor(vWPos.xz*2.0),vec2(0.137,0.311))+uStain.z); bl_.rgb=0.04+0.22*(0.5+0.5*cos(6.2832*(h_+vec3(0.0,0.33,0.67)))); }
+          if(!lo_) diffuseColor.rgb=mix(diffuseColor.rgb,bl_.rgb,bl_.a*uStain.x); else bw_=0.0;`)
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.5,bw_*0.8);");
       };
       mat.customProgramCacheKey = () => "dis_" + mode + (mat.userData.sinkWith ? "_sink" : "") + (rim ? "_rim" : "") + (well ? "_well" : "") + (mat.envMap ? "_env" : "");
       return mat;
@@ -590,6 +607,30 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const ck = rm.customProgramCacheKey; rm.customProgramCacheKey = () => ck() + "_wash";
     }
     initTunnels(this);   // strata, pick marks, and what's left on the rock (tunnels.js)
+    /* blood on the walls and the tunnels' rock (blood.js wallSplat): the face this fragment is on, from its own
+       normal (the one facing the camera), the square it belongs to (a step in behind it), how far along and down;
+       before the light's worked out and before the remembered look takes over, so a remembered wall keeps it */
+    { const WS = this.wallStains, wsU = { value: WS.tex }, wgU = { value: new THREE.Vector2(WS.w / WS.S, WS.h / WS.S) };
+      const GL = `{ vec3 gn_=normalize(cross(dFdx(vWPos),dFdy(vWPos))); if(dot(gn_,cameraPosition-vWPos)<0.0) gn_=-gn_;
+          float tv_=${WALL_T.toFixed(3)}-vWPos.y;
+          if(abs(gn_.y)<0.6&&uStain.x>0.5&&tv_>0.0){
+            bool ax_=abs(gn_.x)>abs(gn_.z); vec2 nn_=ax_?vec2(sign(gn_.x),0.0):vec2(0.0,sign(gn_.z));
+            vec2 cl_=floor(vWPos.xz-nn_*0.35);
+            float fi_=ax_?(gn_.x>0.0?1.0:3.0):(gn_.z>0.0?2.0:0.0);
+            float al_=clamp(ax_?vWPos.z-cl_.y:vWPos.x-cl_.x,0.0,1.0);
+            vec2 wu_=vec2(cl_.x*${WALL_CELL[0].toFixed(1)}+mod(fi_,2.0)+al_, cl_.y*${WALL_CELL[1].toFixed(3)}+floor(fi_*0.5)*${WALL_T.toFixed(3)}+tv_);
+            vec4 ws_=texture2D(tWallStain,wu_/uWGrid);
+            if(uStain.y>0.5){ float h_=fract(dot(floor(vWPos.xz*2.0+vWPos.y*3.0),vec2(0.137,0.311))+uStain.z); ws_.rgb=0.04+0.22*(0.5+0.5*cos(6.2832*(h_+vec3(0.0,0.33,0.67)))); }
+            diffuseColor.rgb=mix(diffuseColor.rgb,ws_.rgb,ws_.a);
+          } }`;
+      for (const m of [this.wallMat, this.rockMat]) {
+        const ob = m.onBeforeCompile, ck = m.customProgramCacheKey;
+        m.onBeforeCompile = (sh, r) => { ob(sh, r); sh.uniforms.tWallStain = wsU; sh.uniforms.uWGrid = wgU; sh.uniforms.uStain = stainU;
+          sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D tWallStain; uniform vec2 uWGrid; uniform vec3 uStain;")
+            .replace("#include <normal_fragment_maps>", GL + "\n#include <normal_fragment_maps>"); };
+        m.customProgramCacheKey = () => ck() + "_blood";
+      }
+    }
     this.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
     this.waterMatOld = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
     /* water you can see into (finish.js): it bends and tints the basin under it, ripples move on it. The basin is
@@ -2527,9 +2568,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const p = new Float32Array(DUST * 3), s = new Float32Array(DUST); for (let i = 0; i < DUST; i++) { p[i * 3] = Math.random() * BX; p[i * 3 + 1] = Math.random() * BY; p[i * 3 + 2] = Math.random() * BX; s[i] = Math.random(); }
     dustGeo.setAttribute("position", new THREE.BufferAttribute(p, 3)); dustGeo.setAttribute("aSeed", new THREE.BufferAttribute(s, 1));
     this.dustMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uLamp: { value: new THREE.Vector3() }, uOn: { value: 1 }, uR: { value: 3 }, uPx: { value: 1 }, uScr: { value: new THREE.Vector2(1, 1) }, tDepth: { value: null },
+      uniforms: { uTime: { value: 0 }, uLamp: { value: new THREE.Vector3() }, uOn: { value: 1 }, uR: { value: 3 }, uPx: { value: 1 }, uScr: { value: new THREE.Vector2(1, 1) }, uSub: this.subU ||= { value: new THREE.Vector2() }, tDepth: { value: null },
         uC: { value: new THREE.Vector2() }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, uDust: { value: 1 }, uFogD: { value: 1 }, uLitKeep: { value: 1 }, uBk: { value: new THREE.Vector3(0, 1, 0) }, tAir: { value: this.airTex }, tVis: { value: this.visTex }, uGrid: { value: this.gridV } },
-      vertexShader: `attribute float aSeed; uniform vec3 uBk; uniform float uTime,uOn,uR,uPx,uNightK,uDust,uFogD,uLitKeep; uniform vec2 uScr,uC,uGrid; uniform vec3 uLamp,uNight; uniform sampler2D tAir,tVis;
+      vertexShader: `attribute float aSeed; uniform vec3 uBk; uniform float uTime,uOn,uR,uPx,uNightK,uDust,uFogD,uLitKeep; uniform vec2 uScr,uC,uGrid,uSub; uniform vec3 uLamp,uNight; uniform sampler2D tAir,tVis;
         varying float vB,vS; varying vec3 vN, vC;
         void main(){
           vec3 p=position;
@@ -2552,6 +2593,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           gl_PointSize=uPx*vS;
           vec2 sp=(cp.xy/cp.w*0.5+0.5)*uScr; sp=(floor(sp/uPx)+0.5)*uPx;
           vN=vec3(sp/uScr,cp.z/cp.w*0.5+0.5);
+          sp-=uSub*uPx;   // drawn where the picture shows it (steady pixels), tested against the depth where it was drawn
           gl_Position=vec4((sp/uScr*2.0-1.0)*cp.w,cp.z,cp.w);
         }`,
       fragmentShader: `uniform sampler2D tDepth; varying float vB,vS; varying vec3 vN, vC;
@@ -2568,7 +2610,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const rt = this.rt, aoRT = this.aoRT;
     this.postMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaft: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaftB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
-        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null } },
+        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null }, uVal: { value: 0 }, uHero: { value: new THREE.Vector2(.5, .5) }, uExpo: { value: 1 }, uSatK: { value: 0 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
         uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3],uShaft[4],uShaftB[4]; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
@@ -2579,7 +2621,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         float segD_(vec3 p1,vec3 q1,vec3 p2,vec3 q2){ vec3 d1=q1-p1,d2=q2-p2,r=p1-p2; float a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),c=dot(d1,r),b=dot(d1,d2),dn=a*e-b*b;
           float s=dn>1e-6?clamp((b*f-c*e)/dn,0.0,1.0):0.0, t=(b*s+f)/e; if(t<0.0){t=0.0;s=clamp(-c/a,0.0,1.0);} else if(t>1.0){t=1.0;s=clamp((b-c)/a,0.0,1.0);} return length(p1+d1*s-p2-d2*t); }
         float phSub_(vec3 p){ if(uPhSub.w<=0.0) return 1.0; return smoothstep(uPhSub.w*0.5,uPhSub.w*1.6,segD_(p,uPh.xyz,vec3(uPhSub.x,0.0,uPhSub.y),vec3(uPhSub.x,uPhSub.z,uPhSub.y))); }
-        uniform sampler2D tScene,tAO; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu; uniform vec3 uFlash; varying vec2 vUv;
+        uniform sampler2D tScene,tAO; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu,uVal,uExpo,uSatK; uniform vec2 uHero; uniform vec3 uFlash; varying vec2 vUv;
         float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
         float b4(vec2 a){return b2(0.5*a)*0.25+b2(a);}
@@ -2772,6 +2814,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           }
           }
           if(uStage>0.5&&uStage<1.5){ gl_FragColor=vec4(min(c,vec3(60.0)),1.0); return; }
+          c*=uExpo;   // metered light (Look): the camera's exposure, never above 1 (see meterTick)
+          if(uVal>0.0){
+            /* the room's light (Look): it falls away a little from where the hero is (the story is there), and the
+               brightest things roll off instead of clipping, so a window or a lit whitewashed wall keeps its tone.
+               Very hot light (a beam's core, a flash) still goes to white */
+            vec2 hq=(vUv-uHero)*vec2(uRes.x/uRes.y,1.0);
+            c*=1.0-uVal*0.14*(1.0-uOvw)*smoothstep(0.35,1.0,length(hq));
+            float m=max(c.r,max(c.g,c.b)), kn=0.55;
+            if(m>kn){ float mm=kn+(1.0-kn)*(1.0-exp(-(m-kn)/(1.0-kn))); c=mix(c,mix(c*(mm/m),vec3(mm),smoothstep(1.4,5.0,m)),uVal); }
+          }
           vec2 q=vUv-0.5; q.x*=uRes.x/uRes.y;
           float vig=1.0-smoothstep(0.32-uVig*0.14,1.05-uVig*0.42,length(q)*1.05);
           c*=mix(mix(0.4,0.85,uOvw)-uVig*0.28,1.0,vig);   // the overview's edges are as much of the level as its middle
@@ -2784,6 +2836,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           float sat_=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
           c=mix(c,vec3(l)*vec3(0.96,0.98,1.03),uDrain*(1.0-smoothstep(0.18,0.45,sat_)));
           c=mix(c,c*vec3(0.9,0.97,1.1),(1.0-smoothstep(0.0,0.35,l))*0.6);
+          if(uSatK>0.0){ float l2=dot(c,vec3(0.299,0.587,0.114)); c=clamp(mix(vec3(l2),c,1.0+uSatK),0.0,1.0); }   // and the colours a little fuller, as a photograph's
           if(uGrade>0.0){ // an opinion: deeper blacks, a hotter lamp pool, the midtones left alone
             vec3 g=c*c*(3.0-2.0*c); c=mix(c,g,0.38*uGrade);
             c=max(c-0.014*uGrade,0.0)*(1.0+0.03*uGrade);
@@ -2810,17 +2863,25 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     /* Up to the screen. Each big pixel stays one solid colour; only the one screen pixel where two meet is
        blended ("sharp bilinear"), so pixels are all the same width even when the screen isn't an exact multiple. */
     this.upMat = new THREE.ShaderMaterial({
-      uniforms: { tIn: { value: this.postRT.texture }, uRes: { value: new THREE.Vector2(4, 4) }, uScale: { value: new THREE.Vector2(1, 1) } },
+      uniforms: { tIn: { value: this.postRT.texture }, uRes: { value: new THREE.Vector2(4, 4) }, uScale: { value: new THREE.Vector2(1, 1) }, uSub: this.subU ||= { value: new THREE.Vector2() } },   // (shared with the dust and bits, made first: initDust)
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
-      fragmentShader: `uniform sampler2D tIn; uniform vec2 uRes,uScale; varying vec2 vUv;
+      /* uSub: steady pixels (see the camera): the picture was drawn from a camera put on its own pixel grid, and
+         this is what that took off, in its pixels; read that much further along, and it moves smoothly */
+      fragmentShader: `uniform sampler2D tIn; uniform vec2 uRes,uScale,uSub; varying vec2 vUv;
         void main(){
-          vec2 t=vUv*uRes, f=fract(t)-0.5, edge=0.5-0.5/uScale;
+          vec2 t=vUv*uRes+uSub, f=fract(t)-0.5, edge=0.5-0.5/uScale;
           vec2 q=floor(t)+0.5+(f-clamp(f,-edge,edge))*uScale;
           gl_FragColor=texture2D(tIn,q/uRes);
         }`,
       depthTest: false, depthWrite: false,
     });
     this.upScene = new THREE.Scene(); this.upScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.upMat));
+    /* the light meter (Look, Metered light): the finished picture, small, read back now and then (meterTick) */
+    this.meterRT = new THREE.WebGLRenderTarget(64, 36, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat, depthBuffer: false });
+    this.meterScene = new THREE.Scene(); this.meterScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { tIn: { value: this.postRT.texture } }, vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+      fragmentShader: `uniform sampler2D tIn; varying vec2 vUv; void main(){ gl_FragColor=texture2D(tIn,vUv); }`, depthTest: false, depthWrite: false })));
+    this.renderer.compile(this.meterScene, this.postCam);
     this.aoMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: rt.depthTexture }, uRes: { value: new THREE.Vector2(4, 4) }, uInvProj: { value: new THREE.Matrix4() }, uProjScale: { value: 1 }, uRadius: { value: .5 }, uStrength: { value: 2.4 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
@@ -2932,6 +2993,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     const item = (c) => { const it = this.mkItemMesh(Object.assign({ color: 7, flags: 0, glyph: -1 }, c), 0, 0); if (it?.shine) { it.shine.parent?.remove(it.shine); put(it.shine); } return it?.group; };   // (it puts itself among the things on the floor; put() moves it here)
     for (let cls = 2; cls <= 16; cls++) tryPut(() => item({ sym: SYM_O + cls }));
+    // and every weapon and tool by its look: their parts' materials differ (a fletching seen from both sides...)
+    for (const n of WEAPON_LOOKS) tryPut(() => item({ sym: SYM_O + 2, looks: n }));
+    for (const n of TOOL_LOOKS) tryPut(() => item({ sym: SYM_O + 6, looks: n }));
     // (no corpse or statue: they're bodies, warmed above, and they'd ask NetHack for a species before it's ready)
     // a stairway down or a trap: its well (the dark going down) in the shader
     const well = { value: 1, well: new THREE.Vector2(0, 0) };
@@ -3123,7 +3187,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const e of live) if (!done.has(e)) {
       if (e.dying === undefined && this.flyCells.has(idx(e.x, e.y))) continue;   // a beam drawn over it hides its glyph, not it: it stands there in it
       if (e.dying !== undefined) { e.dead = true; e.deathT = e.dying; e.leaving = e.dying; }   // it falls where it died
-      else { e.leaving = t; e.seen = false; e.shine = false; }
+      else { e.leaving = t; e.seen = false; e.shine = false; (this.rungGone ||= []).push({ k: "ent", x: e.x, y: e.y, o: e }); }
     }
     for (const c of cands) {
       if (c.taken) continue;
@@ -3136,6 +3200,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (c.ch === "~" && this.wormPtr) { e.inner.visible = false; e.wormTail = true; }   // the worm's one body runs through it (updateWorms)
       e.face = e.faceT = Math.atan2(this.ux - c.x, this.uy - c.y);
       this.ents.push(e); e.born = now(); this.beesOut(e);
+      (this.rungBorn ||= []).push({ k: "ent", x: c.x, y: c.y, o: e });
     }
     // one seen arriving that wasn't seen go: it comes out of the air where it lands
     if (this.telePend?.length) {
@@ -3158,10 +3223,116 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const w of want) {   // the mind already there, else one that was next to it
       let m = minds.find((q) => !keep.has(q) && !q.gone && q.i === w.i);
       if (!m) m = minds.find((q) => !keep.has(q) && !q.gone && !want.some((v) => v.i === q.i) && cheb(q.x, q.y, w.x, w.y) <= 2);
-      if (!m) m = this.mkMind(w.x, w.y);
+      if (!m) { m = this.mkMind(w.x, w.y); (this.rungBorn ||= []).push({ k: "mind", x: w.x, y: w.y, o: m }); }
       m.x = w.x; m.y = w.y; m.i = w.i; m.tint = nhc(w.c.color); keep.add(m);
     }
-    for (const m of minds) if (!keep.has(m) && !m.gone) m.gone = now();
+    for (const m of minds) if (!keep.has(m) && !m.gone) { m.gone = now(); (this.rungGone ||= []).push({ k: "mind", x: m.x, y: m.y, o: m }); }
+  }
+  /* warnings: the least the hero can know of a monster, that something is there and how bad it is (0..5, NetHack's
+     own colour for each). No eyes and no shape, since the game gives neither: a low smear of cold light hanging over
+     the digit, wider and stronger with the level; at 4 and 5 it beats like a heart. Felt, not seen: through walls,
+     as minds are. Like a mind, one that moves a square or two is the same one, drifting there. */
+  syncWarns() {
+    const map = this.port.map, want = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const c = map[y][x]; if (!c || !(c.sym >= SYM_W && c.sym < SYM_X)) continue;
+      want.push({ x, y, i: idx(x, y), lv: c.sym - SYM_W, col: c.color });
+    }
+    const ws = this.warns ||= [], keep = new Set();
+    for (const w of want) {
+      let m = ws.find((q) => !keep.has(q) && !q.gone && q.i === w.i);
+      if (!m) m = ws.find((q) => !keep.has(q) && !q.gone && !want.some((v) => v.i === q.i) && cheb(q.x, q.y, w.x, w.y) <= 2);
+      if (!m) { m = this.mkWarn(w.x, w.y); (this.rungBorn ||= []).push({ k: "warn", x: w.x, y: w.y, o: m }); }
+      m.x = w.x; m.y = w.y; m.i = w.i; m.lv = w.lv; m.tint = nhc(w.col); keep.add(m);
+    }
+    for (const m of ws) if (!keep.has(m) && !m.gone) { m.gone = now(); (this.rungGone ||= []).push({ k: "warn", x: m.x, y: m.y, o: m }); }
+  }
+  mkWarn(x, y) {
+    const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
+    const heart = new THREE.Sprite(haze.material.clone());
+    haze.renderOrder = heart.renderOrder = 8; this.entRoot.add(haze); this.entRoot.add(heart);
+    const m = { x, y, i: idx(x, y), lv: 0, haze, heart, px: x + .5, pz: y + .5, yNow: WARN_Y, k: 0, ph: Math.random() * 9 };
+    this.warns.push(m); return m;
+  }
+  dropWarn(m) { this.entRoot.remove(m.haze); this.entRoot.remove(m.heart); m.haze.material.dispose(); m.heart.material.dispose(); }
+  updateWarns(t, dt) {
+    if (!this.warns?.length) return;
+    const tc = this.tmpWC ||= new THREE.Color(), at = this.tmpWV ||= new THREE.Vector3();
+    this.warns = this.warns.filter((m) => {
+      const u = m.into ? this.intoK(m, t) : -1;
+      if (u < 0) { const tk = m.gone ? 0 : 1; m.k += (tk - m.k) * Math.min(1, dt * (tk ? 1.6 : 3)); }
+      if (u >= 1 || (u < 0 && m.gone && m.k < .02)) { this.dropWarn(m); return false; }
+      const L = m.lv || 0;
+      let y = WARN_Y;
+      if (u < 0) { const e = Math.min(1, dt * 3); m.px += (m.x + .5 - m.px) * e; m.pz += (m.y + .5 - m.pz) * e; }
+      else { this.intoAt(m, t, u, at); m.px = at.x; m.pz = at.z; y = at.y; }
+      m.yNow = y;
+      let br = 1;   // 0..3 breathe slowly; 4 and 5 beat, lub-dub, 5 the faster
+      if (!reduceMotion) {
+        if (L >= 4) { const P = L === 5 ? 1.15 : 1.6, f = ((t + m.ph) / P) % 1, b = Math.exp(-((f / .06) ** 2)) + .6 * Math.exp(-(((f - .22) / .06) ** 2)); br = .72 + .5 * b; }
+        else br = .86 + .14 * Math.sin(t * 1.25 + m.ph);
+      }
+      const sh = u < 0 ? 1 : 1 - .85 * u, kk = u < 0 ? m.k : m.k0 * (1 - u), lit = u < 0 ? 1 : 1 + .8 * u;
+      const s = (.8 + .2 * L) * sh, op = .07 + .05 * L;
+      tc.copy(this.C(m.tint || "#ffffff"));
+      m.haze.position.set(m.px, y, m.pz); m.haze.scale.set(1.35 * s, .95 * s, 1); m.haze.material.color.copy(tc).multiplyScalar(.9); m.haze.material.opacity = op * br * kk;
+      m.heart.position.set(m.px, y - .04 * sh, m.pz); m.heart.scale.set(.55 * s, .4 * s, 1); m.heart.material.color.copy(tc); m.heart.material.opacity = Math.min(1, op * 1.5 * br * kk * lit);
+      return true;
+    });
+  }
+  /* the senses hand a creature on to each other: a warning, a mind, eyes in the dark, a body in the light. When one
+     goes and another comes up within two squares in the same turn, it's taken as the same creature: what went
+     gathers into what came (into its eyes, if a body), and what came starts where the last was. A body that came out
+     of a warning or a mind walks in from that square at its own pace, instead of appearing on its own. Pairs go
+     nearest first; only between different senses (each sense follows its own) */
+  handOver() {
+    const G = this.rungGone || [], B = this.rungBorn || []; this.rungGone = []; this.rungBorn = [];
+    if (!G.length || !B.length) return;
+    const pairs = [];
+    for (const b of B) for (const g of G) {
+      if (g.k === b.k) continue;
+      if ((g.k === "ent" && (g.o.tele || g.o.wormTail || g.o.dead)) || (b.k === "ent" && (b.o.tele || b.o.wormTail))) continue;
+      const d = cheb(g.x, g.y, b.x, b.y); if (d <= 2) pairs.push([d, g, b]);
+    }
+    pairs.sort((a, b) => a[0] - b[0]);
+    const used = new Set(), t = now();
+    for (const [d, g, b] of pairs) {
+      if (used.has(g) || used.has(b)) continue;
+      used.add(g); used.add(b);
+      const go = g.o, bo = b.o, fx = g.k === "ent" ? go.dx : go.px, fz = g.k === "ent" ? go.dz : go.pz;
+      if (b.k === "ent") {
+        if (d >= 1) {   // out of the dark, from where it was sensed
+          const path = []; let x = g.x, y = g.y;
+          while (x !== b.x || y !== b.y) { x += Math.sign(b.x - x); y += Math.sign(b.y - y); path.push([x, y]); }
+          this.snapEnt(bo, g.x, g.y); bo.group.position.set(bo.dx, bo.group.position.y, bo.dz);
+          bo.face = bo.faceT = Math.atan2(b.x - g.x, b.y - g.y);
+          this.walkEnt(bo, path, 0);
+        }
+      } else {
+        bo.px = fx; bo.pz = fz; bo.k = Math.max(bo.k, .35);
+        if (g.k === "ent" && d >= 1) {   // a body going out of sight walks off into the dark as it fades, the way its mind goes
+          const path = []; let x = g.x, y = g.y;
+          while (x !== b.x || y !== b.y) { x += Math.sign(b.x - x); y += Math.sign(b.y - y); path.push([x, y]); }
+          this.walkEnt(go, path, 0);
+        }
+      }
+      if (g.k !== "ent") { go.into = { o: bo, k: b.k, t }; go.k0 = go.k; go.sx = go.px; go.sy = go.yNow ?? .5; go.sz = go.pz; }
+    }
+  }
+  intoK(m, t) { return Math.min(1, (t - m.into.t) / INTO_DUR); }
+  /* where something gathering into another is at u (0..1): from where it was to the other's eyes, or its glow */
+  intoAt(m, t, u, out) {
+    const o = m.into.o;
+    if (m.into.k === "ent") this.eyeAt(o, out); else out.set(o.px, o.yNow ?? .5, o.pz);
+    const e = u * u * (3 - 2 * u);
+    return out.set(m.sx + (out.x - m.sx) * e, m.sy + (out.y - m.sy) * e, m.sz + (out.z - m.sz) * e);
+  }
+  eyeAt(e, out) {
+    const ey = e.parts?.eyes;
+    if (!ey?.length) return out.set(e.group.position.x, .45, e.group.position.z);
+    const v = this.tmpEV ||= new THREE.Vector3(); out.set(0, 0, 0);
+    for (const o of ey) out.add(o.getWorldPosition(v));
+    return out.multiplyScalar(1 / ey.length);   // (entRoot sits at the world's origin)
   }
   mkMind(x, y) {
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
@@ -3173,14 +3344,20 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   updateMinds(t, dt) {
     if (!this.minds?.length) return;
     const pale = this.mindC ||= new THREE.Color("#c9d4ff"), tc = this.tmpMC ||= new THREE.Color();
+    const at = this.tmpMV ||= new THREE.Vector3();
     this.minds = this.minds.filter((m) => {
-      const tk = m.gone ? 0 : 1; m.k += (tk - m.k) * Math.min(1, dt * (tk ? 2.5 : 4));
-      if (m.gone && m.k < .02) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); m.glow.material.dispose(); m.core.material.dispose(); return false; }
-      const e = Math.min(1, dt * 5); m.px += (m.x + .5 - m.px) * e; m.pz += (m.y + .5 - m.pz) * e;
-      const br = reduceMotion ? .8 : .72 + .28 * Math.sin(t * 1.6 + m.ph), y = .5 + (reduceMotion ? 0 : .04 * Math.sin(t * .9 + m.ph));
+      const u = m.into ? this.intoK(m, t) : -1;   // gathering into what it became (handOver)
+      if (u < 0) { const tk = m.gone ? 0 : 1; m.k += (tk - m.k) * Math.min(1, dt * (tk ? 2.5 : 4)); }
+      if (u >= 1 || (u < 0 && m.gone && m.k < .02)) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); m.glow.material.dispose(); m.core.material.dispose(); return false; }
+      const br = reduceMotion ? .8 : .72 + .28 * Math.sin(t * 1.6 + m.ph);
+      let y = .5 + (reduceMotion ? 0 : .04 * Math.sin(t * .9 + m.ph));
+      if (u < 0) { const e = Math.min(1, dt * 5); m.px += (m.x + .5 - m.px) * e; m.pz += (m.y + .5 - m.pz) * e; }
+      else { this.intoAt(m, t, u, at); m.px = at.x; m.pz = at.z; y = at.y; }
+      m.yNow = y;
+      const sh = u < 0 ? 1 : 1 - .85 * u, kk = u < 0 ? m.k : m.k0 * (1 - u), lit = u < 0 ? 1 : 1 + .8 * u;
       tc.copy(pale).lerp(this.C(m.tint || "#ffffff"), .3);
-      m.glow.position.set(m.px, y, m.pz); m.glow.scale.setScalar(.95 + .1 * br); m.glow.material.color.copy(tc).multiplyScalar(.9); m.glow.material.opacity = .42 * br * m.k;
-      m.core.position.set(m.px, y, m.pz); m.core.scale.setScalar(.2); m.core.material.color.copy(tc).multiplyScalar(2); m.core.material.opacity = .85 * br * m.k;
+      m.glow.position.set(m.px, y, m.pz); m.glow.scale.setScalar((.95 + .1 * br) * sh); m.glow.material.color.copy(tc).multiplyScalar(.9); m.glow.material.opacity = .42 * br * kk;
+      m.core.position.set(m.px, y, m.pz); m.core.scale.setScalar(.2 * (1 - .5 * Math.max(0, u))); m.core.material.color.copy(tc).multiplyScalar(2); m.core.material.opacity = Math.min(1, .85 * br * kk * lit);
       return true;
     });
   }
@@ -4053,7 +4230,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       /* (the snapshot stops as soon as the game is lost, before the killing blow has been played: its events are
          still waiting, and the death scene plays them; the earth takes the hero once it's over) */
       if (this.active && (p.died || p.quitting)) {
-        if (this.drainEvents()) this.syncEntities();
+        if (this.drainEvents()) { this.syncEntities(); this.handOver(); }
         if (p.died && !this.grave && !this.fin && (this.fallT !== undefined || !this.view)) this.dig(t);
         return;
       }
@@ -4163,7 +4340,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (terrain) { this.propsDirty = true; for (let i = 0; i < N; i++) if (this.cls[i] !== K.STONE) this.memTgt[i] = 1; }
     if (terrain || this.propsDirty) { this.syncProps(); this.propsDirty = false; }
     if (terrain || litCh) this.computeZones();
-    if (this.entsDirty || visCh || blows) { this.syncEntities(); this.syncItems(); this.syncMinds(); this.entsDirty = false; }
+    if (this.entsDirty || visCh || blows) { this.syncEntities(); this.syncItems(); this.syncMinds(); this.syncWarns(); this.handOver(); this.entsDirty = false; }
     this.you = M._sdnethack_you ? M._sdnethack_you() : 0;
     this.syncWorms();
     // status: health drives the picture
@@ -4176,6 +4353,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // how the hero is (hunger, burden, conditions, HP), worn on the body (states.js)
     this.heroCond = readCond(st, (k) => this.port.hasCondition ? this.port.hasCondition(k) : false);
     { const bk = (this.heroCond.blind ? 1 : 0) | (this.heroCond.hallu ? 2 : 0) | (this.you & 4); if (bk !== this.sightWas) { this.sightWas = bk; this.entsDirty = true; } }   // blinded, or seeing again: who's there is redrawn
+    if (this.wherePtr && M._sdnethack_where(this.wherePtr)) {   // the turn (patch 0041): the stains dry by it (blood.js)
+      const mv = M.getValue(this.wherePtr + 12, "i32");
+      if (nm) { this.stains.setGame(nm, mv); this.wallStains.setGame(nm, mv); }
+      this.stains.tick(mv); this.wallStains.tick(mv);
+      this.stainU.value.y = this.heroCond.hallu ? 1 : 0; this.stainU.value.z = (mv * .618) % 1;   // (a new nonsense every turn)
+    }
     const al = /\b(Lawful|Neutral|Chaotic)\b/.exec(st[7]?.text || "")?.[1];
     if (al) { this.align = al; if (this.P) setAlignment(this.P.parts, al); }
     if (Number.isFinite(hp) && Number.isFinite(hpm) && hpm > 0) {
@@ -4207,6 +4390,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   newLevel(ledger, ux, uy) {
     this.cameDown = this.goingDown ?? (this.ledger < 0 || ledger > this.ledger);
     this.ledger = ledger;
+    this.stains.level(ledger); this.wallStains.level(ledger);   // its own blood, as dry as it's got since (blood.js)
     // came by the stairs: the hero walks off them out of the dark (the game starts that way too)
     this.trans = this.viaStairs && this.look.cineC && !reduceMotion ? { mode: "in", t0: now() } : null;
     this.goingDown = this.viaStairs = undefined;
@@ -4224,6 +4408,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.ents = [];
     for (const m of this.minds || []) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); }
     this.minds = [];
+    for (const m of this.warns || []) this.dropWarn(m);
+    this.warns = []; this.rungGone = []; this.rungBorn = [];
     if (this.shards) this.shards.list = [];
     if (this.sunkB) { for (const b of this.sunkB) this.dropItem(b); this.sunkB = []; }
     if (this.lava) { this.lava.bubs.length = 0; for (const q of this.lava.smoke) q.age = q.life + 1; this.lava.cT = -9; }
@@ -4517,6 +4703,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const el = type === EV.SHOT ? this.rayFx() : 0;   // what the beam is made of (0040): it gets onto them (elemHit)
         if (type === EV.SHOT && el === 5) { D.deathRay = t; if (D === this.P) { this.heroStruck = true; hitStop(.08); } else hitStop(.06); lastAgr = "shot"; continue; }   // a death ray: no knock; if it kills, deathRayFx
         if (type === EV.SHOT && el) this.elemHit(D, el, [from[0] + .5, from[1] + .5], t);
+        if (type === EV.SHOT && !el) { const mb = this.missileBlow(dx, dy); if (mb) this.bleed(D, mb, t, from[0], from[1], 1.6); }   // (blood carried on along its flight)
         if (type === EV.SHOT) { D.hurtT = t; this.knock(D, from[0], from[1], .14, t - IMPACT); if (D === this.P) { this.heroStruck = true; hitStop(.06); this.heroHitQ = { at: t, ax: from[0] + .5, az: from[1] + .5 }; } else hitStop(.04); }
         else this.dodge(D, from[0], from[1], t - IMPACT * .6);
         lastAgr = "shot"; continue;
@@ -4617,6 +4804,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (type === EV.HIT) {
         if (D) { D.hurtT = at + imp; this.knock(D, ax, ay, D === this.P ? (burst ? .2 : .12) : .16, hitAt); }
         if (D && !burst) { const fx = A ? A.x + .5 : ax + .5, fz = A ? A.y + .5 : ay + .5; this.later(at + imp, () => this.impactBits(D, mo, fx, fz)); }
+        if (A && D && A !== D && !burst && !inner) this.bleed(D, mo, at + imp, A.x, A.y, 1, A);
         if (D === this.P) this.heroHitQ = { at: at + imp, ax: A ? A.x + .5 : ax + .5, az: A ? A.y + .5 : ay + .5 };
         if (D === this.P) { this.heroStruck = true; this.stopAt(at + imp, .08); }
         else if (A === this.P) this.stopAt(at + imp, .065);
@@ -4780,6 +4968,20 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (p.tail) p.tail.rotation.y *= 1 - .7 * lie;
     e.eyesClosed = lie > .8;
   }
+  /* a cat's mood (beasts.js catHead): a small one threatened (a pet with a foe near, a stray closing on you) puts its
+     ears back, arches and fluffs its tail out, as the first kitten did; a big cat lays its ears back and lowers its
+     head. Now and then an ear flicks. The displacer beast's tentacles weave over its back. */
+  catMood(e, dt, t) {
+    const p = e.parts, want = e.pet ? (e.foe ? 1 : 0) : (e.alert || 0);
+    e.alarmK = (e.alarmK || 0) + (want - (e.alarmK || 0)) * Math.min(1, dt * 6);
+    const al = e.alarmK, fl = reduceMotion ? 0 : Math.max(0, Math.sin(t * .9 + e.phase * 3) - .96) * 25;   // a flick, for a moment every few seconds
+    if (p.ears) p.ears.forEach((er, q) => { er.rotation.x = -.95 * al; er.rotation.y = (q ? 1 : -1) * (.55 * al + (q === (e.phase > 3 ? 1 : 0) ? .5 * fl : 0)); });
+    if (!p.bigCat) {
+      if (p.body) p.body.scale.y = 1 + .14 * al;
+      if (p.tail) { p.tail.scale.set(1 + 1.2 * al, 1, 1 + 1.2 * al); p.tail.rotation.x -= .35 * al; }
+    } else if (p.neck) p.neck.rotation.x += .3 * al;
+    if (p.tents && !reduceMotion) p.tents.forEach((g, q) => { g.rotation.x = Math.sin(t * 1.3 + q * 2.1 + e.phase) * .22; g.rotation.y = Math.sin(t * .9 + q * 1.3 + e.phase) * .25; });
+  }
   /* which arm the hero strikes with: fists take turns when the other hand is free; with two weapons
      the second blow of a turn is the off hand's */
   heroSide(mo, n) {
@@ -4793,6 +4995,59 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   dodge(e, fx, fy, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1, sd = Math.random() < .5 ? -1 : 1; e.kick = { x: -dz / L * .1 * sd, z: dx / L * .1 * sd, t0: at + IMPACT * .6 }; e.flinch = { x: -dz / L * sd, z: dx / L * sd, k: .2 / Math.sqrt(e.baseScale || 1), duck: true, t0: at + IMPACT * .6 }; }
   stopAt(at, d) { (this.stops ||= []).push({ at, d }); }
   later(at, fn) { (this.timed ||= []).push({ at, fn }); }
+  /* a blow that landed, and was seen to land: drops thrown off the one hit, the way the blow went (from the square
+     (fx, fy) it came from) and in the pattern of what did it (blood.js launches), flying as fight bits; each
+     leaves its own mark where it comes down (splat), so the stain is the spray itself. Anyone's blows: the hero's,
+     a monster's on the hero or on another, an arrow's or a rock's (far: a missile carries its drops on further
+     along its flight). What bleeds is NetHack's own has_blood (the hero by the form they're in). Hallucinating,
+     what was hit isn't known: blood, any colour (uStain). Blind, nothing. A drop that meets a wall is gone (for now) */
+  bleed(D, mo, at, fx, fy, far = 1, A = null) {
+    if (this.heroCond?.blind || !D || !this.P || (D !== this.P && D.seen === false) || this.swal || NO_BLOOD.has(mo)) return;
+    const hero = D === this.P, hallu = !!this.heroCond?.hallu;
+    let k = 0, m = null;
+    if (!hallu) {
+      if (hero) { const c = this.port?.map?.[this.uy]?.[this.ux]; m = c && (c.flags & MG.HERO) ? MONS[this.speciesOf(c.glyph)] : null; k = bloodOf(m, "flesh"); }   // (the hero's armour isn't what bleeds)
+      else { m = MONS[this.speciesOf(D.glyph)]; k = bloodOf(m, this.sfxMat(D)); }
+    }
+    if (k < 0) return;
+    const pal = k === 2 ? gooPal(nhc(m?.[4] ?? 7)) : null;   // a jelly's, a blob's, a pudding's own colour
+    let ux = D.x - fx, uz = D.y - fy; const L = Math.hypot(ux, uz);
+    if (L < 1e-3) { const a = Math.random() * 6.283; ux = Math.cos(a); uz = Math.sin(a); } else { ux /= L; uz /= L; }
+    const KS = .7 + .09 * Math.min(7, Math.max(0, D.size ?? 2));   // (the size of the one hit)
+    /* a blade's cast-off goes the way the blade was moving as it struck: its tip, a moment before and at the blow */
+    const sweep = A?.parts?.weapon && /^(slash|great|mslash|chop|whip)$/.test(mo);
+    const tip = () => { const w = A.parts.weapon; w.updateWorldMatrix(true, false); return new THREE.Vector3(0, .45, 0).applyMatrix4(w.matrixWorld); };
+    let t0 = null; if (sweep) this.later(at - .06, () => { t0 = tip(); });
+    this.later(at, () => {
+      let side = Math.random() < .5 ? 1 : -1;
+      if (t0) { const t1 = tip(), d = (t1.x - t0.x) * -uz + (t1.z - t0.z) * ux; if (Math.abs(d) > 1e-3) side = Math.sign(d); }
+      const R = Math.random, rec = this.stains.begin(k, pal), h = hero ? .5 : .2 + .24 * Math.min(1.6, D.baseScale || 1);
+      const c = pal ? pal[0].map((v) => Math.pow(v / 255, 2.2) * 1.6) : k === 1 ? [.16, .15, .03] : [.12, .006, .005];   // (unlit: the bits' colour is what's seen)
+      const ox = D.dx - ux * .12, oz = D.dz - uz * .12, goo = k === 2;
+      const solid = (x, z) => this.isSolid(x, z);
+      for (const [vx, vy, vz, r] of launches(goo ? "goo" : mo, ux, uz, side, KS, far)) {
+        this.bitList.push({ x: ox + (R() - .5) * .1, y: h * (.65 + .35 * R()), z: oz + (R() - .5) * .1, vx, vy, vz, g: 9, drag: .5, life: 4, age: 0, c, add: false, sz: r > .05 ? 2 : 1,
+          land: (b) => { const q = this.kAt(Math.floor(b.x), Math.floor(b.z)); if (q !== K.POOL && q !== K.LAVA) this.stains.splat(rec, b.x, b.z, b.vx, b.vy, b.vz, r, goo); },
+          wall: (b, cx, cz, f, along, y, va, vn) => this.wallStains.wallSplat(rec, cx, cz, f, along, y, va, b.vy, vn, r, solid) });
+      }
+    });
+  }
+  /* what a missile that struck (dx, dy) does to the body: "thrust" (points: arrows, bolts, darts, daggers, spears,
+     shuriken), "chop" (an axe), "smash" (rocks, gems, clubs, an iron ball, anything else that's a weapon), or null
+     (a beam, venom, a potion, a pie: no blood). The flight that went through that square, the last such */
+  missileBlow(dx, dy) {
+    let f = null;
+    for (let k = this.flights.length - 1; k >= 0 && !f; k--) if (this.flights[k].steps.some((q) => Math.abs(q[0] - dx) <= 1 && Math.abs(q[1] - dy) <= 1)) f = this.flights[k];
+    f ||= this.flights[this.flights.length - 1];
+    if (!f || f.kind !== "missile") return null;
+    const o = f.sym - SYM_O;
+    if (o === 13 || o === 14 || o === 15) return "smash";   // gem or rock, boulder, iron ball
+    if (o !== 2) return null;
+    const looks = this.looksOf(f.glyph);
+    if (/axe/.test(looks)) return "chop";
+    if (/arrow|bolt|dart|dagger|knife|stiletto|spear|javelin|shuriken|throwing star|\bya\b|trident|lance|athame|scalpel/.test(looks)) return "thrust";
+    return "smash";
+  }
 
   /* ---------------- fight bits ----------------
      A blow that lands throws a handful of one-pixel pieces, by what hit what (motions.js names): a blade strikes
@@ -4807,8 +5062,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       g.setAttribute("aSz", new THREE.BufferAttribute(sz, 1).setUsage(THREE.DynamicDrawUsage));
       g.setDrawRange(0, 0);
       const m = new THREE.ShaderMaterial({
-        uniforms: { uPx: du.uPx, uScr: du.uScr, tDepth: du.tDepth, uLamp: du.uLamp, uOn: du.uOn, uR: du.uR, uNight: du.uNight, uNightK: du.uNightK, tVis: du.tVis, uGrid: du.uGrid },
-        vertexShader: `attribute vec4 aCol; attribute float aSz; uniform float uPx,uOn,uR,uNightK; uniform vec2 uScr,uGrid; uniform vec3 uLamp,uNight; uniform sampler2D tVis;
+        uniforms: { uPx: du.uPx, uScr: du.uScr, uSub: du.uSub, tDepth: du.tDepth, uLamp: du.uLamp, uOn: du.uOn, uR: du.uR, uNight: du.uNight, uNightK: du.uNightK, tVis: du.tVis, uGrid: du.uGrid },
+        vertexShader: `attribute vec4 aCol; attribute float aSz; uniform float uPx,uOn,uR,uNightK; uniform vec2 uScr,uGrid,uSub; uniform vec3 uLamp,uNight; uniform sampler2D tVis;
           varying vec4 vC; varying vec3 vN;
           void main(){
             vec3 w=position; float lit=1.0;
@@ -4819,7 +5074,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             gl_PointSize=aCol.a>0.003?uPx*aSz:0.0;
             vec4 cp=projectionMatrix*viewMatrix*vec4(w,1.0);
             vec2 sp=(cp.xy/cp.w*0.5+0.5)*uScr; sp=mod(aSz,2.0)>0.5?(floor(sp/uPx)+0.5)*uPx:floor(sp/uPx+0.5)*uPx;
-            vN=vec3(sp/uScr,cp.z/cp.w*0.5+0.5);
+            vN=vec3(sp/uScr,cp.z/cp.w*0.5+0.5); sp-=uSub*uPx;
             gl_Position=vec4((sp/uScr*2.0-1.0)*cp.w,cp.z,cp.w);
           }`,
         fragmentShader: `uniform sampler2D tDepth; varying vec4 vC; varying vec3 vN;
@@ -4857,7 +5112,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const b = L[i]; b.age += dt;
       if (b.age >= b.life) { L.splice(i, 1); continue; }
       const dr = Math.max(0, 1 - b.drag * dt); b.vx *= dr; b.vz *= dr; b.vy = (b.vy - b.g * dt) * dr;
+      const px = b.x, py = b.y, pz = b.z;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (b.land) {   // a drop of blood (bleed): into a wall (its mark there), or come down and left its mark
+        const cx = Math.floor(b.x), cz = Math.floor(b.z);
+        if (this.isSolid(cx, cz)) {
+          /* which face it met: the first square side it crossed into a wall (blood.js wallFace's numbering) */
+          const pcx = Math.floor(px), pcz = Math.floor(pz); let hit = null;
+          if (cx !== pcx) { const xb = cx > pcx ? cx : cx + 1, t = (xb - px) / (b.x - px), zc = pz + (b.z - pz) * t, qz = Math.floor(zc);
+            if (this.isSolid(cx, qz)) hit = { t, cx, cz: qz, f: cx > pcx ? 3 : 1, along: zc - qz, va: b.vz, vn: Math.abs(b.vx) }; }
+          if (cz !== pcz) { const zb = cz > pcz ? cz : cz + 1, t = (zb - pz) / (b.z - pz), xc = px + (b.x - px) * t, qx = Math.floor(xc);
+            if (this.isSolid(qx, cz) && (!hit || t < hit.t)) hit = { t, cx: qx, cz, f: cz > pcz ? 0 : 2, along: xc - qx, va: b.vx, vn: Math.abs(b.vz) }; }
+          if (hit && b.wall) b.wall(b, hit.cx, hit.cz, hit.f, hit.along, py + (b.y - py) * hit.t, hit.va, hit.vn);
+          L.splice(i, 1); continue;
+        }
+        if (this.kAt(cx, cz) === K.DOOR && this.doorState[idx(cx, cz)] === 2) { L.splice(i, 1); continue; }
+        if (b.y <= .02) { b.land(b); L.splice(i, 1); continue; }
+      }
       if (b.sw) { const an = b.sw * dt, ca = Math.cos(an), sa = Math.sin(an), ox = b.x - b.cx, oz = b.z - b.cz; b.x = b.cx + ox * ca - oz * sa; b.z = b.cz + ox * sa + oz * ca; }
       if (b.y < .015) { b.y = .015; b.vy *= -.25; b.vx *= .5; b.vz *= .5; }
       const k = b.age / b.life, al = (b.add ? (b.tw ? Math.min(1, k * 6) * (1 - k * k) : Math.pow(1 - k, 1.5)) : k < .6 ? 1 : 1 - (k - .6) / .4) * (b.tw ? .35 + .65 * Math.abs(Math.sin(b.age * b.tw + b.ph)) : 1);
@@ -6255,6 +6526,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       default:
         idleBody(e, tt, fzT ?? t);
         if ((e.pet || e.rested) && e.parts.kind === "quad") this.petRest(e, dt, t);
+        if (e.parts.form === "cat") this.catMood(e, dt, t);
     }
     if (!isP && (e.pose || e.accents || e.flinchA)) accentBody(e);
     if (isP) return;
@@ -6575,6 +6847,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   tick() {
     if (this.stops?.length) { const t0 = now(); this.stops = this.stops.filter((s) => { if (t0 < s.at) return true; hitStop(s.d); return false; }); }
     if (this.timed?.length) { const t0 = now(); this.timed = this.timed.filter((q) => { if (t0 < q.at) return true; q.fn(); return false; }); }
+    this.stains.flush(); this.wallStains.flush();   // (the drops that came down this frame, sent up together)
     const t = now(), dt = Math.min(.05, t - this.lastT); this.lastT = t;
     /* a stalled frame (a new level being built, shaders compiling) doesn't eat the stair walk, the fade up
        out of black or the arrival camera: their clocks skip what the frame lost */
@@ -6641,7 +6914,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const e of this.ents) if (e.gone) { this.dropEnt(e); e.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     this.ents = this.ents.filter((e) => !e.gone);
     this.updateFlights(t); this.updateSpills(t); this.updateSwallow(dt, t);
-    this.updateEnt(P, dt, t); this.ghostHero(t, dt); this.updateMinds(t, dt);
+    this.updateEnt(P, dt, t); this.ghostHero(t, dt); this.updateMinds(t, dt); this.updateWarns(t, dt);
     this.updateShards(dt, t);
     this.updateBits(dt); this.updateFlashes(t); this.updateShields(t); this.updateShieldJuice(t); this.updateHits(t); this.updateDaze(t, dt); this.readNews(t); this.updateBeams(t);
 
@@ -6674,11 +6947,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       this.bloom.renderOrder = 7; P.parts.lamp.add(this.bloom);
     }
     { const b = this.look.cineL ? this.lampLevel * fl : 0; this.bloom.material.opacity = .4 * b; this.bloom.scale.setScalar(.24 + .06 * b); this.bloom.visible = b > .01; }
+    // light running along the blade's edge where the angle to a light is right (glint.js)
+    if (P.parts.blades) {
+      const gl = this.glintLs ||= [this.lampLight, ...this.candles.map((c) => c.L), ...this.fxLights, ...this.roomLights.map((r) => r.L), ...this.fixShadow.map((s) => s.L), ...this.fixLights.map((s) => s.L)];
+      bladeGlints(P.parts.blades, gl, this.cam, dt, this.look.glint !== false && !this.grave && !dead ? Math.min(1, P.uSelf.value) : 0, this.rtH);
+    }
     {
       const breathe = reduceMotion ? 1 : .9 + .07 * Math.sin(t * 1.05) + .03 * vn2(t * .7, 21.7);
       const dx = reduceMotion ? 0 : (vn2(t * .23, 5.1) - .5) * .12, dz = reduceMotion ? 0 : (vn2(t * .23, 9.4) - .5) * .12;
       this.nightLight.position.set(P.dx + dx, 1.25, P.dz + dz);
-      this.nightLight.intensity = dead ? 0 : 3.1 * breathe * (1 - .7 * this.lampLevel) * (1 - .35 * hurt) * (1 - .8 * (this.dipK || 0));
+      this.nightLight.intensity = dead ? 0 : 3.1 * breathe * (1 - .7 * this.lampLevel) * (1 - .35 * hurt) * (1 - .8 * (this.dipK || 0)) * (this.expoFill || 1);   // (the dark's light kept as it was under a lower exposure)
     }
     { const du = this.dustMat.uniforms; du.uTime.value = t; du.uLamp.value.copy(this.tmpV); du.uOn.value = this.lampLevel; du.uR.value = reach - .9;
       du.uC.value.set(this.camTarget.x, this.camTarget.z); du.uNight.value.copy(this.nightLight.position); du.uNightK.value = this.nightLight.intensity / 3.1; du.uDust.value = this.air[9] * (1 - .85 * (this.overview || 0)); du.uFogD.value = this.air[0]; du.uLitKeep.value = this.air[8]; }
@@ -6763,8 +7041,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const gk = this.griefK(t);
     pm.uDrain.value = dead ? .85 : Math.max(hurt * .72, gk * .8); pm.uVig.value = hurt; pm.uPulse.value = pulse; pm.uTime.value = t;
     pm.uGrade.value = this.look.cineL ? 1 : 0;
+    pm.uVal.value = this.look.value !== false ? 1 : 0;
+    if (pm.uVal.value) { const hv = this.tmpHv || (this.tmpHv = new THREE.Vector3()); hv.set(this.P.dx, .4, this.P.dz).project(this.cam); pm.uHero.value.set(hv.x * .5 + .5, hv.y * .5 + .5); }
     this.halluK = (this.halluK || 0) + ((this.heroCond?.hallu && !dead ? 1 : 0) - (this.halluK || 0)) * Math.min(1, dt * .8);
-    pm.uHallu.value = this.halluK; this.ambient.intensity = (this.look.cineL ? .3 : .5) * (this.look.fill ?? 1);
+    { // metered light (Look): ease toward what the meter last asked for, quicker while arriving out of black
+      const goal = this.look.expo !== false ? this.expoGoal || 0 : 0, E = this.expoE || 0;
+      this.expoE = E + (goal - E) * Math.min(1, dt * (pm.uFade.value > .05 ? 6 : 1.6));
+      pm.uExpo.value = 2 ** this.expoE; this.expoFill = 2 ** -this.expoE; pm.uSatK.value = this.look.expo !== false ? .25 : 0;
+    }
+    pm.uHallu.value = this.halluK; this.ambient.intensity = (this.look.cineL ? .3 : .5) * (this.look.fill ?? 1) * (this.expoFill || 1);
     { // arriving: up out of black
       const a = this.arriveT === undefined || !this.look.cineC ? 9 : (t - this.arriveT) / (reduceMotion ? .3 : 1.1);
       pm.uFade.value = a < 1 ? 1 - sm(Math.max(0, a)) : 0;
@@ -6780,6 +7065,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const w = .75 * lampK * Math.max(0, 1 - ld / Math.max(.1, this.lampLight.distance));
         const c = .22 * ngt * Math.max(0, 1 - Math.hypot(e.dx - P.dx, e.dz - P.dz) / 3.6);
         e.uSelf.rim.value.set(warm.r * w + cool.r * c, warm.g * w + cool.g * c, warm.b * w + cool.b * c);
+        // the room's light (Look): in a lit room it catches monsters' edges too, not only the lamp
+        if (this.look.value !== false && this.lit[idx(e.x, e.y)] && (this.visCur[idx(e.x, e.y)] || 0) > .5) { const r = this.rimRoom || (this.rimRoom = this.C("#e6dccb")); e.uSelf.rim.value.x += r.r * .42; e.uSelf.rim.value.y += r.g * .42; e.uSelf.rim.value.z += r.b * .42; }
       }
     } else for (const e of this.ents) e.uSelf.rim?.value.set(0, 0, 0);
     for (const e of this.ents) if (e.shRim) {   // lit along its edges by what it shrugged off (shieldJuice)
@@ -6905,7 +7192,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.fkUp && !this.fkOut && fk < .02 && !this.swal && !this.kc) { this.zoom = Math.min(this.zoom, 1); this.fkOut = true; this.fkUp = false; }
     if (cm) { if (cm.d === null) cm.d = cm.tilt - tilt; tilt += cm.d * cmK; }
     this.camTilt = tilt;
-    const sway = reduceMotion ? 0 : .08, hd = dist * Math.cos(tilt);
+    const flt = this.camFloat(t, dt, ov), sway = reduceMotion || this.floatK > .001 ? 0 : .08, hd = dist * Math.cos(tilt);   // (the old slow sway stands in when the float is off)
     cam.far = dist * 2 + 30; cam.updateProjectionMatrix();
     if (look.edge) { const c2 = this.clampView(this.camTarget.x, this.camTarget.z, this.camYaw, tilt, dist, .5), ik = sm(this.inK = (this.inK || 0) + ((this.swal && !this.swal.out ? 1 : 0) - (this.inK || 0)) * Math.min(1, dt * 1.8));   // (swallowed, there's no map to keep in view)
       this.camLook.set(c2[0] + (this.camTarget.x - c2[0]) * ik, 0, c2[1] + (this.camTarget.z - c2[1]) * ik); } else this.camLook.copy(this.camTarget);
@@ -6916,7 +7203,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // on the way in or out of a level the eye follows the hero down the well or up the flight
     const wayY = this.trans ? (P.stY || 0) - (this.standY || 0) : 0;
     this.lookY = (this.lookY || 0) + (wayY * .45 - (this.lookY || 0)) * Math.min(1, dt * (this.trans ? 12 : 4));
-    cam.lookAt(this.camLook.x, .25 + this.lookY, this.camLook.z);
+    const sw = look.steady !== false ? [Math.sin(t * .13) * sway, Math.cos(t * .11) * sway] : [0, 0];   // steady pixels: the camera's breath moves it, never turns it
+    cam.lookAt(this.camLook.x + sw[0], .25 + this.lookY, this.camLook.z + sw[1]);
     if (this.shake && !reduceMotion) {   // the hurt jolt: whole pixels, along the push and a little across it, gone in half a second
       const S = this.shake, u = t - S.at;
       if (u >= .5) this.shake = null;
@@ -6931,11 +7219,69 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         cam.position.addScaledVector(Rv, -px * wpp).addScaledVector(Uv, -py * wpp);
       }
     }
+    /* steady pixels: the camera put on the picture's own pixel grid (across and up the screen, at the distance it
+       looks to), so as it follows you everything at that depth keeps to the same pixels instead of crawling; what
+       that took off goes to the upscale (subU), which reads the picture that much further along, so it still moves
+       smoothly, a fraction of a pixel at a time. Only while it turns the same way: turning, nothing holds still */
+    if (this.subU) {
+      this.subU.value.set(0, 0);
+      if (look.steady !== false && !this.photo?.on) {
+        cam.updateMatrixWorld();
+        const wpp = 2 * dist * tanh / (this.rtH || 200);
+        const Rv = this.tmpR || (this.tmpR = new THREE.Vector3()), Uv = this.tmpU || (this.tmpU = new THREE.Vector3());
+        Rv.setFromMatrixColumn(cam.matrixWorld, 0); Uv.setFromMatrixColumn(cam.matrixWorld, 1);
+        const pr = cam.position.dot(Rv), pu = cam.position.dot(Uv), dr = pr - Math.round(pr / wpp) * wpp, du = pu - Math.round(pu / wpp) * wpp;
+        cam.position.addScaledVector(Rv, -dr).addScaledVector(Uv, -du);
+        this.subU.value.set(dr / wpp, du / wpp);
+      }
+      this.subU.value.x += flt[0]; this.subU.value.y += flt[1];   // the camera float: the finished picture slides, its pixels as drawn
+    }
     cam.updateMatrixWorld(); this.rimL.value.copy(this.lampLevel > .5 ? this.lampLight.position : this.nightLight.position).applyMatrix4(cam.matrixWorldInverse);
 
     P.group.visible = this.active && !(this.grave && this.grave.buried);
     this.lampFl = fl; this.lampReach = reach;
     if (this.photo?.on) this.photo.draw(); else this.draw(ov, t);
+  }
+
+  /* Camera float (Look): a film camera is never quite dead still, even locked off: a heavy head on a tripod drifts
+     a little, and on film the whole frame weaves in the gate. That's this, and not a shake: three slow waves a side
+     whose lengths share no rhythm (about 16, 7 and 3 seconds), so it never settles into a loop, never jitters, never
+     stops. It moves the finished picture, not the camera (2026-12-10: moving the camera redrew every pixel as it
+     went, so standing still the picture was never still): the upscale reads it shifted (subU, with steady pixels'
+     own shift), smoothly by fractions of a screen pixel, while every pixel of it stays exactly as drawn. So only
+     across and up, never a roll. Measured in the picture's own pixels (FLOAT_PX), the same at any zoom; looser when
+     it's tense or there's a fight (an operator's hands), gone zoomed out to the map, in photo mode and for reduced
+     motion. Returns [across, up] in the picture's pixels */
+  camFloat(t, dt, ov) {
+    const on = this.look.float !== false && !reduceMotion && !this.photo?.on;
+    const want = on ? (1 + FLOAT_TENSE * Math.min(1, (this.tension || 0) * .8 + (this.fightK || 0))) * (1 - ov) : 0;
+    const k = this.floatK = (this.floatK || 0) + (want - (this.floatK || 0)) * Math.min(1, dt * .7);
+    if (k < .001) return [0, 0];
+    const w = (f, p) => Math.sin(6.2832 * f * t + p);
+    return [(.55 * w(.061, 1.3) + .3 * w(.147, 4.1) + .15 * w(.337, 2.2)) * FLOAT_PX[0] * k,
+            (.55 * w(.053, 5.2) + .3 * w(.131, .7) + .15 * w(.293, 3.6)) * FLOAT_PX[1] * k];
+  }
+
+  /* Metered light (Look): as a camera meters, of what isn't black the brightest fourteenth should come out at METER_TO.
+     A lit room's whitewash came out flat white; this brings the exposure down until it keeps its tone, by up to
+     METER_MIN stops, and never up: the dark is never made brighter than the game draws it. The dark's own light
+     (ambient, the hero's faint glow) is raised by as much as the exposure drops, so what only it lights stays as it
+     was. Read back without stalling (readRenderTargetPixelsAsync), four times a second; the frame loop eases toward it */
+  meterTick(t, fade) {
+    if (this.meterBusy || t < (this.meterAt || 0) || fade > .6 || this.trans) return;
+    this.meterAt = t + .25; this.meterBusy = true;
+    const r = this.renderer, buf = this.meterBuf ||= new Uint8Array(64 * 36 * 4), E0 = this.expoE || 0, k = 1 / Math.max(.4, 1 - fade);
+    r.setRenderTarget(this.meterRT); r.render(this.meterScene, this.postCam);
+    r.readRenderTargetPixelsAsync(this.meterRT, 0, 0, 64, 36, buf).then(() => {
+      this.meterBusy = false;
+      const lit = [];
+      for (let i = 0; i < buf.length; i += 4) { const l = Math.max(.299 * buf[i] + .587 * buf[i + 1] + .114 * buf[i + 2], .78 * Math.max(buf[i], buf[i + 1], buf[i + 2])) * k; if (l > 14) lit.push(l); }   // (lamplight is bright though little of it is green)
+      if (lit.length < 40) { this.expoGoal = 0; return; }
+      lit.sort((a, b) => a - b);
+      const hi = Math.max(.05, Math.min(1, lit[Math.floor(lit.length * .93)] / 255)), e = 2.2 * Math.log2(METER_TO / hi) * .8;   // (the picture is gamma-encoded: 2.2 to stops)
+      const g = Math.min(0, Math.max(METER_MIN, E0 + Math.max(-1, Math.min(1, e))));
+      if (Math.abs(g - (this.expoGoal || 0)) > .08) this.expoGoal = g;
+    }, () => { this.meterBusy = false; });
   }
 
   /* the picture, from the world as it stands */
@@ -6971,6 +7317,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       pm.uFogPass.value = 0; pm.uRes.value.set(this.rtW, this.rtH); pm.tFogLo.value = this.fogLoRT.texture; pm.uFogLo.value = 1;
     }
     renderer.setRenderTarget(this.postRT); renderer.render(this.postScene, this.postCam);
+    if (this.look.expo !== false) this.meterTick(t, pm.uFade.value);
     renderer.setRenderTarget(null); renderer.render(this.upScene, this.postCam);
     renderer.autoClear = false; renderer.render(this.dustScene, cam); renderer.autoClear = true;
     if (this.grabNow && this.stillCb) { this.grabNow = false; try { this.stillCb(renderer.domElement.toDataURL("image/jpeg", .9)); } catch (e) { console.warn("still", e); } }
@@ -7249,10 +7596,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, mark: "letter", fig: 1.1, v: 2 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
+    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 2 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
+      if (s && s.long !== undefined) { if (s.long && s.longWas) [s.lens, s.tilt] = s.longWas; delete s.long; delete s.longWas; }   // the Long lens switch (2026-12-09, removed): back to the lens and tilt from before it
       if (s && s.v === 2) { Object.assign(look, s); if (s.mem === false && !s.memo) look.memo = "none"; }
     } catch (e) { /* no storage */ }
     const save = () => { try { localStorage.setItem("sdnethack-game-look", JSON.stringify(look)); } catch (e) { /* no storage */ } };
@@ -7282,6 +7630,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     look.flora = 0;   // the "Depth look (test)" slider is gone (2026-11-30): a value saved with it no longer applies
     bindCheck("cFilm", "film", () => { if (this.rt && this.upMat) this.resize(); });
     bindCheck("cBreathe", "breathe", () => {});
+    bindCheck("cSteady", "steady", () => {});
+    bindCheck("cValue", "value", () => {});
+    bindCheck("cExpo", "expo", () => {});
+    bindCheck("cFloat", "float", () => {});
+    bindCheck("cGlint", "glint", () => {});
+    bindCheck("cBlood", "blood", (v) => { this.stainU.value.x = v ? 1 : 0; });
     bindCheck("cActs", "acts", () => this.hideActs?.());
     { const el = $("#cFig"); if (el) { el.value = String(look.fig); el.addEventListener("change", () => { look.fig = +el.value || 1; save(); }); } }
     { const el = $("#cMemo"); if (el) { el.value = look.memo; el.addEventListener("change", () => { look.memo = el.value; this.setMemory(); save(); }); } }

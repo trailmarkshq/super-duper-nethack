@@ -176,7 +176,7 @@ export function dweller(k, o, help) {
     if (o.snakehair) for (let q = 0; q < 7; q++) { const a = q / 7 * PI * 2, cx = Math.sin(a), cz = Math.cos(a) * .8 - .15; L(hd, [[cx * r * .6, r * .6, cz * r, r * .12], [cx * r * 1.05, r * 1.0, cz * r * 1.3, r * .08], [cx * r * 1.35, r * 1.15, cz * r * 1.6, 0]], feat("#3a4a2a", .5), 4); }
     const hc = o.hatCol || null;
     switch (o.hat) {
-      case "cone": L(hd, [[0, r * .5, -r * .05, r * 1.0], [r * .05, r * 1.25, -r * .2, r * .62], [r * .2, r * 1.95, -r * .5, r * .28], [r * .45, r * 2.45, -r * .85, 0]], feat(hc || "#4a3424", .55), 7); break;
+      case "cone": L(hd, [[0, r * .5, -r * .05, r * 1.0], [r * .05, r * 1.25, -r * .2, r * .62], [r * .2, r * 1.95, -r * .5, r * .28], [r * .45, r * 2.45, -r * .85, 0]], feat(hc || "#4a3424", o.hatTint ?? .55), 7); break;
       case "wizard": { const m = feat(hc || "#2a2433", .55); mesh(loft([{ y: r * .55, rx: r * 1.65, rz: r * 1.6 }, { y: r * .66, rx: r * 1.6, rz: r * 1.55 }], 9, rnd, .08), m, hd); L(hd, [[0, r * .6, -r * .05, r * .85], [0, r * 1.6, -r * .3, r * .45], [r * .15, r * 2.6, -r * .75, 0]], m, 7); break; }
       case "hood": {
         const m = feat(hc || "#2f2a24", .4, { side: THREE.DoubleSide });

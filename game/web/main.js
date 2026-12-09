@@ -1,7 +1,7 @@
 // Boot NetHack 5.0 (WebAssembly) with the Super-duper NetHack window port, drawn either
 // by the lamplight 3D view (index.html) or the plain text view (text.html).
 import createNetHack from "./nethack.js";
-import { WinPort, SAVE_KEY } from "./winport.js";
+import { WinPort, SAVE_KEY, TUTORIAL_DONE } from "./winport.js";
 import { TextView } from "./textview.js";
 
 // the settings this browser kept under the project's working name (the look, the sound, who you were) move to
@@ -36,7 +36,10 @@ const HILITES = [
   "condition/minor_troubles/yellow",
 ].map((h) => `OPTIONS=hilite_status:${h}\n`).join("");
 const RCFILE = "/sdnethackrc";
-const RC = `OPTIONS=${OPTIONS}\n${HILITES}SYMBOLS=S_boulder:0\nBIND=mouse1:mouseaction\nBIND=mouse2:clicklook\n`;
+// once the tutorial has been taken here, !tutorial in the config file stops NetHack asking at every new game
+let tutorialDone = false;
+try { tutorialDone = localStorage.getItem(TUTORIAL_DONE) === "1"; } catch { /* no storage: keep asking */ }
+const RC = `OPTIONS=${OPTIONS}${tutorialDone ? ",!tutorial" : ""}\n${HILITES}SYMBOLS=S_boulder:0\nBIND=mouse1:mouseaction\nBIND=mouse2:clicklook\n`;
 
 const mode3d = document.body.dataset.view === "3d";
 // ?rec: recording mode, normally inside rec.html. The help button goes, and the pointer, with the

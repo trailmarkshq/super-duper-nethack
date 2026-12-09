@@ -22,10 +22,13 @@ const PROFILE = {
   dog: { zs: .2, w: .072, h: .085, rings: [[-1.12, .025, .3, .3, .3], [-1.0, .025, .8, .82, .86], [-.5, .032, .7, .8, .56], [0, .012, .84, .86, .86], [.55, .0, .95, .9, 1.25], [.95, -.01, .7, .76, 1.0], [1.1, -.02, .3, .35, .4]] },
   // a rat: short, narrow at the shoulders and broad, high at the haunches, the back arched over them
   rat: { zs: .17, w: .1, h: .095, rings: [[-1.12, -.01, .35, .35, .3], [-.92, .012, .92, .98, .95], [-.45, .03, 1.08, 1.15, 1.08], [.1, .012, .92, .95, .95], [.6, -.014, .7, .72, .76], [.95, -.032, .48, .5, .52], [1.1, -.04, .24, .24, .24]] },
+  /* a cat: long and supple, the back level, the rump a little higher and rounder than the shoulders, a deep but
+     narrow chest, no tuck to speak of */
+  cat: { zs: .19, w: .08, h: .09, rings: [[-1.12, .034, .38, .36, .34], [-.95, .038, .88, .94, .84], [-.55, .03, .84, .88, .66], [-.1, .018, .82, .84, .74], [.45, .006, .86, .88, .86], [.88, .0, .72, .8, .72], [1.1, -.008, .34, .4, .36]] },
   generic: { zs: .24, w: .09, h: .09, rings: [[-1.1, 0, .3, .3, .3], [-.9, 0, .86, .9, .95], [-.3, 0, 1, 1, 1.05], [.35, 0, 1, 1, 1.05], [.85, 0, .85, .9, .95], [1.1, 0, .3, .3, .3]] },
 };
 /* how a form moves: steps per second (radians), how far the legs swing, how far the knee and hock fold */
-const GAIT = { horse: [11, .38, 1.15, .85], dog: [15, .45, 1.0, .8], generic: [16, .42, .7, .55], rat: [18, .36, .7, .55] };
+const GAIT = { horse: [11, .38, 1.15, .85], dog: [15, .45, 1.0, .8], cat: [12, .38, 1.05, .9], generic: [16, .42, .7, .55], rat: [18, .36, .7, .55] };
 
 export function beast(k, o) {
   const { mat, grp, inner, parts } = k;
@@ -33,7 +36,7 @@ export function beast(k, o) {
   const mesh = (geo, m, parent) => { const me = new THREE.Mesh(geo, m); me.castShadow = !m.userData.clear; me.receiveShadow = true; (parent || inner).add(me); return me; };
   const T = (parent, pts, m, sides) => mesh(tube(pts, sides || 7, rnd, .06), m, parent);
   const Lm = (parent, pts, m, sides) => mesh(lump(pts, sides || 5, rnd, .07), m, parent);
-  const form = PROFILE[o.form] ? o.form : "generic", P = PROFILE[form], horse = form === "horse", dog = form === "dog";
+  const form = PROFILE[o.form] ? o.form : "generic", P = PROFILE[form], horse = form === "horse", dog = form === "dog", cat = form === "cat";
   const L = o.len || 1, hl = o.leg || .26, G = o.girth || 1, lk = o.legK || 1, column = lk >= 1.45;
   const fur = mat(k.tone(o.fur || "#322b25"), Object.assign({ roughness: .92 }, o.furOpt || {}));
   const hornM = mat(k.tone(o.hornCol || "#9a917c", .05), { roughness: .4 });
@@ -49,12 +52,15 @@ export function beast(k, o) {
      or coyote, lean and hungry, "hunter" a wolf, warg or hell hound. The mean ones stand with their
      shoulders over their hips, a waist drawn in, the head carried low and the eyes up at you. */
   const temper = dog ? o.temper || "pet" : null, mean = temper === "cur" || temper === "hunter", hunter = temper === "hunter";
-  const ringsAbs = P.rings.map(([zf, dy, w, h, hb]) => {
+  /* a cat's body has twice the rings: its coat is painted per vertex (skin.js), and a tabby's or a tiger's stripes need
+     the rings to be closer than the stripes are */
+  const rings = !cat ? P.rings : P.rings.flatMap((r, i) => i ? [P.rings[i - 1].map((v, j) => (v + r[j]) / 2), r] : [r]);
+  const ringsAbs = rings.map(([zf, dy, w, h, hb]) => {
     const hu = hump * Math.max(0, 1 - Math.abs(zf - .5) / .6) * .45;
     const tuck = o.lean && zf < 0 && zf > -.8 ? .78 : 1;
     return [0, y0 + dy * G + stoop * zf * .022, zf * zs, w * bw * (o.lean ? .9 : 1), h * bh * (1 + hu), hb * bh * tuck];
   });
-  parts.body = T(inner, ringsAbs, fur, 8);
+  parts.body = T(inner, ringsAbs, fur, cat ? 10 : 8);
   parts.y = y0; parts.front = zs; parts.form = form;
   [parts.gaitF, parts.gaitA, parts.gaitK, parts.gaitH] = GAIT[form];
   if (hl < .14) parts.gaitF *= 1.4;   // short legs patter
@@ -86,6 +92,8 @@ export function beast(k, o) {
       k.jaw(hd, [0, -.045 * s, .035 * s], [0, -.162 * s, .178 * s], .026 * s, .015 * s, fur);
       k.eyesOn(hd, k.ec, .043 * s, .0, .015 * s, .014 * s, o.eyeGlow || 1.9);
       hd.rotation.x = .22; hd.userData.rx = .22;   // carried angled down from the poll, as a horse does
+    } else if (cat) {
+      hd = catHead(k, o, inner, { y0, zs, G, T, Lm, mesh, rnd, fur, wet });
     } else if (dog) {
       const nkG = grp(inner, 0, y0 + .03 * G + stoop * .018, .72 * zs); parts.neck = nkG;
       const a = .6 + .5 * nk;
@@ -158,15 +166,15 @@ export function beast(k, o) {
 
   // ---- legs: jointed where the animal bends; feet under the body
   parts.legs = [];
-  const fz = (horse ? .6 : dog ? .62 : .7) * zs, bz = -.78 * zs;
-  const r1 = (horse ? .046 : dog ? .04 : .036) * G * lk, r2 = (horse ? .02 : dog ? .02 : .018) * G * lk;
+  const fz = (horse ? .6 : dog || cat ? .62 : .7) * zs, bz = -.78 * zs;
+  const r1 = (horse ? .046 : dog ? .04 : cat ? .036 : .036) * G * lk, r2 = (horse ? .02 : dog ? .02 : cat ? .019 : .018) * G * lk;
   for (const [sd, front] of [[-1, 1], [1, 1], [-1, 0], [1, 0]]) {
     const yt = y0 + (front ? .01 : .03) * G, x = sd * bw * (front ? .6 : .66);
     const lg = grp(inner, x, yt, front ? fz : bz);
     const jH = column ? hl * .5 : front ? hl * (horse ? .44 : .36) : hl * (horse ? .4 : .34);   // knee or hock height
     const up = yt - jH;
     let jz = 0, mid = null;
-    if (dog || horse) {
+    if (dog || horse || cat) {
       jz = front ? 0 : -hl * (horse ? .15 : .2);
       const my = -up * (front ? .44 : .4), mz = front ? -.006 : .03 * G;   // the elbow points back, the stifle forward
       const ra = front ? r1 * .82 : r1 * 1.05;
@@ -183,6 +191,7 @@ export function beast(k, o) {
     const ftz = front || column ? .004 : .012;
     Lm(kn, [[0, 0, 0, r2 * 1.02], [0, -jH * .55, ftz * .6, r2 * .82], [0, -jH + .03, ftz, r2 * .86]], fur, 5);
     if (o.hooves) mesh(loft([{ y: -jH, z: ftz + .006, rx: r2 * 1.3, rz: r2 * 1.45 }, { y: -jH + .032, z: ftz + .002, rx: r2 * 1.02, rz: r2 * 1.08 }], 6, rnd, .04), hoofM, kn);
+    else if (cat) { const pw = mesh(knob(r2 * 1.5, rnd, 6), fur, kn); pw.position.set(0, -jH + r2 * .75, ftz + r2 * .55); pw.scale.set(1.05, .62, 1.2); }   // round soft paws, a little big: a cat walks on them
     else { const pw = mesh(knob(r2 * 1.2, rnd, 5), fur, kn); pw.position.set(0, -jH + r2 * .7, ftz + r2 * .5); pw.scale.set(1, .6, 1.35); }
     lg.userData.knee = kn; lg.userData.front = !!front;
     parts.legs.push(lg);
@@ -210,11 +219,75 @@ export function beast(k, o) {
     case "long":   // a short dock, then the hair falling from it
       T(tail, [[0, 0, 0, .022, .022, .022], [0, -.02, -.055, .026, .03, .026], [0, -.12, -.09, .03, .034, .03], [0, -.25, -.095, .022, .024, .022], [0, -.33, -.085, 0, 0, 0]], tm, 6); break;
     case "stub": mesh(knob(.03, rnd, 5), tm, tail); break;
+    /* a cat's: "up" carried high with the tip turned over (a contented cat, a pet); "cat" long and low, the end
+       curving up off the floor (the big cats); "bob" a lynx's short one with a dark tip */
+    case "up": { const r = .017 * G; Lm(tail, [[0, 0, 0, r], [0, .045, -.045, r * .95], [0, .12, -.075, r * .9], [0, .19, -.065, r * .82], [0, .235, -.03, r * .7], [0, .245, -.002, r * .5], [0, .236, .014, 0]], tm, 5); break; }
+    case "cat": { const g = -(y0 + bh * .7), r = .02 * G; Lm(tail, [[0, 0, 0, r], [0, g * .2, -.07 * L, r * .95], [0, g * .55, -.13 * L, r * .88], [0, g * .82, -.19 * L, r * .8], [0, g * .9, -.26 * L, r * .74], [0, g * .78, -.32 * L, r * .66], [0, g * .6, -.35 * L, 0]], tm, 5); break; }
+    case "bob": { Lm(tail, [[0, 0, 0, .021 * G], [0, .012, -.04, .019 * G], [0, .004, -.07, .012 * G], [0, -.002, -.08, 0]], tm, 5); mesh(knob(.012 * G, rnd, 5), mat(k.tone("#1a1512", .02), { roughness: 1 }), tail).position.set(0, .002, -.074); break; }
     case "paddle": Lm(tail, [[0, 0, 0, .02], [0, -.05, -.22, .012]], tm, 4); mesh(loft([{ y: -.005, rx: .035, rz: .03 }, { y: .005, rx: .035, rz: .03 }], 6, rnd, .1), tm, tail).position.set(0, -.05, -.25); break;
   }
-  parts.rig = { fz, bz, yF: y0 + .01 * G, yB: y0 + .03 * G, bh, drop: y0 - belly - .008, hang: /low|tuck|long/.test(o.tail) ? (o.tail === "tuck" ? .8 : 1.15) : 0 };
-  parts.tailWag = mean ? .25 : temper === "pet" ? 1.4 : o.tail === "rat" ? .35 : 1;   // a rat's tail only stirs
+  parts.rig = { fz, bz, yF: y0 + .01 * G, yB: y0 + .03 * G, bh, drop: y0 - belly - .008, hang: /low|tuck|long/.test(o.tail) ? (o.tail === "tuck" ? .8 : 1.15) : o.tail === "up" ? -1.45 : o.tail === "cat" ? .5 : 0, wrap: o.tail === "up" };   // (a cat's raised tail comes down behind it, onto the floor, when it sits)
+  parts.tailWag = mean ? .25 : cat ? (o.tail === "up" ? .55 : .7) : temper === "pet" ? 1.4 : o.tail === "rat" ? .35 : 1;   // a cat's swishes slowly   // a rat's tail only stirs
   parts.kind = "quad";
+}
+
+/* A cat's head, meant to be loved: a round skull wider than it is long, full cheeks, a short muzzle with the two soft
+   whisker pads and a small nose, big round eyes set to the front, and the ears: tall triangles for the small cats,
+   set wide and a little outward; small rounded ones for the big cats; a lynx's with tufts. o.eyeK: eye size; o.ruff:
+   cheek ruffs (a tiger's, a lynx's). A short neck carries it level, a little above the back. */
+function catHead(k, o, inner, c) {
+  const { grp, mat } = k, { y0, zs, G, T, Lm, mesh, rnd, fur, wet } = c, parts = k.parts;
+  const nkG = grp(inner, 0, y0 + .028 * G, .74 * zs); parts.neck = nkG;
+  const a = .62 + .5 * (o.neck ?? .45);
+  T(nkG, [[0, -.025, -.03, .044 * G, .044 * G, .046 * G], [0, .055 * a, .028 * a, .039 * G, .037 * G, .04 * G], [0, .095 * a, .05 * a, .035 * G, .033 * G, .035 * G]], fur, 7);
+  const hd = grp(nkG, 0, .1 * a, .058 * a);
+  /* the big cats' muzzle is longer and broader (mz, mw): without it a tiger's round head and round ears made a bear */
+  const s = (o.headK || 1) * 1.3, big = o.ears === "round", mz = big ? 1.32 : 1, mw = big ? 1.18 : 1;
+  parts.bigCat = big;
+  if (big) { hd.scale.set(1, .9, 1); nkG.rotation.x = nkG.userData.rx = .35; hd.rotation.x = hd.userData.rx = -.3; }   // a big cat's skull is flatter, and carried lower, out in front of the shoulders
+  T(hd, [[0, .012 * s, -.05 * s, 0, 0, 0], [0, .014 * s, -.04 * s, .034 * s, .034 * s, .028 * s], [0, .01 * s, -.016 * s, .05 * s, .046 * s, .04 * s], [0, 0, .01 * s, .054 * s, .04 * s, .044 * s],
+    [0, -.011 * s, .032 * s * mz, .04 * s * mw, .028 * s, .033 * s], [0, -.017 * s, .047 * s * mz, .026 * s * mw, .018 * s, .022 * s], [0, -.019 * s, .055 * s * mz, 0, 0, 0]], fur, 8);
+  for (const sd of [-1, 1]) {
+    const wp = mesh(knob(.0125 * s * mw, rnd, 6), fur, hd); wp.position.set(sd * .0105 * s * mw, -.021 * s, .043 * s * mz); wp.scale.set(1, .8, .95);   // the whisker pads
+    if (o.ruff) Lm(hd, [[sd * .036 * s, -.012 * s, .006 * s, .017 * s], [sd * .05 * s, -.034 * s, -.004 * s, .008 * s], [sd * .056 * s, -.05 * s, -.01 * s, 0]], fur, 5);   // cheek ruffs: pointed tufts below the cheeks
+  }
+  const nose = mat(k.tone(o.noseCol || "#4a2c2a", .02), { roughness: .32 }); nose.userData.noShade = true;
+  mesh(knob(.0078 * s * mw, rnd, 5), nose, hd).position.set(0, -.009 * s, .051 * s * mz);
+  k.jaw(hd, [0, -.028 * s, .012 * s], [0, -.031 * s, .043 * s * mz], .015 * s * mw, .009 * s * mw, fur);
+  // the ears, each its own joint (world3d catMood lays them back)
+  parts.ears = [];
+  const inM = mat(k.tone("#3a2622", .04), { roughness: .9 });
+  for (const sd of [-1, 1]) {
+    const round = o.ears === "round";
+    const eg = grp(hd, sd * (round ? .043 : .03) * s, (round ? .026 : .036) * s, (round ? -.026 : -.018) * s); eg.rotation.z = -sd * (round ? .75 : .22);
+    if (o.ears === "tufted") eg.scale.setScalar(1.25);
+    if (round) { const e = mesh(knob(.0135 * s, rnd, 6), fur, eg); e.position.y = .005 * s; e.scale.set(1.1, .9, .4); }
+    else {
+      Lm(eg, [[0, 0, 0, .019 * s], [0, .028 * s, .002 * s, .011 * s], [0, .05 * s, .004 * s, 0]], fur, 4); eg.scale.z = .55;
+      Lm(eg, [[0, .004 * s, .008 * s, .011 * s], [0, .038 * s, .01 * s, 0]], inM, 4);
+      if (o.ears === "tufted") Lm(eg, [[0, .046 * s, .004 * s, .0035 * s], [0, .078 * s, .0, 0]], mat("#141110", { roughness: 1 }), 4);
+    }
+    parts.ears.push(eg);
+  }
+  const er = .0112 * s * (o.eyeK || 1), ec = k.ec === "#f1efe6" ? "#ffd49a" : k.ec;   // a white-eyed cat's are warm amber, as the first kitten's were
+  const ez = .036 * s * (1 + (mz - 1) * .45), ey = .007 * s * (big ? 1.6 : 1);
+  k.eyesOn(hd, ec, .021 * s, ey, ez, er, o.eyeGlow || 1.5);
+  if (o.pupils) {   // the small cats: big round pupils, which is most of what makes a kitten's face (never slits)
+    const pm = k.glow("#050404");
+    for (const sd of [-1, 1]) { const pu = new THREE.Mesh(new THREE.SphereGeometry(er * .74, 6, 4), pm); pu.position.set(sd * .021 * s, ey, ez + er * .36); hd.add(pu); parts.eyes.push(pu); }
+  }
+  // the displacer beast's two tentacles from the shoulders, each ending in a barbed pad, hanging over its back
+  if (o.tentacles) {
+    parts.tents = [];
+    for (const sd of [-1, 1]) {
+      const tg = grp(inner, sd * .045 * G, y0 + .06 * G, .5 * zs); tg.rotation.z = sd * .25;
+      Lm(tg, [[0, 0, 0, .016 * G], [sd * .035, .07, -.03, .013 * G], [sd * .06, .13, .03, .011 * G], [sd * .075, .15, .12, .009 * G], [sd * .08, .12, .2, .007 * G]], fur, 5);   // up off the shoulder, over, and forward past the head
+      const pad = mesh(knob(.024 * G, rnd, 5), fur, tg); pad.position.set(sd * .08, .11, .225); pad.scale.set(1.3, .5, 1.5);
+      for (const q of [-1, 1]) Lm(tg, [[sd * .08 + q * .02, .11, .225, .006], [sd * .08 + q * .05, .11, .245, 0]], mat("#c9c0aa", { roughness: .4 }), 3);
+      parts.tents.push(tg);
+    }
+  }
+  return hd;
 }
 
 /* a centaur's arms: shoulder and elbow, like a dweller's */
@@ -235,7 +308,7 @@ export function riderArm(k, parent, sd, m) {
    (forward) or the elbow (backward) wherever that leaves it. w: how much of it (a leg that has begun to walk walks). */
 const ang = (y, z) => Math.atan2(-z, -y), mixA = (a, b, k) => a + (b - a) * k;   // a segment's angle about x: 0 hangs straight down, - is forward
 export function restBeast(e, sit, lie, w = 1) {
-  const p = e.parts, I = e.inner, rig = p.rig, base = e.baseScale || 1, dog = p.form === "dog", horse = p.form === "horse";
+  const p = e.parts, I = e.inner, rig = p.rig, base = e.baseScale || 1, dog = p.form === "dog" || p.form === "cat", horse = p.form === "horse";   // (a cat sits and lies as a dog does)
   if (!rig) return;
   if (!dog && !horse) { I.position.y = -rig.drop * .92 * lie * base; return; }   // the rest only settle down onto their legs
   const s = sit * (1 - lie), { fz, bz, yF, yB, bh } = rig;
@@ -264,5 +337,7 @@ export function restBeast(e, sit, lie, w = 1) {
   }
   if (p.neck) p.neck.rotation.x += .5 * al + (dog ? Math.max(0, .5 - (p.neck.userData.rx || 0)) * lie : .12 * s + .3 * lie);   // the head stays level; lying, the neck comes down
   if (p.head) p.head.rotation.x += .42 * al - (dog ? .35 * lie * (p.neck?.userData.rx ? 0 : 1) : .1 * lie);
-  if (p.tail) p.tail.rotation.x += al * 1.12 + rig.hang * Math.max(dog ? s * .95 : 0, lie * .75);
+  const cat = p.form === "cat";
+  if (p.tail) p.tail.rotation.x += al * 1.12 + rig.hang * Math.max(dog ? s * .95 : 0, lie * (cat ? 1.2 : .75));
+  if (p.tail && rig.wrap) p.tail.rotation.y += 1.2 * lie;   // and lying, a small cat wraps it round itself (a big cat's lies out behind)
 }

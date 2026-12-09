@@ -155,6 +155,72 @@ export function crocBody(k, o) {
   parts.kind = "croc"; parts.fall = "flip"; parts.shadeK = .6;
 }
 
+/* The small lizards, on the crocodile's spine: a short head, a slender body, a tail as long again, legs sprawled out
+   to the side with the elbow up. o.form, one idea each: a newt blunt and smooth; a gecko's flat head and big eyes,
+   pads on its toes; an iguana's crest of spines and its dewlap; a lizard plain and slender; a chameleon's casque,
+   turret eyes, tall flat body and its tail curled at the tip; a salamander's embers along the back. */
+const LIZARD = [[0, .3, .14, .1], [.025, .55, .32, .24], [.06, .72, .48, .34], [.09, .78, .52, .36], [.12, .56, .4, .3], [.16, .66, .46, .36],
+  [.23, .9, .56, .46], [.31, .96, .56, .48], [.38, .86, .5, .42], [.44, .6, .44, .34], [.56, .38, .34, .26], [.72, .22, .22, .16], [.88, .11, .11, .08], [1, .02, .03, .02]];
+export function lizardBody(k, o) {
+  const { mat, grp, parts } = k, f = o.form || "lizard";
+  const rnd = seeded("lizard" + f);
+  const wet = f === "newt" || f === "salamander";
+  const s = mat(k.tone(o.skin || "#3a3a2a", .08), { roughness: wet ? .32 : .6 });
+  const L = f === "iguana" ? 1.15 : 1, R = .085 * (f === "gecko" ? 1.05 : 1), sh = .13;
+  const tall = f === "chameleon" ? 1.35 : 1, wide = f === "chameleon" ? .75 : f === "gecko" ? 1.08 : 1, hk = f === "gecko" ? 1.18 : f === "newt" ? 1.08 : 1;
+  const prof0 = profile(LIZARD), prof = (x) => { const [w, h, hb] = prof0(x), H = x < sh ? hk : 1; return [w * wide * H, h * tall * H, hb * H]; };
+  const lineY = (s1) => .012 + prof(s1)[2] * R * .5;   // low: the belly nearly on the floor, the legs sprawled out round it
+  const sp = spineBody(k, { L: L * .5, r: R * .5, prof, sh, nb: 12, nr: 40, sides: 8, jit: .05, zf: L * .5 * .4, lineY, flatBelly: true, m: s, rnd });
+  parts.spine = sp; parts.segs = sp.bones; parts.head = sp.bones[0];
+  const hd = sp.bones[0], r = R * .5, Ln = L * .5, onHead = (s1) => (sh - s1) * Ln;
+  const M = (geo, m, parent) => { const me = new THREE.Mesh(geo, m); me.castShadow = true; me.receiveShadow = true; parent.add(me); return me; };
+  // eyes on the sides of the head, up high; a gecko's and a chameleon's big and standing out
+  const se = .075, [we, he] = prof(se), big = f === "gecko" ? 1.6 : f === "chameleon" ? 1.5 : f === "newt" ? 1.3 : 1;
+  const ex = we * r * .72, ey = lineY(se) * .5 + he * r * .55;
+  if (f === "chameleon") for (const sd of [-1, 1]) M(knob(r * .32, rnd, 6), s, hd).position.set(sd * ex, ey, onHead(se));   // the turrets
+  else if (big > 1) for (const sd of [-1, 1]) M(knob(r * .26, rnd, 6), s, hd).position.set(sd * ex, ey, onHead(se));
+  k.eyesOn(hd, k.ec, ex * (f === "chameleon" ? 1.25 : 1.05), ey + r * .05, onHead(se) + r * .07, r * .21 * big, 2.2);   // big enough to find: in the dark a small lizard is two lights low on the floor
+  if (f === "chameleon") M(lump([[0, 0, 0, r * .3], [0, r * .45, -r * .55, r * .14], [0, r * .4, -r * .9, 0]], 4, rnd, .04), s, hd).position.set(0, lineY(.06) + prof(.06)[1] * r * .7, onHead(.06));   // the casque
+  if (f === "iguana") { const dw = M(lump([[0, 0, 0, r * .25], [0, -r * .5, -r * .2, r * .2], [0, -r * .3, -r * .55, 0]], 4, rnd, .04), s, hd); dw.position.set(0, lineY(.09) - prof(.09)[2] * r * .6, onHead(.09)); dw.scale.x = .35; }   // the dewlap
+  if (f === "iguana" || f === "lizard") {   // a forked tongue, flicked out now and then (lizardIdle)
+    const tg = parts.tongue = grp(hd, 0, lineY(0) * .9, onHead(0) - r * .1); tg.scale.setScalar(.001);
+    const tm = mat("#5a2a2c", { roughness: .4 }); tm.userData.noShade = true;
+    for (const sd of [-1, 1]) M(lump([[0, 0, 0, r * .04], [sd * r * .06, 0, r * .55, r * .02], [sd * r * .14, 0, r * .75, 0]], 3, rnd, 0), tm, tg);
+  }
+  // the back: an iguana's crest; a salamander's embers (light of its own: it is a fire creature)
+  for (let s1 = .16; s1 < (f === "iguana" ? .7 : .5); s1 += .035) {
+    const [w1, h1] = prof(s1), [b, dz] = sp.at(s1), top = lineY(s1) + h1 * r * .9;
+    if (f === "iguana") M(lump([[0, 0, 0, r * .1], [0, r * (.55 - .5 * Math.max(0, s1 - .3)), -r * .05, 0]], 3, rnd, .05), s, b).position.set(0, top, dz);
+    if (f === "salamander" && ((s1 * 100) | 0) % 7 < 4) for (const sd of [-1, 1]) M(knob(r * .13, rnd, 5), k.lum("#ff6a1e", 1.4), b).position.set(sd * w1 * r * .45, top - r * .08, dz);
+  }
+  if (f === "chameleon") {   // the tail curled at its tip
+    const [b, dz] = sp.at(.9), [w1] = prof(.9);
+    M(lump([[0, lineY(.9), 0, w1 * r * .9], [0, lineY(.9) + r * .5, -r * .45, w1 * r * .7], [0, lineY(.9) + r * .9, -r * .05, w1 * r * .5], [0, lineY(.9) + r * .55, r * .25, 0]], 5, rnd, .04), s, b).position.z = dz;
+  }
+  // legs: out to the sides, elbow up, the foot flat on the floor with its toes spread (a gecko's tipped with pads)
+  parts.legs = [];
+  for (const [s1, front] of [[.2, true], [.4, false]]) for (const sd of [-1, 1]) {
+    const [b, dz] = sp.at(s1), [w1] = prof(s1), y = lineY(s1) - r * .05, x = sd * w1 * r * .7, k2 = front ? 1 : 1.12;
+    const lg = grp(b, x, y, dz), up = r * .26 * k2, out = sd * r * 1.05 * k2;
+    M(lump([[0, 0, 0, up], [out * .55, r * .2, front ? r * .06 : -r * .06, up * .8], [out, r * .1, front ? r * .12 : -r * .14, up * .7]], 5, rnd, .05), s, lg);
+    const kn = grp(lg, out, r * .1, front ? r * .12 : -r * .14);
+    M(knob(up * .7, rnd, 5), s, kn);
+    M(lump([[0, 0, 0, up * .66], [sd * r * .1, -y * .55, r * .05, up * .5], [sd * r * .14, -y + r * .05, r * .08, up * .42]], 5, rnd, .05), s, kn);
+    const ft = grp(kn, sd * r * .14, -y + r * .04, r * .08);
+    for (const a of [-.7, -.2, .3, .8]) {
+      const tx = Math.sin(a + sd * (front ? .2 : .5)) * r * .55, tz = Math.cos(a + sd * (front ? .2 : .5)) * r * .55 * (front ? 1 : .8);
+      M(lump([[0, 0, 0, r * .09], [tx, -r * .02, tz, r * .03]], 3, rnd, .04), s, ft);
+      if (f === "gecko") M(knob(r * .085, rnd, 4), s, ft).position.set(tx, -r * .03, tz);
+    }
+    lg.userData.sd = sd; lg.userData.front = front; lg.userData.knee = kn; lg.userData.h = y;
+    parts.legs.push(lg);
+  }
+  /* propped up on its forelegs, the head and chest raised off the floor, looking about (higher while it watches you):
+     a head held up breaks its outline against the floor, where a body flat on the stone was lost */
+  parts.prop = f === "chameleon" ? .3 : f === "newt" ? .42 : .52;
+  parts.kind = "croc"; parts.fall = "flip"; parts.shadeK = .6;
+}
+
 export function crocIdle(e, tt, t) {
   const p = e.parts, S = p.spine, mv = !!e.anim, ph = e.phase || 0;
   const dt = Math.min(.1, Math.max(0, t - (e.spT ?? t))); e.spT = t;
@@ -164,12 +230,17 @@ export function crocIdle(e, tt, t) {
   const lazy = Math.sin(tt * .45 + ph) * .16 * (1 - go);   // the tail, idly
   const th = (s) => go * .3 * Math.sin(P0 - 2 * PI * s * .85) * sm(.16, .3, s)   // the trunk swinging with the stride, the tail after it
     + lazy * sm(.5, .9, s) + (look * .8 + Math.sin(tt * .5 + ph) * .12 * (1 - lk)) * (1 - sm(h0, h0 + .14, s));
-  spinePose(S, th, null, .45);
+  const lift = p.prop ? p.prop * (.72 + .28 * lk + .06 * Math.sin(tt * .6 + ph)) * (1 - .25 * go) : 0;
+  spinePose(S, th, lift ? (s) => lift * sm(.12, .17, s) * (1 - sm(.27, .38, s)) : null, .45);
   // the legs: diagonal pairs, each swinging forward with its elbow raised, then back flat on the floor
   for (const lg of p.legs || []) {
     const u = lg.userData, d = (u.front === (u.sd < 0)) ? 0 : PI, sw = Math.sin(P0 + d), up = Math.max(0, Math.cos(P0 + d));
     lg.rotation.y = -u.sd * .5 * sw * go; lg.rotation.z = u.sd * .45 * up * go;
     if (u.knee) u.knee.rotation.z = -u.sd * .35 * up * go;
+    if (lift && u.h) {   // the legs under a raised chest: kept upright, and straightened (stretched) down to the floor
+      const b = lg.parent; lg.rotation.x = -b.rotation.x;
+      if (u.knee) u.knee.scale.y = 1 + Math.max(0, b.position.y) / u.h;
+    }
   }
   // the jaws: open in the dark as it basks, shut when it notices you or moves
   if (p.jaw) {
@@ -178,5 +249,11 @@ export function crocIdle(e, tt, t) {
     const open = t > e.gapeAt && t < e.gapeAt + 7 && !mv && (e.alert || 0) < .3 && lk < .5 ? .55 : 0;
     e.gape = (e.gape || 0) + (open - (e.gape || 0)) * Math.min(1, dt * (open ? .9 : 5));
     p.jaw.rotation.x = e.gape;
+  }
+  // a lizard's tongue: out and back, quick, every few seconds while it watches
+  if (p.tongue) {
+    if (!(e.flickAt > t - 3)) e.flickAt = t + 1.5 + Math.random() * 4;
+    const u = (t - e.flickAt) / .35, out = u > 0 && u < 1 ? Math.sin(PI * u) : 0;
+    p.tongue.scale.setScalar(Math.max(.001, out));
   }
 }

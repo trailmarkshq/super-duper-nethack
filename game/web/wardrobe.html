@@ -29,6 +29,7 @@ import { thinOnly } from "./skin.js";
 import { mkFigure } from "./bodies.js";
 import { parseGear, heroIdle, weaponKind } from "./gear.js";
 import { heroStreaks, setAlignment } from "./roles.js";
+import { bladeGlints } from "./glint.js";
 const WHO_OF = { Archeologist: ["dwarf", "male", "Bodil"], Barbarian: ["orc", "female", "Grisha"], Caveman: ["gnome", "male", "Ugg"], Healer: ["gnome", "female", "Mira"], Knight: ["human", "male", "Aldric"], Monk: ["human", "female", "Lin"], Priest: ["elf", "female", "Aerin"], Ranger: ["elf", "male", "Tamsin"], Rogue: ["orc", "male", "Snag"], Samurai: ["human", "male", "Kenji"], Tourist: ["human", "female", "Doris"], Valkyrie: ["dwarf", "female", "Sigrid"], Wizard: ["gnome", "male", "Fizzwick"] };   // a mix of races and sexes, to see them side by side
 const ALIGN_OF = { Archeologist: "Lawful", Barbarian: "Chaotic", Caveman: "Lawful", Healer: "Neutral", Knight: "Lawful", Monk: "Lawful", Priest: "Lawful", Ranger: "Chaotic", Rogue: "Chaotic", Samurai: "Lawful", Tourist: "Neutral", Valkyrie: "Lawful", Wizard: "Neutral" };   // a typical alignment each, so all three eye colours show
 import { motionForKind, poseAt, durOf, impactOf, poseHero, unposeHero, MOTIONS, whipAt } from "./motions.js";
@@ -65,6 +66,11 @@ const SETS = {
     ["opera", [W("a +0 bow"), A("a +0 opera cloak"), Q("30 +0 arrows")], true],
     ["smock", [W("a +0 morning star"), A("a +0 alchemy smock"), A("a +0 kabuto")]],
     ["naked", []],
+  ],
+  blades: [   // each blade family plain, then the artifacts: the glint along the edge (glint.js)
+    ...["dagger", "short sword", "long sword", "two-handed sword", "katana", "scimitar", "axe", "battle-axe"].map((b) => [b, [(/two-handed|battle/.test(b) ? W2 : W)("a +0 " + b), A("a +0 ring mail")]]),
+    ...[["Sting", "elven dagger named Sting"], ["Excalibur", "long sword named Excalibur"], ["Grayswandir", "silver saber named Grayswandir"], ["Snickersnee", "katana named Snickersnee"], ["Cleaver", "battle-axe named Cleaver"]]
+      .map(([k, b]) => [k, [(/battle/.test(b) ? W2 : W)("a +0 " + b), A("a +0 ring mail")]]),
   ],
   helmets: [   // every helmet NetHack has, as found (unidentified) and as known; on the same knight so only the helmet changes
     ...["helmet", "plumed helmet", "etched helmet", "crested helmet", "visored helmet", "helm of brilliance", "helm of opposite alignment", "helm of telepathy", "elven leather helm", "leather hat", "orcish helm", "iron skull cap", "dwarvish iron helm", "hard hat", "dented pot", "kabuto", "cornuthaum", "conical hat", "dunce cap", "fedora"]
@@ -147,8 +153,9 @@ function resize() {
 addEventListener("resize", resize); resize();
 const v = new THREE.Vector3(), t0 = performance.now();
 function frame() { requestAnimationFrame(frame); try { draw(); } catch (err) { if (!frame.err) console.error(frame.err = err); } }
+let lastT = 0;
 function draw() {
-  const t = (performance.now() - t0) / 1000;
+  const t = (performance.now() - t0) / 1000, dt = Math.min(.1, Math.max(0, t - lastT)); lastT = t;
   placeCam();
   room.intensity = lit ? .55 : 0; amb.intensity = lit ? .05 : .12;
   for (const e of ents) {
@@ -173,6 +180,7 @@ function draw() {
     if (e.parts.lash) { const f = new THREE.Vector3(Math.sin(turn), 0, Math.cos(turn)), su = strike && e.swing ? (window.wardrobe.at ?? (window.wardrobe.imp != null ? impactOf(e.swing.mo) * window.wardrobe.imp : (t - ents.indexOf(e) * .11) % 1.5)) : -1;
       e.parts.lash.update(t, strike && e.swing ? whipAt(e.swing.mo, su, f) : null, 0, f); }
     heroStreaks(e, t);
+    bladeGlints(e.parts.blades, [lamp], cam, dt, 1);
     v.set(e.x, 0, e.z + .3).project(cam);
     e.lab.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.lab.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
   }

@@ -103,6 +103,12 @@ function bake(root, meshes, mat, paint) {
   const me = new THREE.Mesh(G, mat); me.castShadow = me.receiveShadow = true; root.add(me); return me;
 }
 /* a built thing: centred on its square, its lowest point on the floor, a mesh per material */
+/* every weapon and tool by how it looks (NetHack's appearance names): objects.html shows them all, and world3d's
+   warm-up builds one of each so none compiles its own shaders in play (an arrow's fletching is double-sided, and
+   the first arrow shot used to compile a program mid-fight) */
+export const WEAPON_LOOKS = ["arrow", "runed arrow", "crude arrow", "silver arrow", "bamboo arrow", "crossbow bolt", "dart", "throwing star", "boomerang", "spear", "runed spear", "crude spear", "stout spear", "silver spear", "throwing spear", "trident", "dagger", "runed dagger", "crude dagger", "silver dagger", "athame", "scalpel", "knife", "stiletto", "worm tooth", "crysknife", "axe", "double-headed axe", "short sword", "runed short sword", "crude short sword", "broad short sword", "curved sword", "silver saber", "broadsword", "runed broadsword", "long sword", "two-handed sword", "samurai sword", "long samurai sword", "vulgar polearm", "hilted polearm", "forked polearm", "single-edged polearm", "angled poleaxe", "long poleaxe", "pole cleaver", "pole sickle", "pruning hook", "hooked polearm", "pronged polearm", "beaked polearm", "broad pick", "lance", "mace", "silver mace", "morning star", "war hammer", "club", "rubber hose", "staff", "thonged club", "flail", "bullwhip", "bow", "runed bow", "crude bow", "long bow", "sling", "crossbow"];
+export const TOOL_LOOKS = ["large box", "chest", "ice box", "bag", "key", "lock pick", "credit card", "candle", "brass lantern", "lamp", "expensive camera", "looking glass", "glass orb", "lenses", "blindfold", "towel", "saddle", "leash", "stethoscope", "tinning kit", "tin opener", "can of grease", "figurine", "magic marker", "land mine", "beartrap", "whistle", "flute", "horn", "harp", "bell", "bugle", "drum", "pick-axe", "grappling hook", "unicorn horn", "candelabrum", "silver bell"];
+
 export function settleThing(group) {
   const by = new Map(), box = new THREE.Box3();
   group.updateMatrixWorld(true);

@@ -11,6 +11,7 @@
 import { Lash } from "./lash.js";
 import { dressRole, roleIdle } from "./roles.js";
 import { heroState, noStep } from "./states.js";
+import { edgeOf, faceOf } from "./glint.js";
 
 import * as THREE from "./three.js";
 const PI = Math.PI;
@@ -36,6 +37,10 @@ function slotOf(t) {
 /* the object's own name, without its count, curse state, enchantment and the bracketed state */
 const nameOf = (t) => t.replace(/^[a-z$#] - /, "").replace(/\s*\(.*$/, "").replace(/^(an?|the|\d+)\s+/i, "").replace(/\b(uncursed|cursed|blessed|greased|rusty|very|thoroughly|corroded|burnt|rotted|fireproof|rustproof|erodeproof|partly eaten)\s+/gi, "").replace(/[+-]\d+\s+/, "").trim();
 
+/* the weapon artifacts, by the name NetHack gives them ("long sword named Excalibur", or once known, "Excalibur").
+   You can't give an ordinary weapon one of these names (it slips), so the name is enough. */
+const ARTI = /(^|named )(excalibur|stormbringer|mjollnir|cleaver|grimtooth|orcrist|sting|magicbane|frost brand|fire brand|dragonbane|demonbane|werebane|grayswandir|giantslayer|ogresmasher|trollsbane|vorpal blade|snickersnee|sunsword|the staff of aesculapius|staff of aesculapius|the longbow of diana|longbow of diana|the tsurugi of muramasa|tsurugi of muramasa)\b/;
+
 /* the gear from perm_invent's lines (the inventory menu's items) */
 export function parseGear(items) {
   const g = {};
@@ -43,8 +48,8 @@ export function parseGear(items) {
     const raw = (it.text || "").toLowerCase(); if (!raw) continue;
     if (WORN.test(raw)) { const s = slotOf(raw); if (s && !g[s]) g[s] = nameOf(raw); }
     if (WIELD.test(raw)) {
-      const n = nameOf(raw), glow = /glowing/.test(raw), two = /weapon in hands/.test(raw);
-      if (/wielded in left/.test(raw) || g.wep) { if (!g.off) g.off = { n, glow }; } else g.wep = { n, glow, two };
+      const n = nameOf(raw), glow = /glowing/.test(raw), two = /weapon in hands/.test(raw), art = ARTI.test(n);
+      if (/wielded in left/.test(raw) || g.wep) { if (!g.off) g.off = { n, glow, art }; } else g.wep = { n, glow, two, art };
     }
     if (/\(in quiver\)/.test(raw) && /\b(arrows?|bolts?|ya)\b/.test(raw)) g.quiver = true;
     // tools and spare arms you carry, which show on the body (roles.js)
@@ -132,7 +137,7 @@ let COWL = null;
 function cowlGeo(hr) {
   if (COWL && COWL.hr === hr) return COWL.geo;
   const prof = [[.02, -1.04], [.5, -.9], [.85, -.58], [1.05, -.12], [1.07, .22], [1.0, .52], [.9, .76], [.82, .9], [.75, .88], [.72, .72]];
-  const geo = new THREE.LatheGeometry(prof.map(([r, a]) => new THREE.Vector2(r * hr, a * hr)), 10);
+  const geo = new THREE.LatheGeometry(prof.map(([r, a]) => new THREE.Vector2(r * hr, a * hr)), 16);   // (at 10 sides its flat faces cut in far enough for the dark inside to show through them, a band across the side and back of the head)
   geo.rotateX(PI / 2);   // the lathe's axis turned to face forward
   COWL = { hr, geo }; return geo;
 }
@@ -203,13 +208,13 @@ function buildPeg(k, gear, lamp) {
   // ---- the head: the hood, or a helmet over a face in shadow
   const hd = parts.head = grp(inner, 0, headY, 0);
   let helmEyes = null;   // (a visor moves them to its slit)
-  const hoodUp = !helm && !/Samurai|Wizard|Tourist/.test(role || ""), furHood = hoodUp && role === "Valkyrie", hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
+  const hoodUp = !helm && !/Samurai|Wizard|Tourist|Barbarian|Caveman|Monk/.test(role || ""), furHood = hoodUp && role === "Valkyrie", roundHood = hoodUp && /Healer|Priest/.test(role || ""), hoodM = cloak && !robe && /hooded|pall|opera|cloak of|cape|tattered/.test(cloak) ? cloakM : robe ? cloakM : mat(wool, { side: THREE.DoubleSide });
   const shade = mat("#120f0d", { roughness: 1 });
   if (hoodUp) {
     // a cowl open at the front, its brow a little over the face; inside it, the dark the eyes look out of
     const cw = part(cowlGeo(hr), hoodM, 0, 0, -hr * .04, hd); cw.rotation.x = .1; cw.scale.set(.97, 1.03, 1);
     part(Sp(hr * .8, 8, 6), shade, 0, -hr * .04, -hr * .12, hd);
-    part(Sp(hr * .86, 8, 6), shade, 0, -hr * .12, hr * .38, hd).scale.set(1, 1.08, .5);   // the dark fills the whole opening, chin to brow: nothing below shows through
+    part(Sp(hr * .86, 10, 7), shade, 0, -hr * .12, hr * .38, hd).scale.set(.94, 1.03, .5);   // the dark fills the whole opening, chin to brow: nothing below shows through
     if (furHood) {
       /* the Valkyrie's: a northern hood, rounded, no point, its opening trimmed with a thick ruff of pale fur that
          stands round the face; her braids come out from under it (roles.js). Not a helmet: she starts with none,
@@ -229,10 +234,21 @@ function buildPeg(k, gear, lamp) {
         const a = q / 11 * PI * 2 + .3 * Math.sin(q * 3.1), rr = hr * 1.02, tf = part(Co(hr * .09, hr * (.26 + .12 * Math.abs(Math.sin(q * 2.3))), 3), fur, Math.cos(a) * rr, Math.sin(a) * rr, hr * .86, cw);
         tf.quaternion.setFromUnitVectors(UP, new THREE.Vector3(Math.cos(a), Math.sin(a), .5 + .3 * Math.sin(q * 1.7)).normalize());
       }
+    } else if (roundHood) {
+      /* a monastic cowl, the Healer's and the Priest's: no point, its cloth gathered soft at the back of the head and
+         falling onto the shoulders. The Healer's opening is edged in pale linen */
+      part(Sp(hr * .66, 9, 6), hoodM, 0, hr * .02, -hr * .62, hd).scale.set(1.05, .9, .8);
+      part(Sp(hr * .5, 9, 6), hoodM, 0, -hr * .55, -hr * .7, hd).scale.set(1.25, .8, .7);
+      if (role === "Healer") { const t = part(k.To(hr * .8, hr * .045, 4, 16), mat("#8f8576", { roughness: .9 }), 0, -hr * .04, hr * .78, hd); t.scale.set(1, 1.14, 1); t.rotation.x = -.1; }
     } else {
       const tip = parts.hoodTip = grp(hd, 0, hr * .55, -hr * .55);   // the point of the hood, flopping back (a gnome's is tall)
-      const c = part(Co(hr * .62, hr * 1.5 * (race === "gnome" ? 1.75 : 1), 6), hoodM, 0, hr * .6 * (race === "gnome" ? 1.75 : 1), 0, tip); c.rotation.x = 0;
-      tip.rotation.x = race === "gnome" ? -.75 : -.95; tip.userData.rx = tip.rotation.x;
+      /* a gnome's stands tall; anyone else's is a liripipe, lying down the back of the hood (seen from behind, a
+         short one standing back read as ears) */
+      const gn = race === "gnome", low = role === "Rogue" || role === "Ranger";
+      const tl = hr * (gn ? 2.6 : low ? 1.25 : 1.75);
+      const c = part(Co(hr * (gn ? .62 : .5), tl, 8), hoodM, 0, tl * .4, 0, tip); c.rotation.x = 0;
+      tip.position.set(0, hr * (gn ? .55 : .42), -hr * (gn ? .55 : .72));
+      tip.rotation.x = gn ? -.75 : low ? -2.2 : -1.95; tip.userData.rx = tip.rotation.x;
     }
   } else {
     part(Sp(hr, 8, 6), shade, 0, 0, 0, hd);
@@ -253,6 +269,7 @@ function buildPeg(k, gear, lamp) {
 
   // ---- arms: short, from the shoulders, jointed at the elbow, mittened
   const shY = .56, shX = male ? .097 : female ? .078 : .085;   // a man's shoulders a little broader, a woman's a little narrower
+  const armSleeve = !robe && /mail|plate|tanko|dou|mithril|dragon|leather|jacket|studded/.test(suit);
   const sleeve = robe ? cloakM : /mail|plate|tanko|dou|mithril|dragon/.test(suit) ? (/dragon/.test(suit) ? mat(dragonCol(suit), { roughness: .5, metalness: .2 }) : metal(metalOf(suit), { roughness: .5 })) : /leather|jacket|studded/.test(suit) ? mat("#5b4630", { roughness: .7 }) : cloakM && !/apron|smock|mummy/.test(cloak) ? cloakM : cloth;
   const handM = g.gloves ? (/gauntlets/.test(g.gloves) ? mat("#4f4a44", { metalness: .3 }) : mat("#4a3a2a", { roughness: .7 })) : mat("#5e5246");
   /* An upper arm and a forearm meeting at an elbow that always bends the way an elbow does: down, back and a
@@ -265,14 +282,20 @@ function buildPeg(k, gear, lamp) {
     const S = new THREE.Vector3(), Hv = new THREE.Vector3(...Hn), L = Hv.length(), dir = Hv.clone().normalize();
     const bend = new THREE.Vector3(sd * .6, -1, -.9); bend.addScaledVector(dir, -bend.dot(dir)).normalize();   // (back as much as down: from above, a dropped elbow alone doesn't show)
     const E = S.clone().lerp(Hv, .42).addScaledVector(bend, L * .42);
-    const r0 = .037, rE = .031, rW = .025;
-    k.limb(am, [0, 0, 0], E.toArray(), r0, rE, sleeve, 7);
-    part(Sp(r0 * .98, 7, 5), sleeve, 0, 0, 0, am);   // the shoulder, rounded into the body
+    /* sleeves, not tubes: full at the shoulder, easing in at the elbow; cloth opens into a bell at the wrist with
+       the hand coming out of it, armour and leather close round it at a cuff */
+    const r0 = .041, rE = .033, rW = .026, bell = !armSleeve;
+    const prof = (pairs) => pairs.map(([t, r]) => new THREE.Vector2(r, t));
+    const seg = (par, b, pr) => { const d = new THREE.Vector3(...b), L = d.length() || 1e-3, geo = new THREE.LatheGeometry(prof(pr).map((v) => new THREE.Vector2(v.x, v.y * L)), 9);
+      const me = part(geo, sleeve, 0, 0, 0, par); me.quaternion.setFromUnitVectors(UP, d.normalize()); return me; };
+    seg(am, E.toArray(), [[-.02, r0 * .2], [0, r0 * .9], [.18, r0 * 1.04], [.55, r0 * .97], [1, rE * 1.02], [1.06, rE * .5]]);
+    part(Sp(r0 * .98, 9, 6), sleeve, 0, 0, 0, am);   // the shoulder, rounded into the body
     const fore = grp(am, E.x, E.y, E.z), Hf = Hv.clone().sub(E);
-    part(Sp(rE * 1.04, 7, 5), sleeve, 0, 0, 0, fore);   // the elbow
-    k.limb(fore, [0, 0, 0], Hf.toArray(), rE, rW, sleeve, 7);
-    const fd = Hf.clone().normalize(), cuff = part(Cy(rW * 1.25, rW * 1.15, .016, 7), sleeve, ...Hf.clone().addScaledVector(fd, -.012).toArray(), fore);
-    cuff.quaternion.setFromUnitVectors(UP, fd);
+    part(Sp(rE * 1.06, 9, 6), sleeve, 0, 0, 0, fore);   // the elbow
+    const fd = Hf.clone().normalize(), fl = Hf.length(), endT = 1 - .014 / fl;
+    seg(fore, Hf.clone().multiplyScalar(endT).toArray(), bell
+      ? [[0, rE], [.45, rE * .94], [.78, rW * 1.32], [1, rW * 1.75], [1.001, rW * .95]]
+      : [[0, rE], [.6, rE * .9], [.92, rW * 1.02], [1, rW * 1.25], [1.001, rW * .9]]);
     const hr_ = g.gloves ? .04 : .036, hm = part(Sp(hr_, 7, 5), handM, ...Hf.toArray(), fore);   // a mitten, longer than wide, along the forearm
     hm.quaternion.setFromUnitVectors(UP, fd); hm.scale.set(.88, 1.12, .82);
     const th = part(Sp(hr_ * .42, 5, 4), handM, 0, 0, 0, fore);   // the thumb, on the side toward the body and up
@@ -326,16 +349,19 @@ const CONES = new Map();
 function clothCone(seed, female, robe) {
   const key = (seed % 97) + (female ? "f" : "") + (robe ? "r" : "");
   if (CONES.has(key)) return CONES.get(key);
-  const N = 14, ph = (seed % 97) / 97 * PI * 2, top = PEG.H / (1 - PEG.Rt / PEG.R0) * .9;
-  const YS = [0, .05, .12, .2, .3, .42, .55, .68, top];
-  const fold = (a) => .6 * Math.sin(5 * a + ph) + .4 * Math.sin(3 * a + ph * 1.7);   // -1..1: out where a fold hangs, in between
+  const N = 22, ph = (seed % 97) / 97 * PI * 2, top = PEG.H / (1 - PEG.Rt / PEG.R0) * .9;
+  const YS = [0, .022, .045, .09, .14, .2, .27, .35, .44, .55, .68, top];
+  /* -1..1: out where a fold hangs, in between. Broad folds, and narrower ones between them that start lower */
+  const fold = (a, y) => .5 * Math.sin(5 * a + ph) + .3 * Math.sin(3 * a + ph * 1.7) + .28 * Math.sin(9 * a + ph * 2.3) * Math.max(0, 1 - y / .22);
   const pos = [], idx = [];
   YS.forEach((y, j) => {
-    const low = Math.max(0, 1 - y / .3), deep = low * low, flare = 1 + (female ? .14 : .05) * Math.max(0, 1 - y / .12);
+    const low = Math.max(0, 1 - y / .46), deep = Math.pow(low, 1.6), flare = 1 + (female ? .14 : .05) * Math.max(0, 1 - y / .12);
+    const hemK = j === 1 ? 1.025 : 1;   // the turned-up hem: a slight lip just above the edge
     for (let i = 0; i < N; i++) {
-      const a = i / N * PI * 2, f = fold(a);
-      let yy = y, r = Math.max(.004, PEG.R0 - (PEG.R0 - PEG.Rt) * y / PEG.H) * (1 + .075 * deep * f) * flare;
-      if (j === 0) yy = Math.max(.002, .012 - .01 * f + .028 * Math.max(0, Math.cos(a)) ** 3);   // the hem: lifted in front, dipping under the folds
+      const a = i / N * PI * 2, f = fold(a, y);
+      let yy = y, r = Math.max(.004, PEG.R0 - (PEG.R0 - PEG.Rt) * y / PEG.H) * (1 + .095 * deep * f) * flare * hemK;
+      if (j === 0) yy = Math.max(.002, .012 - .012 * f + .028 * Math.max(0, Math.cos(a)) ** 3);
+      if (j === 1) yy = Math.max(yy, .03 - .012 * f + .028 * Math.max(0, Math.cos(a)) ** 3);   // the hem: lifted in front, dipping under the folds
       if (j === YS.length - 1) r = .006;
       pos.push(Math.sin(a) * r, yy, Math.cos(a) * r);
     }
@@ -619,8 +645,17 @@ function flatGeo(sh, depth, side) {
 function buildWeapon(k, am, kind, w, metal) {
   const { part, Sp, Cy, Co, B, mat } = k;
   const g = k.grp(am, 0, 0, 0); g.rotation.x = .55; g.scale.setScalar(1.3);   // a little larger than life, so it reads at this size
-  const n = w.n, steel = w.glow ? k.glow("#6fa8d8", 1.3) : metal(metalOf(n), { roughness: .26 }), wood = mat(/elven|runed/.test(n) ? "#6a5a3c" : "#4a3624", { roughness: .8 }), dark = mat("#2c241c");
-  const blade = (len, wd, y0) => part(B(wd, len, .008), steel, 0, y0 + len / 2, 0, g);
+  /* steel: polished enough to mirror the lamp (and the made-up dungeon round it, world3d dungeonEnv); an artifact's
+     a little brighter still, with a faint sheen of its own so it never goes quite dark */
+  const art = !!w.art && !w.glow, sheen = art ? { emissive: k.C(metalOf(w.n)), emissiveIntensity: .07 } : {};
+  const n = w.n, steel = w.glow ? k.glow("#6fa8d8", 1.3) : metal(metalOf(n), Object.assign({ roughness: art ? .12 : .2, metalness: art ? .75 : .6 }, sheen)), wood = mat(/elven|runed/.test(n) ? "#6a5a3c" : "#4a3624", { roughness: .8 }), dark = mat("#2c241c");
+  /* the edges that catch the light (glint.js): a glowing blade has its own light and needs none */
+  const blades = w.glow ? [] : (k.parts.blades ||= []);
+  const blade = (len, wd, y0) => {
+    for (const sd of [1, -1]) blades.push(edgeOf(g, [[sd * wd / 2, y0, 0], [sd * wd / 2, y0 + len * .6, 0], [sd * wd / 2, y0 + len, 0]], [0, 0, 1], sd, art));
+    blades.push(faceOf(g, [0, y0 + len / 2, 0], [0, 0, 1], art));
+    return part(B(wd, len, .008), steel, 0, y0 + len / 2, 0, g);
+  };
   const hilt = (gw) => { part(B(gw, .014, .02), metal("#6f6a62"), 0, .02, 0, g); part(Cy(.011, .011, .07, 5), dark, 0, -.02, 0, g); part(Sp(.014, 5, 4), metal("#6f6a62"), 0, -.06, 0, g); };
   const pole = (lo, hi, r) => part(Cy(r || .011, r || .011, hi - lo, 5), wood, 0, (lo + hi) / 2, 0, g);
   switch (kind) {
@@ -634,7 +669,8 @@ function buildWeapon(k, am, kind, w, metal) {
       for (let i = 0; i <= N; i++) { const t = i / N; i ? sh.lineTo(off(t) - wd(t) / 2, .03 + t * L) : sh.moveTo(-wd(0) / 2, .03); }   // the back
       sh.lineTo(off(1) - wd(1) * .35, .03 + L + .03);   // the point
       for (let i = N; i >= 0; i--) { const t = i / N; sh.lineTo(off(t) + wd(t) / 2 + (t > .88 ? -(t - .88) * .2 : 0), .03 + t * L); }   // the edge, curving up into it
-      const bl = part(flatGeo(sh, .007), w.glow ? steel : metal(metalOf(n), { roughness: .16, metalness: .55 }), 0, 0, 0, g);
+      const bl = part(flatGeo(sh, .007), w.glow ? steel : metal(metalOf(n), Object.assign({ roughness: art ? .1 : .14, metalness: art ? .78 : .65 }, sheen)), 0, 0, 0, g);
+      blades.push(edgeOf(g, [0, .25, .5, .75, .95].map((t) => [off(t) + wd(t) / 2, .03 + t * L, .0035]), [0, 0, 1], 1, art), faceOf(g, [off(.5), .03 + L / 2, .0035], [0, 0, 1], art));
       if (kat) { const gd = part(Cy(.032, .032, .009, 10), metal("#3a342c", { roughness: .5 }), 0, .025, 0, g); part(Cy(.012, .013, .13, 6), dark, 0, -.045, 0, g); part(Cy(.013, .013, .012, 6), metal("#8a7a50"), 0, -.11, 0, g); }
       else hilt(.07);
       break;
@@ -654,6 +690,7 @@ function buildWeapon(k, am, kind, w, metal) {
         for (const [sh, m, d] of [[H, iron, .014], [E, edge, .016]]) { const me = part(flatGeo(sh, d, true), m, 0, 0, 0, g); me.scale.z = sd; }
       };
       head(1); if (kind === "axe2") head(-1);
+      { const arc = []; for (let i = 0; i <= 8; i++) { const a = -1 + i / 4; arc.push([.114 + .026 * (1 - a * a), .3 + a * .1, .008]); } blades.push(edgeOf(g, arc, [0, 0, 1], 1, art)); }
       break;
     }
     case "pick": { pole(-.12, .36); const h = part(Co(.018, .14, 4), steel, 0, .34, .07, g); h.rotation.x = PI / 2; const t = part(Co(.016, .08, 4), steel, 0, .34, -.04, g); t.rotation.x = -PI / 2; break; }

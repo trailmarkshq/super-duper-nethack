@@ -96,7 +96,7 @@ export function coatOf(name, cls, type, o) {
       break;
     case "f":
       fin = "fur";
-      if (N(/tiger/)) { pat = "stripes"; a = { n: 8, w: .26, dark: .35 }; }
+      if (N(/tiger/)) { pat = "stripes"; a = { n: 8, w: .32, dark: .2 }; }
       else if (N(/jaguar|lynx/)) { pat = "spots"; a = { s: 16, r: .3, fill: .6, dark: .45 }; }
       else if (N(/panther/)) pat = null;
       else { pat = "stripes"; a = { n: 7, w: .36, dark: .62 }; }   // a tabby
@@ -107,10 +107,10 @@ export function coatOf(name, cls, type, o) {
     case "Y": fin = "fur"; pat = N(/yeti|sasquatch/) ? null : "bib"; break;
     case "B": fin = type === "bat" || N(/bat/) ? "fur" : "feather"; pat = "belly"; break;
     case ":":
-      if (N(/newt/)) { fin = "wet"; pat = "spots"; a = { s: 22, r: .32, fill: .45, pale: "#d89a3a" }; }
+      if (N(/newt/)) { fin = "wet"; pat = "spots"; a = { s: 22, r: .32, fill: .45, pale: "#d89a3a", flank: .8 }; }
       else if (N(/crocodile/)) { fin = "scale"; pat = "bands"; a = { n: 7, w: .3, belly: true, dark: .6 }; }
-      else if (N(/gecko/)) { fin = "scale"; pat = "spots"; a = { s: 18, r: .34, fill: .5, pale: "#c8b98e" }; }
-      else { fin = "scale"; pat = "bands"; a = { n: 6, w: .28, belly: true, dark: .7 }; }
+      else if (N(/gecko/)) { fin = "scale"; pat = "spots"; a = { s: 18, r: .34, fill: .5, pale: "#c8b98e", flank: .85 }; }
+      else { fin = "scale"; pat = "bands"; a = { n: 6, w: .28, belly: true, dark: .7, flank: .85 }; }   // (flank: a lizard's pale edge low along its sides, so it parts from the floor it lies on)
       break;
     case "S":
       fin = "scale";
@@ -234,7 +234,9 @@ export function paintSkin(ctx, fig, o, ck) {
       if (PATF && isCoat) {
         U.leg = legOf.has(m); U.x = (x - cxm) / hx; U.y = (y - y0) / Math.max(1e-3, y1 - y0); U.z = (z - z0) / Math.max(1e-3, z1 - z0);
         P.x = x; P.y = y; P.z = z; Nn.x = NX[q * 3]; Nn.y = ny; Nn.z = NX[q * 3 + 2];
-        const k = PATF(U, Nn, Nz, ca, P), d = Math.min(1, k.d || 0), p = Math.min(1, k.p || 0) * (1 - d);
+        const k = PATF(U, Nn, Nz, ca, P);
+        if (ca.flank && !U.leg) k.p = Math.max(k.p || 0, ca.flank * sm(.2, -.02, ny) * sm(-.62, -.34, ny));   // pale low along the sides
+        const d = Math.min(1, k.d || 0), p = Math.min(1, k.p || 0) * (1 - d);
         r *= (1 + (darkMul[0] - 1) * d) * (1 + (paleMul[0] - 1) * p); gg *= (1 + (darkMul[1] - 1) * d) * (1 + (paleMul[1] - 1) * p); bb *= (1 + (darkMul[2] - 1) * d) * (1 + (paleMul[2] - 1) * p);
       }
       if (old) { const o3 = old.itemSize; r *= old.array[i * o3]; gg *= old.array[i * o3 + 1]; bb *= old.array[i * o3 + 2]; }

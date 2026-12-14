@@ -31,16 +31,24 @@ const BASE = join(dirname(fileURLToPath(import.meta.url)), "perf-baseline.json")
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const prof = mkdtempSync(join(tmpdir(), "rehack-perf-"));
-const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${CDP}`, "--use-angle=metal", `--user-data-dir=${prof}`, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
-const done = () => { try { chrome.kill(); } catch {} try { rmSync(prof, { recursive: true, force: true }); } catch {} };
+// PERF_RUNTIME: headless Chrome (default); "window", Chrome in a visible window (frames paced by the display, as in
+// play); "electron", the desktop build's Electron in a visible window (scripts/perf-electron.cjs). PERF_PROFILE keeps
+// the profile in that folder instead of a throwaway one (run twice: the second run has the GPU's shader cache warm).
+const RUNTIME = process.env.PERF_RUNTIME || "headless";
+const prof = process.env.PERF_PROFILE || mkdtempSync(join(tmpdir(), "rehack-perf-"));
+const chrome = RUNTIME === "electron"
+  ? spawn(join(dirname(fileURLToPath(import.meta.url)), "../node_modules/.bin/electron"), [join(dirname(fileURLToPath(import.meta.url)), "perf-electron.cjs"), `--remote-debugging-port=${CDP}`, `--user-data-dir=${prof}`], { stdio: "ignore" })
+  : spawn(CHROME, [...(RUNTIME === "window" ? [] : ["--headless=new"]), `--remote-debugging-port=${CDP}`, "--use-angle=metal", `--user-data-dir=${prof}`, "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+const done = () => { try { chrome.kill(); } catch {} if (!process.env.PERF_PROFILE) try { rmSync(prof, { recursive: true, force: true }); } catch {} };
 process.on("exit", done);
 
 let ws, id = 0; const pend = new Map();
 for (let k = 0; k < 40 && !ws; k++) {
   await sleep(250);
   try {
-    const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    const t = RUNTIME === "electron" ? (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((x) => x.type === "page")
+      : await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json();
+    if (!t) throw new Error("no page yet");
     ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   } catch { ws = null; }
 }
@@ -54,6 +62,9 @@ await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, dev
 // the same dungeon every run: seeded randomness and clock
 await send("Page.addScriptToEvaluateOnNewDocument", { source: `(()=>{let s=12345;const r=()=>{s=(s*16807)%2147483647;return s};crypto.getRandomValues=(a)=>{for(let i=0;i<a.length;i++)a[i]=r()&0xff;return a};let t=1764000000000;Date.now=()=>(t+=1);})()` });
 
+// PERF_LOOK: Look settings to start from, e.g. '{"px":3,"ss":false}' (a local server keeps them all: index.html's dev flag)
+if (process.env.PERF_LOOK) await send("Page.addScriptToEvaluateOnNewDocument", { source: `try { localStorage.setItem("sdnethack-game-look", JSON.stringify(Object.assign({ v: 6 }, ${process.env.PERF_LOOK}))); } catch (e) {}` });
+
 // page-side helpers
 const HELP = `(() => {
   const w8 = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,7 +73,8 @@ const HELP = `(() => {
   H.start = async () => {
     for (let i = 0; i < 60 && !(window.sdnethack?.port?.prompt); i++) await w8(250);
     const p = sdnethack.port;
-    for (let i = 0; i < 14; i++) { const t = p.prompt?.text || ""; if (/pick character/.test(t)) p.pushKey(121); else if (/tutorial/.test(t)) p.pushKey(110); else if (/More|--/.test(t)) p.pushKey(13); else if (!t && sdnethack.world.ledger > 0) break; else p.pushKey(27); await w8(700); }
+    for (let i = 0; i < 14; i++) { const t = p.prompt?.text || ""; const conf = !t && p.inMenu && [...p.windows.values()].some((w) => (w.menu?.items || []).some((it) => /start game/.test(it.text)));
+      if (/pick character/.test(t) || conf) p.pushKey(121); else if (/tutorial/.test(t)) p.pushKey(110); else if (/More|--/.test(t)) p.pushKey(13); else if (!t && sdnethack.world.ledger > 0) break; else p.pushKey(27); await w8(700); }
     const w = sdnethack.world; w.look.px = 2; w.resize?.();
   };
   H.toMinetown = async () => {
@@ -140,7 +152,7 @@ const cell = (scene, k, v) => {
   if (bad) worse.push(`${scene}.${k}: ${b} -> ${v}`);
   return `${v}${bad ? " !" : ""} (${b})`;
 };
-console.log(`\nperf ${Q || "(default)"} on :${PORT}, ${(Date.now() - t0) / 1000 | 0}s${base ? "  [baseline in brackets]" : ""}`);
+console.log(`\nperf ${Q || "(default)"} in ${RUNTIME} on :${PORT}, ${(Date.now() - t0) / 1000 | 0}s${base ? "  [baseline in brackets]" : ""}`);
 for (const [scene, r] of Object.entries(out)) {
   if (typeof r !== "object") { console.log(`  ${scene.padEnd(9)} ${cell(scene, "v", r)}`); continue; }
   console.log(`  ${scene.padEnd(9)} ` + Object.entries(r).map(([k, v]) => `${k} ${cell(scene, k, v)}`).join("   "));

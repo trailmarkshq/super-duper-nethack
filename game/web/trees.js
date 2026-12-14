@@ -23,6 +23,7 @@ import * as THREE from "./three.js";
 const PI = Math.PI;
 const GREEN = "#4ea84a";   // NetHack's green, a tree's colour on the map
 /* leaf greens (linear, as vertex colours are): one per tree, each clump of its crown a shade off it */
+const NIGHT_LEAF = [[.03, .068, .024], [.034, .072, .022], [.027, .062, .027], [.038, .07, .024]];
 const LEAF = [[.06, .09, .012], [.055, .085, .014], [.07, .088, .013], [.05, .088, .018], [.064, .08, .011], [.046, .08, .015]];
 const BARK = ["#3a2a1c", "#41301f", "#352a20", "#3d2d22", "#33291f"];
 /* neighbours, in the order of the mask bits (world3d propKey) */
@@ -94,7 +95,7 @@ export function buildTree(w, g, p, pm, x, y, mask, R, fruit) {
   const rise = form === "tall" ? 1.5 : form === "spread" ? .5 : form === "old" ? .6 : .85;           // and how steeply
   const la = (form === "old" ? .12 + R() * .1 : R() * .07), ld = R() * PI * 2;
   const bark = pm(pick(BARK), { flatShading: true, roughness: .95 });
-  const leafCol = LEAF[(R() * LEAF.length) | 0];
+  const leafCol = w.surf ? NIGHT_LEAF[(R() * NIGHT_LEAF.length) | 0] : LEAF[(R() * LEAF.length) | 0];   // (the way in: deeper, cooler, under the moon)
   const leaf = pm("#ffffff", { vertexColors: true, flatShading: true, roughness: .8, emissive: C(GREEN), emissiveIntensity: .02 });
   // the crown thins (a dither lace, as things dissolve here) when something stands beyond it; the trunk doesn't
   const thinU = { value: 0 }, ob = leaf.onBeforeCompile, ok = leaf.customProgramCacheKey;

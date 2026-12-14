@@ -1,0 +1,137 @@
+diff --git a/include/sndprocs.h b/include/sndprocs.h
+index d09e4e1e7..1cb5db59f 100755
+--- a/include/sndprocs.h
++++ b/include/sndprocs.h
+@@ -36,6 +36,9 @@ enum soundlib_ids {
+ #endif
+ #ifdef SND_LIB_QTSOUND
+     soundlib_qtsound,
++#endif
++#ifdef SND_LIB_WEBPORT
++    soundlib_webport,   /* the web port: every sound goes to the page (sys/libnh) */
+ #endif
+     soundlib_notused
+ };
+@@ -194,7 +197,8 @@ SoundAchievement(0, sa2_xpleveldown, level);
+         || defined(SND_LIB_OPENAL) || defined(SND_LIB_SDL_MIXER) \
+         || defined(SND_LIB_MINIAUDIO) || defined(SND_LIB_FMOD) \
+         || defined(SND_LIB_SOUND_ESCCODES) || defined(SND_LIB_VISSOUND) \
+-        || defined(SND_LIB_WINDSOUND) || defined(SND_LIB_MACSOUND)
++        || defined(SND_LIB_WINDSOUND) || defined(SND_LIB_MACSOUND) \
++        || defined(SND_LIB_WEBPORT)
+ 
+ /* shortcut for conditional code in other files */
+ #define SND_LIB_INTEGRATED
+diff --git a/src/sounds.c b/src/sounds.c
+index be48f9e30..688a3a350 100644
+--- a/src/sounds.c
++++ b/src/sounds.c
+@@ -1722,6 +1722,9 @@ extern struct sound_procs macsound_procs;
+ #ifdef SND_LIB_QTSOUND
+ extern struct sound_procs qtsound_procs;
+ #endif
++#ifdef SND_LIB_WEBPORT
++extern struct sound_procs webport_procs;   /* sys/libnh/libnhmain.c */
++#endif
+ 
+ static struct sound_procs nosound_procs = {
+     SOUNDID(nosound),
+@@ -1773,6 +1776,9 @@ static struct sound_choices {
+ #ifdef SND_LIB_QTSOUND
+     { &qtsound_procs },
+ #endif
++#ifdef SND_LIB_WEBPORT
++    { &webport_procs },
++#endif
+ };
+ 
+ void
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index c5300ffe1..b1eb3074a 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1763,6 +1763,9 @@ EM_JS(void, set_const_ptr, (char *name_str, void* ptr), {
+     globalThis.nethackGlobal.pointers[name] = ptr;
+ });
+ 
++#ifdef SND_LIB_WEBPORT
++static void sdnethack_se_names(void);
++#endif
+ void js_constants_init() {
+     EM_ASM({
+         globalThis.nethackGlobal = globalThis.nethackGlobal || {};
+@@ -2021,7 +2024,74 @@ void js_constants_init() {
+     SET_POINTER(races);
+     SET_POINTER(genders);
+     SET_POINTER(aligns);
++#ifdef SND_LIB_WEBPORT
++    sdnethack_se_names();
++#endif
++}
++
++#ifdef SND_LIB_WEBPORT
++/* The web port's sound library. NetHack names a sound wherever one happens
++   (Soundeffect(se_door_open, 100) and about 190 others, Hero_playnotes for an
++   instrument, SoundAchievement); each goes straight to the page as it happens,
++   in order with the messages: nethackGlobal.onSound(kind, id, volume, text),
++   kind 0 a sound effect (id an se_ number, its name in constants.SE), 1 the
++   hero playing notes (id the instrument, text the notes), 2 an achievement.
++   NetHack already keeps them quiet when the hero is Deaf. The page decides
++   what each sounds like (web/sound.js, the sound packs). */
++EM_JS(void, sdn_js_sound, (int kind, int id, int vol, const char *str), {
++    var g = globalThis.nethackGlobal;
++    if (g && g.onSound) g.onSound(kind, id, vol, str ? UTF8ToString(str) : "");
++});
++
++static void
++sdn_soundeffect(char *desc UNUSED, int32_t seid, int32_t volume)
++{
++    sdn_js_sound(0, (int) seid, (int) volume, (const char *) 0);
++}
++
++static void
++sdn_playnotes(int32_t instrument, const char *str, int32_t volume)
++{
++    sdn_js_sound(1, (int) instrument, (int) volume, str);
++}
++
++static void
++sdn_achievement(schar arg1, schar arg2, int32_t avals)
++{
++    sdn_js_sound(2, (int) arg1, (int) arg2, (const char *) 0);
++    nhUse(avals);
++}
++
++struct sound_procs webport_procs = {
++    SOUNDID(webport),
++    SOUND_TRIGGER_SOUNDEFFECTS | SOUND_TRIGGER_HEROMUSIC
++        | SOUND_TRIGGER_ACHIEVEMENTS,
++    (void (*)(void)) 0,                           /* init_nhsound   */
++    (void (*)(const char *)) 0,                   /* exit_nhsound   */
++    sdn_achievement,                              /* achievement    */
++    sdn_soundeffect,                              /* sound effect   */
++    sdn_playnotes,                                /* hero_playnotes */
++    (void (*)(char *, int32_t, int32_t)) 0,       /* play_usersound */
++    (void (*)(int32_t, int32_t, int32_t)) 0,      /* ambience       */
++    (void (*)(char *, int32_t, int32_t, int32_t, int32_t)) 0, /* verbal */
++};
++
++/* every sound effect's name for the page: constants.SE[id] = "door_open" */
++#define SEFFECTS_AUTOMAP
++static const struct { int32_t id; const char *name; } sdn_se[] = {
++#include "seffects.h"
++};
++#undef SEFFECTS_AUTOMAP
++
++static void
++sdnethack_se_names(void)
++{
++    int i;
++
++    for (i = 0; i < SIZE(sdn_se); i++)
++        set_const("SE", (char *) sdn_se[i].name, (int) sdn_se[i].id);
+ }
++#endif /* SND_LIB_WEBPORT */
+ 
+ /***
+  * Globals

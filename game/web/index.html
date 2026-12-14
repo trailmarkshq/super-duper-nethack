@@ -94,6 +94,9 @@ body.film:not(.playing) .mark .ver span{display:block}
 .loading:has(.gears){margin-top:30px}
 .gears{position:relative;display:block;width:40px;height:26px;margin:0 6px 14px auto;opacity:.7}
 body.film .gears{margin:0 auto 14px}
+/* the title is centred on its own height: the loading line hangs below it, out of the flow, so the title doesn't
+   drop when the gears go */
+body.film #tag .loading{position:absolute;left:0;right:0;top:100%}
 .gears i{position:absolute;display:block;will-change:transform;animation:gear 2.4s linear infinite}
 .gears i svg{display:block;width:100%;height:100%}
 .gears .a{left:0;top:2px;width:24px;height:24px}
@@ -160,6 +163,31 @@ body.film.playing #here:not([hidden]){display:flex;gap:8px;align-items:baseline;
 .ctl .chk{grid-column:1 / -1;display:flex;gap:8px;align-items:center}
 .ctl select{font:inherit;color:inherit;background:transparent;border:1px solid var(--bone-faint);padding:2px 4px;min-width:0}
 .ctl p{grid-column:1 / -1;margin:4px 0 0;max-width:36ch;font-size:11px;line-height:1.5;color:var(--bone-faint)}
+/* the Look panel: first the two choices that decide how a NetHack player plays (memory, sound),
+   then preferences; tuning on localhost only */
+#look > .ctl{width:min(380px,calc(100vw - 56px))}
+.ctl h3{grid-column:1 / -1;margin:8px 0 -2px;padding-top:10px;border-top:1px solid var(--rule);font-weight:400;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--bone-faint)}
+.ctl > h3:first-child{margin-top:2px;padding-top:0;border-top:0}
+.ctl .choice{grid-column:1 / -1;display:grid;grid-template-columns:7ch minmax(0,1fr);gap:5px 12px;align-items:center}
+.ctl .choice .cname{color:var(--bone);font-size:12.5px}
+.ctl .choice .note{grid-column:2;margin:0;max-width:none;min-height:2.9em}
+.ctl .seg{display:flex}
+.ctl .seg button{flex:1;font:inherit;font-size:12px;color:var(--bone-dim);background:transparent;border:1px solid var(--bone-faint);padding:6px 4px;cursor:pointer}
+.ctl .seg button + button{border-left:0}
+.ctl .seg button:hover{color:var(--bone)}
+.ctl .seg button[aria-pressed=true]{color:var(--bone);border-color:var(--ember);background:rgba(233,161,91,.12);box-shadow:inset 0 0 0 1px var(--ember)}
+.ctl button.exit{grid-column:1 / -1;display:flex;align-items:baseline;font:inherit;font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;background:transparent;cursor:pointer;padding:9px 12px}
+.ctl button.exit{justify-content:center;margin-top:8px;color:var(--bone-dim);border:1px solid var(--rule)}
+.ctl button.exit:hover{color:var(--ember);border-color:var(--ember)}
+.ctl button.exit[hidden],.ctl .exitnote[hidden]{display:none}
+.ctl .exitnote{margin:-4px 0 0;text-align:center;max-width:none}
+.ctl .tune{grid-column:1 / -1;margin-top:6px;padding-top:8px;border-top:1px dashed var(--rule)}
+.ctl .tune summary{cursor:pointer;list-style:none;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--bone-faint)}
+.ctl .tune summary::-webkit-details-marker{display:none}
+.ctl .tune summary::before{content:"+ ";color:var(--ember)}
+.ctl .tune[open] summary::before{content:"\2013  "}
+.ctl .tune .chk{white-space:normal;align-items:flex-start}
+body:not(.dev) .ctl .tune{display:none}
 input[type=range]{accent-color:var(--ember);width:100%;margin:0}
 input[type=checkbox]{accent-color:var(--ember);margin:0}
 /* menus and text windows: NetHack's, in the house style */
@@ -205,6 +233,8 @@ body.film:not(.playing) #subs p.saves.who{font-size:.38em}
 .overlay.side{top:calc(14px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));left:auto;transform:none;
   width:max-content;min-width:min(38ch,calc(100vw - 32px));max-width:min(64ch,46vw,calc(100vw - 32px));max-height:calc(100vh - 28px);white-space:normal}
 .overlay.side.text{max-width:min(84ch,calc(100vw - 32px))}
+/* the way in (surface.js): above ground the game's own furniture waits; the story comes up on the left */
+body.entering #tag,body.entering #subs,body.entering #statusWrap,body.entering #pack,body.entering #here,body.entering #acts,body.entering #card,body.entering #photoBtn{opacity:0!important;transition:none}
 .overlay.side .head{font-size:17px;line-height:1.3;padding:12px 16px 9px}
 .overlay.side .body{padding:6px 0 8px}
 .overlay.side .body.text{padding:8px 16px}
@@ -314,6 +344,7 @@ body.film .overlay{box-shadow:0 0 0 100vmax rgba(0,0,0,.42),0 18px 60px #000c;ma
 body.film .overlay.side{top:calc(var(--bar) + var(--breath,0px) + 12px);box-shadow:0 18px 60px #000c;max-height:calc(100vh - 2 * var(--bar) - 24px)}
 /* before the game (role, race, tutorial) there's no scene to keep in view: those stay centred */
 body:not(.playing) .overlay.side{top:50%;left:50%;right:auto;transform:translate(-50%,-50%)}
+body .overlay.side.text.legacy{top:50%;left:max(4vw,16px);right:auto;transform:translateY(-50%);box-shadow:0 18px 60px #0008;background:rgba(9,9,12,.78)}
 @media (prefers-reduced-motion:reduce){ #subs .now p,#subs .was.go{animation-duration:.01s} }
 /* recording mode (?rec, see rec.html): no help; at rest, no pointer and nothing it brings up */
 body.rec #help{display:none}
@@ -323,6 +354,7 @@ body.rec.idle #tip, body.rec.idle #acts, body.rec.idle #look:not([open]){visibil
 #photoBtn{pointer-events:auto;font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--bone-dim);background:none;border:0;padding:8px 12px;cursor:pointer}
 #photoBtn:hover{color:var(--ember)}
 body:not(.playing) #photoBtn,body.rec #photoBtn{display:none}
+body:has(#look[open]) #photoBtn{visibility:hidden}   /* (it shows through the open panel) */
 body.film #photoBtn{position:fixed;right:max(142px,calc(env(safe-area-inset-right,0px) + 126px));bottom:calc(var(--bar) / 2 - 16px)}
 body.photo{background:#000}
 body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #here,body.photo #tip,body.photo #acts,body.photo #card,body.photo #fin,body.photo #photoBtn{display:none!important}
@@ -379,6 +411,12 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 </style>
 </head>
 <body data-view="3d">
+<script>
+  // a local server is the workshop: Look keeps its tuning there (?player shows the menu as players have it)
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !new URLSearchParams(location.search).has("player")) document.body.classList.add("dev");
+  // film framing (on unless Look turned it off) from the first paint, so the title doesn't flash in the corner first
+  try { if (JSON.parse(localStorage.getItem("sdnethack-game-look") || "{}").film !== false) document.body.classList.add("film"); } catch (e) { document.body.classList.add("film"); }
+</script>
 <canvas id="view" aria-label="The dungeon, lit where you can see it. NetHack's keys play the game."></canvas>
 <div class="bar top" aria-hidden="true"></div><div class="bar bot" aria-hidden="true"></div>
 <div id="subs" aria-live="polite"><div class="was"></div><div class="now"></div></div>
@@ -397,46 +435,71 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
     <details id="look" name="corner">
       <summary>Look</summary>
       <div class="ctl">
+        <h3>How you play</h3>
+        <div class="choice">
+          <span class="cname" id="nMemo">Memory</span>
+          <div class="seg" data-for="cMemo" role="group" aria-labelledby="nMemo">
+            <button type="button" data-v="letters" data-note="As in NetHack: places out of sight are their letters.">Letters</button><button type="button" data-v="built" data-note="Places out of sight stay built, in shadow.">Built</button><button type="button" data-v="none" data-note="Only what you can see now.">Nothing</button>
+          </div>
+          <p class="note"></p>
+          <select id="cMemo" hidden><option value="letters">Letters</option><option value="built">Built</option><option value="none">Nothing</option></select>
+        </div>
+        <div class="choice">
+          <span class="cname" id="nSnd">Sound</span>
+          <!-- sound: air and tap (2026-12-10); the older style frames (film, dry, lofi, sparse) stay in sound.js, not offered -->
+          <div class="seg" data-for="cSnd" role="group" aria-labelledby="nSnd">
+            <button type="button" data-v="hush" data-note="The dungeon kept very quiet: its air, and the tap of things.">Air and tap</button><button type="button" data-v="off" data-note="Silent, as NetHack has always been. F8 switches.">Off</button>
+          </div>
+          <p class="note"></p>
+          <select id="cSnd" hidden><option value="hush">Air and tap</option><option value="off">Off</option></select>
+        </div>
+        <label for="cVol">Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05"><output id="oVol"></output>
+        <h3>Picture</h3>
         <label for="cPx">Pixel size</label><input id="cPx" type="range" min="1" max="8" step="1"><output id="oPx"></output>
         <label for="cGrain">Grain</label><input id="cGrain" type="range" min="0" max="1" step="0.05"><output id="oGrain"></output>
-        <label for="cTilt">Camera tilt</label><input id="cTilt" type="range" min="38" max="86" step="1"><output id="oTilt"></output>
-        <label for="cYaw">Camera turn</label><input id="cYaw" type="range" min="-180" max="180" step="5"><output id="oYaw"></output>
-        <label for="cLens">Lens</label><input id="cLens" type="range" min="18" max="135" step="1"><output id="oLens"></output>
-        <label for="cRun">Run speed</label><input id="cRun" type="range" min="4" max="40" step="1"><output id="oRun"></output>
-        <label for="cBounce">Bounce light</label><input id="cBounce" type="range" min="0" max="40" step="1"><output id="oBounce"></output>
-        <label for="cFill">Room fill</label><input id="cFill" type="range" min="0" max="1.5" step="0.05"><output id="oFill"></output>
-        <label for="cHal">Halation</label><input id="cHal" type="range" min="0" max="1" step="0.05"><output id="oHal"></output>
         <label for="cMark">Zoomed out</label><select id="cMark"><option value="letter">Letters</option><option value="ring">Rings</option><option value="none">Figures only</option></select><output></output>
         <label for="cFig">Figures</label><select id="cFig"><option value="1">As built</option><option value="1.1">10% larger</option><option value="1.2">20% larger</option></select><output></output>
-        <label for="cMemo">Memory</label><select id="cMemo"><option value="letters">Letters</option><option value="built">Built</option><option value="none">Nothing</option></select><output></output>
-        <!-- sound is parked (off by default): Sound, Volume and F8 are hidden, still wired in main.js -->
-        <label for="cSnd" hidden>Sound</label><select id="cSnd" hidden><option value="film">Cinematic</option><option value="dry">Close and dry</option><option value="lofi">Lo-fi</option><option value="sparse">Sparse</option><option value="off">Off</option></select><output hidden></output>
-        <label for="cVol" hidden>Volume</label><input id="cVol" type="range" min="0" max="1" step="0.05" hidden><output id="oVol" hidden></output>
-        <label class="chk" for="cSteady"><input id="cSteady" type="checkbox"> Steady pixels (the picture glides instead of crawling)</label>
-        <label class="chk" for="cValue"><input id="cValue" type="checkbox"> Room light (rim light on monsters in lit rooms, softer highlights, light falls off from the hero)</label>
-        <label class="chk" for="cExpo"><input id="cExpo" type="checkbox"> Metered light (exposed as a photograph: a bright room comes down until its walls keep their tone, the dark stays as dark as it was, colours a little fuller)</label>
-        <label class="chk" for="cGlint"><input id="cGlint" type="checkbox"> Blade glints (light runs along your blade's edge when the angle to a light is right)</label>
-        <label class="chk" for="cBlood"><input id="cBlood" type="checkbox"> Blood (the blows you land stain the floor in the weapon's shape, and it dries over the turns)</label>
-        <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
-        <label class="chk" for="cMem3"><input id="cMem3" type="checkbox"> Sokoban: memory built</label>
-        <label class="chk" for="cFilm"><input id="cFilm" type="checkbox"> Film framing (wide frame, subtitles, status on top)</label>
-        <label class="chk" for="cBreathe"><input id="cBreathe" type="checkbox"> The frame closes in when it's bad</label>
-        <label class="chk" for="cActs"><input id="cActs" type="checkbox"> What you can do, beside the square under the pointer</label>
-        <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
-        <label class="chk" for="cFix"><input id="cFix" type="checkbox"> Lit rooms lit by torches and strip lights (else sourceless)</label>
-        <label class="chk" for="cReach"><input id="cReach" type="checkbox"> Long light reach (test: torches, strip lights and windows reach twice as far)</label>
-        <label class="chk" for="cFloat"><input id="cFloat" type="checkbox"> Camera float (never quite dead still, as a film camera on a tripod: a slow drift of a pixel or so, a little looser when it's tense)</label>
+        <label class="chk" for="cFilm"><input id="cFilm" type="checkbox"> Film framing (wide frame, subtitles)</label>
+        <label class="chk" for="cBlood"><input id="cBlood" type="checkbox"> Blood</label>
+        <label class="chk" for="cActs"><input id="cActs" type="checkbox"> What you can do, beside the pointer</label>
+        <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (heavier to draw)</label>
+        <h3>Camera</h3>
+        <label for="cTilt">Tilt</label><input id="cTilt" type="range" min="38" max="86" step="1"><output id="oTilt"></output>
+        <label for="cLens">Lens</label><input id="cLens" type="range" min="18" max="135" step="1"><output id="oLens"></output>
+        <label for="cRun">Run speed</label><input id="cRun" type="range" min="4" max="40" step="1"><output id="oRun"></output>
         <label class="chk" for="cCineC"><input id="cCineC" type="checkbox"> Cinematic camera (fights, arrivals, big kills)</label>
-        <label class="chk" for="cSS"><input id="cSS" type="checkbox"> Smooth edges (2× inside each pixel)</label>
-        <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>
-        <label class="chk" for="cAO"><input id="cAO" type="checkbox"> Ambient occlusion</label>
-        <label class="chk" for="cGlass"><input id="cGlass" type="checkbox"> Glass &amp; clear water</label>
-        <label class="chk" for="cRelief"><input id="cRelief" type="checkbox"> Surface relief</label>
-        <label class="chk" for="cFog"><input id="cFog" type="checkbox"> Low fog</label>
-        <label class="chk" for="cFogDark"><input id="cFogDark" type="checkbox"> Black fog</label>
         <label class="chk" for="cNudge"><input id="cNudge" type="checkbox"> Camera closes in when it's bad</label>
-        <label class="chk" for="cText"><input id="cText" type="checkbox"> Text map (debug, F2)</label>
-        <p>The real NetHack engine. The picture shows only what the map shows: what you see is built and lit, what you remember is letters, or built too (Memory).</p>
+        <label class="chk" for="cBreathe"><input id="cBreathe" type="checkbox"> The frame closes in when it's bad</label>
+        <label class="chk" for="cFloat"><input id="cFloat" type="checkbox"> Camera float (a slow drift of a pixel or so)</label>
+        <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
+        <button type="button" class="exit" id="lookExit" hidden>Exit game</button>
+        <p class="exitnote" id="lookExitNote" hidden>Your game is saved first.</p>
+        <!-- tuning: on localhost only (add ?player to see the menu as players do). Players get these at their defaults. -->
+        <details class="tune">
+          <summary>Tuning</summary>
+          <div class="ctl">
+            <label for="cYaw">Camera turn</label><input id="cYaw" type="range" min="-180" max="180" step="5"><output id="oYaw"></output>
+            <label for="cBounce">Bounce light</label><input id="cBounce" type="range" min="0" max="40" step="1"><output id="oBounce"></output>
+            <label for="cFill">Room fill</label><input id="cFill" type="range" min="0" max="1.5" step="0.05"><output id="oFill"></output>
+            <label for="cHal">Halation</label><input id="cHal" type="range" min="0" max="1" step="0.05"><output id="oHal"></output>
+            <label class="chk" for="cSteady"><input id="cSteady" type="checkbox"> Steady pixels (the picture glides instead of crawling)</label>
+            <label class="chk" for="cValue"><input id="cValue" type="checkbox"> Room light (rim light on monsters in lit rooms, softer highlights, light falls off from the hero)</label>
+            <label class="chk" for="cExpo"><input id="cExpo" type="checkbox"> Metered light (a bright room comes down until its walls keep their tone)</label>
+            <label class="chk" for="cGlint"><input id="cGlint" type="checkbox"> Blade glints</label>
+            <label class="chk" for="cEntrance"><input id="cEntrance" type="checkbox"> Way in above ground (parked: a new game opens on the surface, the path to the ruined vault)</label>
+            <label class="chk" for="cMem3"><input id="cMem3" type="checkbox"> Sokoban: memory built</label>
+            <label class="chk" for="cCineL"><input id="cCineL" type="checkbox"> Cinematic light (key light, grade, rim, bloom)</label>
+            <label class="chk" for="cFix"><input id="cFix" type="checkbox"> Lit rooms lit by torches and strip lights (else sourceless)</label>
+            <label class="chk" for="cReach"><input id="cReach" type="checkbox"> Long light reach (test: twice as far)</label>
+            <label class="chk" for="cPost"><input id="cPost" type="checkbox"> Limited colour steps</label>
+            <label class="chk" for="cAO"><input id="cAO" type="checkbox"> Ambient occlusion</label>
+            <label class="chk" for="cGlass"><input id="cGlass" type="checkbox"> Glass &amp; clear water</label>
+            <label class="chk" for="cRelief"><input id="cRelief" type="checkbox"> Surface relief</label>
+            <label class="chk" for="cFog"><input id="cFog" type="checkbox"> Low fog</label>
+            <label class="chk" for="cFogDark"><input id="cFogDark" type="checkbox"> Black fog</label>
+            <label class="chk" for="cText"><input id="cText" type="checkbox"> Text map (debug, F2)</label>
+          </div>
+        </details>
       </div>
     </details>
     <details id="help" name="corner">
@@ -451,7 +514,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
           <dt>Ctrl+P</dt><dd>earlier messages</dd>
           <dt>?</dt><dd>NetHack's help; its keys do everything else</dd>
           <dt>F2</dt><dd>text map</dd>
-          <dt hidden>F8</dt><dd hidden>sound style</dd>
+          <dt>F8</dt><dd>sound on/off (fn+F8 on a Mac)</dd>
           <dt>F9</dt><dd>photo mode</dd>
         </dl>
         <p><a class="leave" href="text.html">Switch to plain text mode</a></p>
@@ -474,7 +537,19 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
   // taking it away slides the name prompt up, and a press on a saved name would lose its click as it moves
   for (const ev of ["keydown", "pointerup"]) addEventListener(ev, () => document.body.classList.add("untitled"), { once: true, capture: true });
   // Look and ? give the keyboard straight back, or the next key you play draws a focus ring on them
-  for (const el of document.querySelectorAll("#look > summary, #help > summary")) el.addEventListener("click", () => el.blur());
+  for (const el of document.querySelectorAll("#look > summary, #help > summary, #look .tune > summary")) el.addEventListener("click", () => el.blur());
+  // Look's two big choices are rows of buttons over the selects the game listens to (world3d, main.js):
+  // a press sets the select and tells it; the select says "sync" when something else (F8) changed it
+  for (const seg of document.querySelectorAll("#look .seg")) {
+    const sel = document.getElementById(seg.dataset.for), note = seg.parentElement.querySelector(".note");
+    const sync = () => {
+      for (const b of seg.children) b.setAttribute("aria-pressed", String(b.dataset.v === sel.value));
+      if (note) note.textContent = seg.querySelector(`[data-v="${sel.value}"]`)?.dataset.note || "";
+    };
+    for (const b of seg.children) b.addEventListener("click", () => { b.blur(); if (sel.value === b.dataset.v) return; sel.value = b.dataset.v; sel.dispatchEvent(new Event("change")); sync(); });
+    sel.addEventListener("change", sync); sel.addEventListener("sync", sync);
+    document.querySelector("#look").addEventListener("toggle", sync);
+  }
 </script>
 </body>
 </html>

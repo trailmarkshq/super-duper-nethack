@@ -27,7 +27,7 @@ try {
 // statushilites:3 and the hilite_status rules colour the status by NetHack's own rules (see "Configuring Status
 // Hilites" in the Guidebook), only where something is wrong: hit points low, hunger, a heavy load, a trouble.
 // hitpointbar draws NetHack's hit point bar (under the status here). All of it can be changed in O.
-const OPTIONS = ["time", "showexp", "hilite_pet", "color", "number_pad:1", "runmode:walk", "menu_objsyms:entries", "statushilites:3", "hitpointbar", "toptenwin"].join(",");
+const OPTIONS = ["time", "showexp", "hilite_pet", "color", "number_pad:1", "runmode:walk", "menu_objsyms:entries", "statushilites:3", "hitpointbar", "toptenwin", "soundlib:webport"].join(",");   // soundlib: NetHack's sounds reach the page (patch 0043, sound.js)
 const HILITES = [
   "hitpoints/criticalhp/red&inverse/<34%/red",
   "hunger/hungry/yellow/weak/red/fainting/red&inverse",
@@ -67,25 +67,50 @@ if (mode3d) {
 }
 const port = new WinPort(view);
 port.stepMs = () => 1000 / (world?.look?.run || 10);   // a run or travel at "Run speed" steps a second
+port.settleMark = () => world?.frameN || 0;   // the next command waits for the turn's blows (world3d settle)
+port.settle = (mark) => world?.settle?.(mark);
 world?.attach(port);
-// sound (sound.js): starts on the first key or click; F8 cycles the style frames (and off)
+// sound (sound.js): starts on the first key or click; F8 turns it on and off (air and tap; the older style frames stay in the code)
 let sound = null;
 if (world) {
-  const { Sound, STYLES } = await import("./sound.js");
+  const { Sound, STYLES, OFFERED } = await import("./sound.js");
   sound = world.sfx = new Sound();
   for (const ev of ["keydown", "pointerdown"]) addEventListener(ev, () => sound.unlock(), { capture: true });
   const sel = document.querySelector("#cSnd"), vol = document.querySelector("#cVol"), ov = document.querySelector("#oVol");
   const showVol = () => { if (ov) ov.textContent = Math.round(sound.vol * 100) + "%"; };
-  if (sel) { sel.value = sound.mode; sel.addEventListener("change", () => { sound.unlock(); sound.setMode(sel.value); }); }
+  if (sel) { sel.value = OFFERED.includes(sound.mode) ? sound.mode : "off"; sel.addEventListener("change", () => { sound.unlock(); sound.setMode(sel.value); }); }
   if (vol) { vol.value = sound.vol; showVol(); vol.addEventListener("input", () => { sound.setVol(+vol.value); showVol(); }); }
+  // a test, localhost only: which recording is the air (the generated one, or the CC0 candidates from cc0.html)
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && vol) (async () => {
+    let cands = []; try { const r = await fetch("./cc0-candidates.json", { cache: "no-store" }); if (r.ok) cands = (await r.json()).find((s) => s.k === "room")?.c || []; } catch (e) { /* none */ }
+    const lab = document.createElement("label"), as = document.createElement("select"), out = document.createElement("output");
+    lab.htmlFor = as.id = "cAir"; lab.textContent = "Air (test)";
+    as.add(new Option("Generated: room-1 (15 s loop)", ""));
+    for (const c of cands) as.add(new Option(`${c.title.replace(/\.wav$/, "")} · ${c.user} · ${Math.round(c.dur)} s`, c.mp3));
+    as.value = sound.airUrl || "";
+    as.addEventListener("change", async () => { sound.unlock(); out.textContent = "loading"; out.textContent = (await sound.setAir(as.value || null)) ? "" : "failed"; });
+    const after = vol.nextElementSibling || vol; after.after(lab, as, out);
+  })();
   const NAMES = { ...Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, "Sound: " + v])), off: "Sound off" };
   let toastTO = 0;
   sound.cycle = () => {
-    const order = [...Object.keys(STYLES), "off"], m = order[(order.indexOf(sound.mode) + 1) % order.length];
-    sound.unlock(); sound.setMode(m); if (sel) sel.value = m;
+    const order = [...OFFERED, "off"], m = order[(order.indexOf(sound.mode) + 1) % order.length];
+    sound.unlock(); sound.setMode(m); if (sel) { sel.value = m; sel.dispatchEvent(new Event("sync")); }
     let el = document.getElementById("sndToast");
     if (!el) { el = document.createElement("div"); el.id = "sndToast"; el.style.cssText = "position:fixed;top:14px;right:16px;z-index:50;font:13px/1.3 ui-monospace,monospace;color:#cfd3da;background:rgba(10,11,14,.82);padding:6px 10px;border:1px solid #2a2d34;pointer-events:none;transition:opacity .4s"; document.body.appendChild(el); }
     el.textContent = NAMES[m]; el.style.opacity = 1; clearTimeout(toastTO); toastTO = setTimeout(() => { el.style.opacity = 0; }, 1400);
+  };
+}
+/* NetHack's own sounds (patch 0043, the "webport" soundlib): each one as it happens, in order with the messages.
+   kind 0 a sound effect (its name from NetHack's list, seffects.h: "door_open"), 1 the hero playing notes on an
+   instrument, 2 an achievement. Kept in port.soundLog (the last 200, for the console) and handed to the sound. */
+{
+  const G = globalThis.nethackGlobal ||= {};
+  const KIND = ["effect", "notes", "achievement"];
+  G.onSound = (kind, id, vol, text) => {
+    const ev = { kind: KIND[kind] || kind, id, vol, name: kind === 0 ? G.constants?.SE?.[id] || "se_" + id : kind === 1 ? "notes" : "achievement", text, msg: port.messages?.length || 0, t: performance.now() };
+    const L = port.soundLog ||= []; L.push(ev); if (L.length > 200) L.shift();
+    try { sound?.nhSound(ev); } catch (e) { console.warn("sound", e); }
   };
 }
 const loading = document.querySelector(".loading");
@@ -126,6 +151,7 @@ function keyCode(e) {
 /* Two arrows pressed together make a diagonal (Up+Left = north-west). A first press waits
    a moment (CHORD ms) for its partner; held keys repeat at once, diagonal if both are down. */
 const CHORD = 55;
+const TYPEAHEAD = 6;   // keys that may wait for the game (a command and its direction, a count: a few)
 const held = new Set();
 let pendingArrow = null;   // { key, shift, timer }
 function sendMove(dx, dy, shift) {
@@ -160,11 +186,16 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "F8" && sound) { e.preventDefault(); sound.cycle(); return; }
   // the postcard takes its own keys: s saves it, Esc (or anything else) puts it away
   if (view.postcard?.open && !e.metaKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); if (e.key === "s") view.postcard.save(); else view.postcard.hide(); return; }
+  // the way in (surface.js): a key while they walk brings the story up now; one while they go down skips to the level
+  if (world?.entry?.on && !e.metaKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { if (world.entryWalking()) { e.preventDefault(); world.entryHurry(); return; } if (world.entryBusy()) { e.preventDefault(); world.entrySkip(); return; } }
   if (world?.fin && !e.metaKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); world.skipScene(); return; }   // any key skips the death scene
-  if (port.ended) return;
+  if (port.ended) { if (!e.metaKey && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { e.preventDefault(); backToTitle(); } return; }
   // the look controls keep their own keys (arrows on a slider)
   if (e.target.closest?.("input, select, textarea")) return;
   if (e.metaKey) return;
+  /* type-ahead stays short (2026-12-11): a key held down doesn't pile up repeats while the game is still answering the
+     last (they come again once it has), and past a few keys waiting, more are dropped */
+  if (!/^(Shift|Control|Alt)$/.test(e.key) && (e.repeat ? port.keys.length > 0 : port.keys.length >= TYPEAHEAD)) { e.preventDefault(); return; }
   if (e.key in DIGIT) {
     e.preventDefault();
     // in a menu the up/down keys page it; in a line of text they do nothing; otherwise they move
@@ -212,6 +243,16 @@ function copyKept(M) {
   for (const f of [...kept.keys()]) if (!here.includes(f)) { kept.delete(f); try { FS.unlink(KEEP + "/" + f); } catch { /* it was never copied */ } }
 }
 let syncing = false, again = false;
+/* The game is over (saved, quit or died): any key goes back to the title and "Who are you?", the way a NetHack
+   server goes back to its menu. The app stays open; leaving it is closing the window. Not before the files
+   are written out, and not on a key still going from the last --More-- (the score list would flash past). */
+let endedAt = 0, endedM = null, leaving = false;
+function backToTitle() {
+  if (leaving || !endedM || Date.now() - endedAt < 1200) return;
+  leaving = true;
+  const go = () => (syncing || again ? setTimeout(go, 50) : location.reload());
+  go();
+}
 /* Writing back is a mirror: IndexedDB is made to match /save, and whatever /save lacks is deleted there. So
    nothing is written back until the saves have been read in, and read in without an error: an empty /save
    from a load that failed or hasn't finished would wipe every saved game. */
@@ -348,7 +389,7 @@ const Module = {
     M.ENV.USER = undefined;
     M.ENV.LOGNAME = undefined;
     if (DISK) try {
-      diskLoad(M); restoreKept(M);
+      diskLoad(M);   // (the bones and scores go back in onRuntimeInitialized: see there)
       port.savesReady = Promise.resolve();
     } catch (e) {
       console.warn("loading saves failed", e);
@@ -374,6 +415,10 @@ const Module = {
     addEventListener("pageshow", (e) => { if (e.persisted && hangup) location.reload(); });
   }],
   onRuntimeInitialized() {
+    /* the desktop build's bones and scores go back now, not in preRun: the engine's own empty record, logfile
+       and xlogfile are made between the two, and made over one already there they stop it from starting
+       (the first death or quit would have been the last game). The browser's come later anyway, from IndexedDB. */
+    if (DISK) try { restoreKept(this); } catch (e) { console.warn("loading bones and scores failed", e); }
     // the wizard check matches the OS account (emscripten's "web_user"), so let anyone be one
     if (WIZ) try { this.FS.writeFile("/sysconf", this.FS.readFile("/sysconf", { encoding: "utf8" }).replace(/^WIZARDS=.*$/m, "WIZARDS=*")); } catch (e) { console.warn("wizard mode:", e); }
     port.attach(this);
@@ -383,11 +428,21 @@ const Module = {
       // quit before there was a hero (at "Shall I pick a character for you?" and the role menus, patch 0036):
       // back to the title and "Who are you?", not a dead page
       if (!hangup && !document.body.classList.contains("playing")) return location.reload();
-      if (!hangup) return persistSaves(this);
+      if (!hangup) { endedAt = Date.now(); endedM = this; return persistSaves(this); }
       writeOutNow(this);
       hangupDone?.(true);
     };
     if (DISK) DISK.onFlush(() => hangUp(this).then(() => { copyKept(this); return diskStore(this); }));
+    /* the desktop build's Exit, at the foot of Look: it closes the window, which saves a game in progress the same
+       way as the close button does (wizard mode's games are never saved, so that one is just Exit) */
+    const exit = document.querySelector("#lookExit");
+    if (exit && DISK?.quit) {
+      const note = document.querySelector("#lookExitNote");   // (the game is what's saved, not the settings: they keep themselves)
+      const label = () => { if (note) note.hidden = !(document.body.classList.contains("playing") && !port.ended && !WIZ); };
+      label(); exit.hidden = false;
+      document.querySelector("#look")?.addEventListener("toggle", label);
+      exit.addEventListener("click", () => { exit.disabled = true; DISK.quit(); });
+    }
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);
     warming.finally(() => { loading.hidden = true; });
     document.body.classList.add("ready");

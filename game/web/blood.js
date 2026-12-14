@@ -96,7 +96,7 @@ export class Stains {
     const cv = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
     this.colC = cv(); this.dryC = cv();
     this.col = this.colC.getContext("2d", { willReadFrequently: true });
-    this.dry = this.dryC.getContext("2d");
+    this.dry = this.dryC.getContext("2d", { willReadFrequently: true });   // (on the CPU like the others: copying a GPU canvas into them was a read-back every flush)
     if (wet) { this.wetC = cv(); this.wet = this.wetC.getContext("2d", { willReadFrequently: true }); }
     this.tw = wet ? w * 2 : w;
     this.data = new Uint8Array(this.tw * h * 4);

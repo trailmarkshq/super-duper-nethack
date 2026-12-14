@@ -727,6 +727,18 @@ function buildWeapon(k, am, kind, w, metal) {
 }
 
 export const heroIdle = (e, t) => pegIdle(e, t);
+/* legs that show (a shirt over shorts or trousers): a two-bone reach from the hip to wherever the foot is now,
+   the knee going forward. Again after anything moves a foot (a kick, sitting down: motions.js, acts.js) */
+export function solveLegs(p) {
+  const legs = p.legs2; if (!legs || !p.feet) return;
+  legs.forEach((th, q) => {
+    const f = p.feet[q], kn = th.userData.knee, l1 = .14, l2 = .15;
+    const dy = .04 + f.position.y - th.position.y, dz = f.position.z + .06 - th.position.z, L = Math.min(l1 + l2 - .003, Math.hypot(dy, dz));
+    const cl = (v) => Math.max(-1, Math.min(1, v)), a = Math.atan2(dz, -dy);
+    const al = Math.acos(cl((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L))), be = Math.acos(cl((l1 * l1 + l2 * l2 - L * L) / (2 * l1 * l2)));
+    th.rotation.x = -(a + al); kn.rotation.x = PI - be;
+  });
+}
 
 /* the wanderer's motion: it rocks from foot to foot when it walks, the hood's point lags behind and
    flops, the head looks about a little when you stand still, and the eyes blink */
@@ -748,13 +760,7 @@ function pegIdle(e, t) {
   if (p.torso) { p.torso.scale.set(1 - .01 * Math.sin(t * 2.1), 1 + .018 * Math.sin(t * 2.1), 1); if (legs) p.torso.rotation.y = -sw * .11; }
   const st = legs ? .078 : .06, up = legs ? .045 : .03;
   if (p.feet) p.feet.forEach((f, q) => { const s = q ? -sw : sw, c = mv ? Math.cos(W) * (q ? -1 : 1) : 0; f.position.z = .02 + s * st; f.position.y = (legs ? Math.max(0, c) : Math.max(0, s)) * up - bob; });
-  if (legs) legs.forEach((th, q) => {   // two-bone reach from the hip to the ankle; the knee goes forward
-    const f = p.feet[q], kn = th.userData.knee, l1 = .14, l2 = .15;
-    const dy = .04 + f.position.y - th.position.y, dz = f.position.z + .06 - th.position.z, L = Math.min(l1 + l2 - .003, Math.hypot(dy, dz));
-    const cl = (v) => Math.max(-1, Math.min(1, v)), a = Math.atan2(dz, -dy);
-    const al = Math.acos(cl((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L))), be = Math.acos(cl((l1 * l1 + l2 * l2 - L * L) / (2 * l1 * l2)));
-    th.rotation.x = -(a + al); kn.rotation.x = PI - be;
-  });
+  solveLegs(p);
   if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = p.hangs[q] ? (q ? -.4 : .4) * sw : .05 * Math.sin(t * 1.3 + q); });
   if (p.fores) p.fores.forEach((f, q) => { if (p.hangs[q]) f.rotation.x = -.12 * m - Math.max(0, (q ? 1 : -1) * Math.cos(W)) * .35 * m; });   // a free forearm folds a little as it swings forward
   if (p.cape) p.cape.rotation.x = .04 + .14 * m + .025 * Math.sin(t * 1.6);

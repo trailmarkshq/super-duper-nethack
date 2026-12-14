@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The air</title>
+<style>
+:root{--void:#060608;--bone:#d8d2c3;--dim:#8d877b;--faint:#58544c;--line:#24232a;--warm:#ffd08a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--void);color:var(--bone);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:28px 16px 80px}
+main{max-width:860px;margin:0 auto}
+h1{font-size:15px;font-weight:600;letter-spacing:.04em;margin:0 0 4px}
+p{color:var(--dim);margin:0 0 14px;max-width:72ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:8px;position:sticky;top:0;background:var(--void);z-index:2}
+.grp{display:flex;gap:6px;align-items:center;color:var(--dim)}
+button{font:inherit;color:var(--bone);background:transparent;border:1px solid var(--faint);padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--bone)}
+button.on{border-color:var(--warm);color:var(--warm)}
+button:disabled{opacity:.35;cursor:default}
+input[type=range]{accent-color:var(--warm)}
+.row{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.row .n{color:var(--faint);width:2ch;text-align:right}
+.row .nm{flex:1;min-width:0}
+.row .nm b{font-weight:600}
+.row .nm small{display:block;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .st{color:var(--dim);min-width:9ch;text-align:right}
+.row.playing .nm b{color:var(--warm)}
+.row .ingame{color:var(--warm);font-size:12px}
+.row a{color:var(--faint);text-decoration:none}
+.row a:hover{color:var(--dim)}
+.row.err .nm b{color:var(--faint);text-decoration:line-through}
+#hint{color:var(--dim);margin:10px 0 0}
+kbd{border:1px solid var(--faint);padding:0 4px;font:inherit;font-size:12px}
+</style>
+</head>
+<body>
+<main>
+  <h1>The air: candidates</h1>
+  <p><b>Dlvl 1–2</b> are the hall, not the dungeon: no dungeon air, a bright echo on your steps, and the room's own
+    harmony, which your steps set ringing (turn on <b>walking</b> to hear it). The dungeon's air comes in on 3, light
+    through 4, and darkens from 5.</p>
+  <p><b>Gehennom</b> (the floor switch) plays Grubzyy's loop whatever row is chosen: it's Gehennom's own air. <b>Woven</b>
+    / <b>plain loop</b>: the air is no longer a loop in the game. It plays stretches of 7–13 s from anywhere in the
+    recording, crossfaded, so nothing comes back on a beat; plain loop is how it was.</p>
+  <p>Each one plays the way the game plays it (Air and tap): the same level, the lighter top floors and the gloom
+    deeper down, level-matched, with the tap and the attack under it if you want them. Switching crossfades. The
+    generated air is what the game uses now; the six recordings are the CC0 ones from November, streamed from
+    Freesound (the long ones take up to a minute to arrive). "Use in game" makes it the game's air on this machine.</p>
+
+  <div class="bar">
+    <button id="start">Start</button>
+    <span class="grp">Floor <button data-d="1" class="on">Dlvl 1</button><button data-d="2">2</button><button data-d="3">3–4</button><button data-d="5">5</button><button data-d="6">6</button><button data-d="8">8 and down</button><button data-d="g">Gehennom</button></span>
+    <span class="grp">Ours <button id="weave" class="on">woven</button></span>
+    <span class="grp">Under it <button id="walk">walking</button><button id="fight">a fight</button></span>
+    <span class="grp">Volume <input id="vol" type="range" min="0" max="1" step="0.05" value=".8"></span>
+  </div>
+  <div id="list"></div>
+  <p id="hint">Keys: <kbd>1</kbd>–<kbd>7</kbd> play one, <kbd>space</kbd> stop, <kbd>w</kbd> walking, <kbd>f</kbd> a fight.</p>
+</main>
+<script type="module">
+import { Sound } from "./sound.js";
+
+const S = new Sound(); S.save = () => {}; S.mode = "hush"; S.vol = .8;   // its own settings: never touches the game's (except "Use in game")
+window.__snd = S;   // (for the console)
+const GEN = { title: "Generated: room-1", user: "ElevenLabs via fal.ai, 2026-12-02; its drip cut, looped", dur: 15.3, mp3: "" };
+let cands = [GEN];
+try { const r = await fetch("./cc0-candidates.json", { cache: "no-store" }); if (r.ok) cands = cands.concat((await r.json()).find((s) => s.k === "room")?.c || []); } catch (e) { /* only ours */ }
+
+const list = document.getElementById("list"), rows = [];
+let cur = -1, depth = 1, started = false;
+const inGame = () => S.airUrl || "";
+cands.forEach((c, i) => {
+  const el = document.createElement("div"); el.className = "row";
+  el.innerHTML = `<span class="n">${i + 1}</span><button class="play" disabled>play</button>
+    <span class="nm"><b>${c.title.replace(/\.wav$/, "").replace(/</g, "&lt;")}</b><small>${c.user} · ${Math.round(c.dur)} s${c.id ? ` · <a href="https://freesound.org/s/${c.id}/" target="_blank">freesound</a>` : ""}</small></span>
+    <span class="ingame"></span><span class="st">–</span><button class="use">Use in game</button>`;
+  list.appendChild(el);
+  const R = { c, el, st: el.querySelector(".st"), play: el.querySelector(".play"), use: el.querySelector(".use"), ig: el.querySelector(".ingame") };
+  R.play.onclick = () => choose(i);
+  R.use.onclick = () => { try { if (c.mp3) localStorage.setItem("sdnethack-air-test", c.mp3); else localStorage.removeItem("sdnethack-air-test"); } catch (e) { /* no storage */ } mark(); };
+  rows.push(R);
+});
+function mark() { const u = inGame(); rows.forEach((R) => { R.ig.textContent = (R.c.mp3 || "") === u ? "in game" : ""; }); }
+mark();
+
+const place = () => S.place(depth === "g" ? { dnum: 1, dlevel: 3, depth: 30, dname: "Gehennom" } : { dnum: 0, dlevel: depth, depth, dname: "The Dungeons of Doom" }, .8);
+async function choose(i) {
+  if (!started) return;
+  const R = rows[i]; if (!R || R.play.disabled) return;
+  cur = i; rows.forEach((q, j) => q.el.classList.toggle("playing", j === i));
+  if (await S.setAir(R.c.mp3 || null, false)) place();
+}
+function stop() { cur = -1; rows.forEach((q) => q.el.classList.remove("playing")); S.bed?.out.gain.setTargetAtTime(0, S.ctx.currentTime, .4); }
+
+document.getElementById("start").onclick = async (ev) => {
+  if (started) return; started = true; ev.target.disabled = true; ev.target.textContent = "Running";
+  S.unlock(); S.seed = 1234567; S.view(.16, 0); S.space(.4);
+  { const g = S.bed.out.gain; g.cancelScheduledValues(0); g.setValueAtTime(0, S.ctx.currentTime); }   // silent until one is chosen
+  // load them all at once; each row says when it's ready
+  rows.forEach((R, i) => {
+    R.st.textContent = "loading";
+    const t0 = performance.now();
+    S.loadAir(R.c.mp3 || null).then((A) => {
+      if (!A) { R.el.classList.add("err"); R.st.textContent = "failed"; return; }
+      R.st.textContent = `ready ${((performance.now() - t0) / 1000).toFixed(0)} s`; R.play.disabled = false;
+      if (i === 0 && cur < 0) choose(0);
+    });
+  });
+  (function tick() { S.frame(0, 1); requestAnimationFrame(tick); })();
+};
+
+document.querySelectorAll("[data-d]").forEach((b) => b.onclick = () => {
+  depth = b.dataset.d === "g" ? "g" : +b.dataset.d; document.querySelectorAll("[data-d]").forEach((q) => q.classList.toggle("on", q === b));
+  if (started && cur >= 0) place();
+});
+const weaveB = document.getElementById("weave");
+weaveB.onclick = () => { S.weave = S.weave === false; weaveB.classList.toggle("on", S.weave !== false); weaveB.textContent = S.weave === false ? "plain loop" : "woven"; if (started) S.ensureAir(); };
+document.getElementById("vol").oninput = (e) => S.setVol(+e.target.value);
+
+// walking: a few squares, a pause, a few more (the tap per square, ~.2 s apart like the hero's steps)
+let walkOn = false, fightOn = false;
+const walkB = document.getElementById("walk"), fightB = document.getElementById("fight");
+walkB.onclick = () => { walkOn = !walkOn; walkB.classList.toggle("on", walkOn); if (walkOn) walk(); };
+fightB.onclick = () => { fightOn = !fightOn; fightB.classList.toggle("on", fightOn); if (fightOn) fight(); };
+async function walk() {
+  while (walkOn) {
+    const n = 2 + Math.floor(Math.random() * 7);
+    for (let k = 0; k < n && walkOn; k++) { if (started) S.tap({ surf: "stone" }); await new Promise((r) => setTimeout(r, 230 + Math.random() * 60)); }
+    if (walkOn && Math.random() < .25 && started) S.tap({ act: true, surf: "stone" });   // now and then something else: a search, a pickup
+    await new Promise((r) => setTimeout(r, 900 + Math.random() * 2600));
+  }
+}
+async function fight() {
+  while (fightOn) {
+    if (started) S.strike({ in: 0, x: Math.random() < .5 ? 1 : 0, z: -1 });
+    await new Promise((r) => setTimeout(r, 650 + Math.random() * 900));
+  }
+}
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (/^[1-9]$/.test(e.key)) choose(+e.key - 1);
+  else if (e.key === " ") { e.preventDefault(); stop(); }
+  else if (e.key === "w") walkB.click();
+  else if (e.key === "f") fightB.click();
+});
+</script>
+</body>
+</html>

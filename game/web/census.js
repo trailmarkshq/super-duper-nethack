@@ -59,6 +59,7 @@ export class Census {
     wrap("arrive", (o) => "arrive:" + (o.first ? "new" : "again"));
     wrap("ignite", () => "lamp:ignite");
     wrap("boulder", () => "boulder");
+    wrap("nhSound", (ev) => "nh:" + ev.name);   // NetHack's own named sounds (patch 0043)
     wrap("missile", (what) => "missile:" + what);
     wrap("view", (k, pull) => { this.zoomK = k; this.pull = pull; return null; });
     wrap("fountain", (f) => { this.fountNear = !!(f && f.see && Math.hypot(f.x, f.z) < 6); return null; });

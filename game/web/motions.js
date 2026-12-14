@@ -1,3 +1,4 @@
+import { solveLegs } from "./gear.js";
 /* How a blow is struck.
 
    Patch 0012 tells the view what kind of attack each melee hit or miss was: the attack type
@@ -12,7 +13,7 @@
      tw       the torso's twist          lean, roll   the whole body's tilt forward and sideways
      fwd, side, up   the body's shift toward the target, across it, and up
      sq       squash at the moment of impact (scale y down, x and z out)
-     foot     a kick: the leading foot forward
+     foot, fy a kick: the leading foot forward, and lifted  bal   both arms out to the sides, for balance
    Nothing here touches game state; it only reads the record's packed style. */
 
 // the record's last int (patch 0012)
@@ -50,7 +51,9 @@ const M = {
   bash:   { imp: .13, dur: .36, W: { ax: -2.0, az: -.3, wr: -.2, tw: .2, lean: -.06 },            S: { ax: -.8, az: .3, wr: .85, tw: -.15, lean: .14, fwd: .26 } },
   // ---- the hero, empty-handed
   punch:  { imp: .09, dur: .3,  W: { ax: -.55, az: -.1, tw: .35, lean: -.04, fwd: -.04 },         S: { ax: -1.6, az: .05, tw: -.35, lean: .12, fwd: .3 } },
-  kick:   { imp: .11, dur: .34, W: { lean: -.12, fwd: -.05, up: .02, foot: -.05 },                S: { lean: -.16, fwd: .22, foot: .26, up: .03 } },
+  /* a kick: the weight gathered onto the back foot, crouched, the arms coming out for balance; then the body thrown
+     back as the foot shoots out from under the hem at shin height, a little hop off the standing foot */
+  kick:   { imp: .22, dur: .5, ant: .84, W: { lean: .26, fwd: -.16, sq: .22, foot: -.06, fy: .18, bal: .55, roll: -.05 }, S: { lean: -.58, fwd: .36, up: .1, sq: -.18, foot: .64, bal: 1.15, roll: .08 }, ov: .05 },   // (a long, low gather and a whip-crack strike: ant)
   // ---- monsters: the whole body
   bite:   { imp: .11, dur: .33,  W: { lean: -.14, fwd: -.07 },                                      S: { lean: .28, fwd: .36, up: -.02 } },
   claw:   { imp: .12, dur: .34, W: { roll: -.22, side: -.06, lean: -.05 },                         S: { roll: .26, side: .08, lean: .12, fwd: .3 } },
@@ -90,6 +93,7 @@ export const MOTIONS = M;
 /* which motion: the hero's from the weapon's skill (or fists, or feet); a monster's from its attack type */
 export function heroMotion(style, rnd = Math.random) {
   const s = unpack(style);
+  if (s.at === AT.KICK) return "kick";   // a kick (patch 0044): your own foot, whatever you are
   if (s.at && s.at !== AT.WEAP) return monMotion(style);   // polymorphed: you bite as the thing you are
   if (s.skill) return s.two && SKILL_FAMILY[s.skill] === "slash" ? "great" : SKILL_FAMILY[s.skill] || "bash";
   if (s.thing) return "bash";
@@ -153,15 +157,15 @@ export const motionForKind = (kind, martial, rnd = Math.random) => !kind ? (mart
 const ease = (k) => 1 - (1 - k) * (1 - k), easeIn = (k) => k * k, sm = (k) => k * k * (3 - 2 * k);
 const HOLD = .045, IMP_K = 1.3, DUR_K = 1.25, ANT = .72, FT = .09;
 const ZERO = {};
-const CH = ["ax", "az", "wr", "tw", "lean", "roll", "fwd", "side", "up", "sq", "foot"];
-const ROT = new Set(["ax", "az", "wr", "tw", "lean", "roll"]);
+const CH = ["ax", "az", "wr", "tw", "lean", "roll", "fwd", "side", "up", "sq", "foot", "fy", "bal"];
+const ROT = new Set(["ax", "az", "wr", "tw", "lean", "roll", "bal"]);
 const NO = {};
 /* when each beat falls, in seconds from the start */
 export function timing(m, o) {
   o = o || NO;
   const D = M[m] || M.lunge;
   if (D.raw) return { ant: D.imp * .62, fz: 0, strike: D.imp * .38, imp: D.imp, ft: 0, dur: D.dur };
-  const i0 = D.imp * IMP_K, ant = i0 * ANT * (o.chain ? .5 : 1), strike = i0 * (1 - ANT) * (o.fast ? .6 : 1), fz = o.fz || 0;
+  const A0 = D.ant ?? ANT, i0 = D.imp * IMP_K, ant = i0 * A0 * (o.chain ? .5 : 1), strike = i0 * (1 - A0) * (o.fast ? .6 : 1), fz = o.fz || 0;
   const imp = ant + fz + strike, dur = Math.max(imp + HOLD + FT + .16, imp + (D.dur * DUR_K - i0));
   return { ant, fz, strike, imp, ft: FT, dur };
 }
@@ -315,12 +319,14 @@ export function poseHero(e, p, side) {
   e.inner.rotation.y = p.tw * mir;
   const w = side === 0 && P.weapon;
   if (w) { if (w.userData.rx0 === undefined) w.userData.rx0 = w.rotation.x; w.rotation.x = w.userData.rx0 + p.wr; }
-  if (P.feet && p.foot) { const f = P.feet[0]; f.position.z = .02 + p.foot; f.position.y = Math.max(0, p.foot) * .45; }
+  if (p.bal && O) { A.rotation.z += -p.bal * (side ? -1 : 1); O.rotation.z = p.bal * (side ? -1 : 1); O.rotation.x = -.2 * p.bal; }   // (arms[0] is on the -x side: out is -z)
+  if (P.feet && (p.foot || p.fy)) { const f = P.feet[0]; f.position.z = .02 + p.foot; f.position.y = Math.max(0, p.foot) * .42 + (p.fy || 0); solveLegs(P); }
 }
 /* after a motion, give the channels pegIdle doesn't set back their rest */
 export function unposeHero(e) {
   const P = e.parts; if (!P.arms) return;
   for (const a of P.arms) a.rotation.z = 0;
+  if (P.fores) P.fores.forEach((f, q) => { if (!P.hangs?.[q]) f.rotation.x = 0; });
   e.inner.rotation.y = 0;
   if (P.weapon && P.weapon.userData.rx0 !== undefined) P.weapon.rotation.x = P.weapon.userData.rx0;
 }

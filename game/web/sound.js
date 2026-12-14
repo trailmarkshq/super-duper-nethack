@@ -11,7 +11,14 @@
 
    Shared rules: silence is the material, and the most frequent sound (the feet) is the quietest, at or under the
    room. It's mixed for headphones. Everything is synthesised (noise, filters, oscillators); no recordings yet.
-   Times passed in are seconds from now (`in`); positions are squares relative to the hero (x east, z south). */
+   Times passed in are seconds from now (`in`); positions are squares relative to the hero (x east, z south).
+
+   Air and tap (2026-12-10, the default): only two things sound. The level's air, which has its own voice on every
+   level (seeded, so it means nothing and gives nothing away) and follows the branch and the depth; and the tap,
+   one small physical sound the hero makes for everything they do: a tap per square walked, one per other command
+   that takes time. The tap is coloured only by what the player already knows: the floor under them, the room as
+   far as it's been seen (corridor dry, a hall with a tail), the camera's distance, and Burdened / Levitation from
+   the status line. Next, one at a time: the sounds NetHack itself names (soundlib, "You hear"). */
 
 const TREAD = .17, CLIMB = .18;   // world3d's TREAD_T / CLIMB_T
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -60,13 +67,58 @@ const SMP = {
   heardDig: { pk: -22, busG: .94, gen: ["heard-dig"] },
   heardDoor: { pk: -22, busG: .94, gen: ["heard-door"] },
   heardReg: { pk: -22, busG: .94, gen: ["heard-register"] },
+  // air and tap: the hero's attack, one sound for every blow they swing (the user's pick of the generated blows)
+  strike:   { pk: -22, busG: 1, file: "hit-flesh-4.mp3" },
 };
 const SILENT = [];   // a slot picked as "Silence": nothing plays, and nothing stands in for it
-export const STYLES = { film: "Cinematic", dry: "Close and dry", lofi: "Lo-fi", sparse: "Sparse" };
+export const STYLES = { hush: "Air and tap", film: "Cinematic", dry: "Close and dry", lofi: "Lo-fi", sparse: "Sparse" };
+export const OFFERED = ["hush"];   // what Look → Sound and F8 offer (the older style frames stay in the code)
+/* air and tap's levels, measured in the game (2026-12-10, master at .8, the usual view): the recorded air -4.5 dB
+   = about -39 dBFS RMS on a gloomy level, as the room was when the user liked it ("so gloomy"); the tap peaks
+   about -27 on a step. No synthesised draught (airK 0): raised to be heard, it came off as white noise, hard on
+   the ears (user, 2026-12-10). Console knobs: sdnethack.sound.tapG (the tap), Look → Volume (everything). */
+/* the hall (Dlvl 1-2): a soft echo of what the hero does, nothing else. v1, a chord the air kept sounding, was "a
+   permanent drone"; v2, the chord rung by every step, "too loud and too much"; v3, wind chimes ("skip the chimes")
+   and one repeat of the step ("just sounds like the sound repeated") (user, 2026-12-10). Now the echo is many
+   reflections (echoNet), the first about 12 dB under the step. */
+const HUSH = { recDb: -4.5, airK: 0, echoG: .4 };   // echoG: the echo's first reflections peak about -40, 13 dB under the step (measured)
+const GLOOM_HP = 141;   // the highpass on the lightest floors (Dlvl 1–2): the gloom's rumble taken out
+const AIR_GEN = "./sounds/gen/room-1-loop.wav";   // the air: generated room-1, its drip cut, looped (15.3 s)
+const AIR_GEHENNOM = "./sounds/air/gehennom.wav";   // Gehennom's own: Grubzyy's dungeon loop, the far choir (the user's idea, 2026-12-10)
+/* the weave: the air never plays as a loop. Stretches of 7-13 s from anywhere in the recording, each a hair off
+   pitch, crossfaded over 3 s at equal power, so nothing in it comes back on a beat (the user found the 15 s loop
+   repetitive in play). Gehennom's loop is music-like and plays whole. sdnethack.sound.weave = false: plain loop */
+const XF = 3, UP = new Float32Array(64).map((_, i) => Math.sin(i / 63 * Math.PI / 2)), DOWN = UP.slice().reverse();
 
 /* each branch's air: brown = the low room weight, lp its colour, air = the draught's level and pitch, sub = a
    pressure you barely hear, f0 = the note the room hums on (Sparse), drip = how wet it is (drops a minute / 10) */
-function bedFor(where) {
+function bedFor(where, seed = 0) {
+  const B = bedBranch(where), d = where?.depth || 1;
+  /* the level's own voice: the same level always sounds the same, and the differences mean nothing (they come
+     from the level's number, like its fog's draught). rate pitches the recorded air, gust = seconds between
+     shifts of the draught, airK its strength, airFk its colour */
+  const h = (salt) => { let x = Math.imul((seed | 0) ^ Math.imul(salt, 0x9e3779b1), 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; };
+  const main = !/Mines|Sokoban|Gehennom|Quest|Vlad|Astral|Earth|Air|Fire|Water/i.test(where?.dname || ""), top = main && d <= 2;   // the kept top levels: nearer the surface
+  /* gloom, shifted two levels down (user, 2026-12-10, twice: still "too gloomy at level 1 and 2"; "at that point
+     we're basically in a greek basement, so it's more like a spa at level 1 than a dungeon"). Dlvl 1-2 have no
+     dungeon air at all (roomK 0) but the hall: an echo and its harmony (spa). The air comes in on Dlvl 3, light
+     (thinned rumble, quieter) through Dlvl 4, darkening from 5, full from 8. */
+  const gloom = /Gehennom|Vlad/i.test(where?.dname || "") ? 1 : [.1, .1, .1, .1, .1, .45, .72, .9][d] ?? 1, lift = 1 - gloom;
+  /* the hall (Dlvl 1-2 of the Dungeons, a trace on 3): plastered stone that rings. Its harmony is the room's own
+     resonance, an open chord (no melody, no rhythm) that the air keeps faintly sounding and every step sets
+     ringing; each of the two levels has its own. */
+  const spa = main ? [0, 1, .8, .25][d] ?? 0 : 0;
+  const HALL = { 1: [130.81, [1, 1.5, 2, 2.5, 3, 4]], 2: [110, [1, 1.5, 2, 2.25, 3, 3.75]], 3: [98, [1, 1.5, 2, 3, 4, 4.5]] }[d] || [98, [1, 1.5, 2, 3, 4, 4.5]];
+  return Object.assign(B, {
+    airFile: /Gehennom/i.test(where?.dname || "") ? AIR_GEHENNOM : null,
+    roomK: main ? [0, 0, 0, .7][d] ?? 1 : 1, spa, root: HALL[0], chord: HALL[1],
+    gloomDb: -4 * lift, gloomHp: 20 + (GLOOM_HP - 20) / Math.pow(.9, 1.4) * Math.pow(lift, 1.4),
+    rate: (top ? 1.04 : 1 - .1 * clamp((d - 3) / 20, 0, 1)) * (.93 + .1 * h(1)),
+    recLp: top ? 9000 : 2400 + 4200 * clamp(1 - (d - 1) / 18, 0, 1) * (.8 + .4 * h(2)),
+    gust: 2.5 * (.6 + .9 * h(3)), airK: (top ? 1.3 : 1) * (.7 + .6 * h(4)), airFk: .8 + .45 * h(5),
+  });
+}
+function bedBranch(where) {
   const n = where?.dname || "", d = where?.depth || 1, k = clamp((d - 1) / 14, 0, 1);
   if (/Sokoban/i.test(n)) return { brown: .18, lp: 140, air: .004, airF: 700, sub: 0, f0: 0, drip: 0 };          // perfectly still
   if (/Gehennom/i.test(n)) return { brown: .95, lp: 95, air: .03, airF: 260, sub: .5, f0: 36.7, drip: 0 };         // too hot for water
@@ -93,13 +145,14 @@ registerProcessor("sdnethack-crush", C);`;
 
 export class Sound {
   constructor(opts = {}) {
-    this.mode = "off"; this.vol = .8;   // parked again 2026-11-23 and 2026-12-02 (new storage key, so a saved "on" doesn't carry over): off unless F8
-    try { const s = JSON.parse(localStorage.getItem("sdnethack-sound-v4") || "null"); if (s) { if (s.mode in STYLES || s.mode === "off") this.mode = s.mode; if (s.vol != null) this.vol = s.vol; } } catch (e) { /* no storage */ }
-    this.where = null; this.open = .4; this.lampK = 0; this.nextDrift = 0;
+    this.mode = "hush"; this.vol = .8;   // air and tap, on by default (2026-12-10; new storage key, so the parked "off" doesn't carry over)
+    try { const s = JSON.parse(localStorage.getItem("sdnethack-sound-v5") || "null"); if (s) { if (s.mode in STYLES || s.mode === "off") this.mode = s.mode; if (s.vol != null) this.vol = s.vol; } } catch (e) { /* no storage */ }
+    this.where = null; this.open = .4; this.lampK = 0; this.nextDrift = 0; this.seed = 0; this.windX = 0; this.tapG = 1;
     if (opts.ctx) this.build(opts.ctx);
   }
-  save() { try { localStorage.setItem("sdnethack-sound-v4", JSON.stringify({ mode: this.mode, vol: this.vol })); } catch (e) { /* no storage */ } }
+  save() { try { localStorage.setItem("sdnethack-sound-v5", JSON.stringify({ mode: this.mode, vol: this.vol })); } catch (e) { /* no storage */ } }
   get on() { return !!this.ctx && this.mode !== "off"; }
+  get full() { return this.on && this.mode !== "hush"; }   // the style frames' whole set: events, lamp, water, feet
   get S() { return this.mode === "off" ? "film" : this.mode; }   // the style in force
 
   /* the browser lets audio start only from a key or a click */
@@ -165,27 +218,70 @@ export class Sound {
     this.wet = c.createGain();
     this.rvS = c.createConvolver(); this.rvS.buffer = this.impulse(.7, 6000, .9);
     this.rvL = c.createConvolver(); this.rvL.buffer = this.impulse(2.8, 3800, .55);
-    this.gS = c.createGain(); this.gL = c.createGain();
-    this.wet.connect(this.gS).connect(this.rvS); this.wet.connect(this.gL).connect(this.rvL);
-    this.rvRet = c.createGain(); this.rvS.connect(this.rvRet); this.rvL.connect(this.rvRet); this.rvRet.connect(this.mix);
+    this.rvH = c.createConvolver(); this.rvH.buffer = this.impulse(2.3, 8000, 1);   // air and tap's hall (Dlvl 1-2): plaster and stone, bright, long
+    this.gS = c.createGain(); this.gL = c.createGain(); this.gH = c.createGain(); this.gH.gain.value = 0;
+    this.wet.connect(this.gS).connect(this.rvS); this.wet.connect(this.gL).connect(this.rvL); this.wet.connect(this.gH).connect(this.rvH);
+    this.rvRet = c.createGain(); this.rvS.connect(this.rvRet); this.rvL.connect(this.rvRet); this.rvH.connect(this.rvRet); this.rvRet.connect(this.mix);
     this.listen();
     this.startBed(); this.space(this.open);
     this.loadSmp();
   }
+  /* fetch and decode one recording, measured (peak, loudness) and its leading silence skipped; null if it fails */
+  async decode(u, air = false) {
+    try {
+      const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) return null;
+      const b = await this.ctx.decodeAudioData(await r.arrayBuffer());
+      const chs = [...Array(b.numberOfChannels)].map((_, i) => b.getChannelData(i));
+      let pk = 0, e = 0; for (const d of chs) for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > pk) pk = v; e += v * v; }
+      let st = 0; find: for (let i = 0; i < b.length; i++) for (const d of chs) if (Math.abs(d[i]) > pk * .03) { st = i; break find; }
+      const A = { b, pk: pk || 1, rms: Math.sqrt(e / (b.length * chs.length)) || 1e-4, off: Math.max(0, st / b.sampleRate - .005) };
+      if (air) {   // the air: its loudness also through the lightest gloom's highpass, so every recording keeps its level on every floor
+        const thru = async (f) => {   // its loudness above f Hz (what's under 20 is felt at most, and the air's filter takes it out)
+          const O = new OfflineAudioContext(1, b.length, b.sampleRate), src = O.createBufferSource(), hp = O.createBiquadFilter();
+          src.buffer = b; hp.type = "highpass"; hp.Q.value = .5; hp.frequency.value = f; src.connect(hp).connect(O.destination); src.start();
+          const d = (await O.startRendering()).getChannelData(0); let eh = 0; for (let i = 0; i < d.length; i++) eh += d[i] * d[i];
+          return Math.sqrt(eh / d.length) || A.rms;
+        };
+        A.rms = await thru(20); A.rmsHp = await thru(GLOOM_HP);
+      }
+      return A;
+    } catch (e) { return null; }   // offline or blocked: the synthesised sound stays
+  }
+  /* the gloom's gain in dB for this place, plus what the highpass takes out of this recording put back */
+  gloomGain(P, A) {
+    const k = clamp((P.gloomHp - 20) / (GLOOM_HP - 20), 0, 1), comp = A?.rmsHp ? clamp(20 * Math.log10(A.rms / A.rmsHp), 0, 24) : 0;
+    return Math.pow(10, (P.gloomDb + comp * k) / 20);
+  }
+  /* air and tap, a test on localhost (Look → Air): play another recording as the level's air, through the same
+     gloom, voice and level. url null = the generated air (room-1-loop). Kept in localStorage across reloads. */
+  get airUrl() { try { return localStorage.getItem("sdnethack-air-test") || null; } catch (e) { return null; } }
+  async setAir(url, keep = true) {
+    if (keep) try { if (url) localStorage.setItem("sdnethack-air-test", url); else localStorage.removeItem("sdnethack-air-test"); } catch (e) { /* no storage */ }
+    else this.airOverride = url;   // air.html: only this page
+    if (!this.ctx) return false;
+    const A = await this.loadAir(url || AIR_GEN); if (!A) return false;
+    await this.ensureAir(); return true;
+  }
+  /* the recording the air plays on ordinary levels: the test's choice, or ours */
+  airBase() { return this.airOverride !== undefined ? this.airOverride || AIR_GEN : this.airUrl || AIR_GEN; }
+  /* air and tap: the air this place should have (Gehennom its own, elsewhere airBase), crossfaded in if it isn't */
+  async ensureAir() {
+    const B = this.bed; if (!B || this.S !== "hush") return;
+    const want = B.P?.airFile || this.airBase(), weave = this.weave !== false && want !== AIR_GEHENNOM;
+    if (B.airWant === want && B.airWeave === weave) return;
+    B.airWant = want; B.airWeave = weave;
+    const A = await this.loadAir(want);
+    if (this.bed !== B || B.airWant !== want || !A) return;
+    if (B.rec) { B.rec.stop(1.5); B.rec = null; }
+    this.smp.room = [A]; this.roomSmp(A, want, weave);
+  }
+  /* one air, decoded and measured once (air.html loads them all up front) */
+  loadAir(url) { const k = url || AIR_GEN, C = this.airCache ||= new Map(); if (!C.has(k)) C.set(k, this.decode(k, true).then((A) => A || (C.delete(k), null))); return C.get(k); }
   /* fetch and decode the recordings; each one measured (peak, loudness) and its leading silence skipped */
   async loadSmp() {
     this.smp = {}; this.rr = {};
     if (typeof fetch !== "function" || this.ctx.startRendering) return;   // offline renders (the test page's measurer) stay synthesised
-    const decode = async (u) => {
-      try {
-        const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) return null;
-        const b = await this.ctx.decodeAudioData(await r.arrayBuffer());
-        const chs = [...Array(b.numberOfChannels)].map((_, i) => b.getChannelData(i));
-        let pk = 0, e = 0; for (const d of chs) for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > pk) pk = v; e += v * v; }
-        let st = 0; find: for (let i = 0; i < b.length; i++) for (const d of chs) if (Math.abs(d[i]) > pk * .03) { st = i; break find; }
-        return { b, pk: pk || 1, rms: Math.sqrt(e / (b.length * chs.length)) || 1e-4, off: Math.max(0, st / b.sampleRate - .005) };
-      } catch (e) { return null; }   // offline or blocked: the synthesised sound stays
-    };
+    const decode = (u) => this.decode(u, u === AIR_GEN || u === this.airUrl);
     // the generated sounds and the picks made on sfx.html
     let man = null, picks = {};
     try { const r = await fetch(new URL("./sounds/gen/manifest.json", import.meta.url), { cache: "no-store" }); if (r.ok) man = await r.json(); } catch (e) { /* none */ }
@@ -199,36 +295,63 @@ export class Sound {
       const s = man.find((q) => q.k === slots[0]); return s?.c.length ? { files: s.c, db: 0 } : null;
     };
     this.genUsed = {};
-    for (const k of Object.keys(SMP)) (async () => {
-      const g = man && SMP[k].gen ? choose(SMP[k].gen) : null;
+    const hush = this.mode === "hush";
+    for (const k of hush ? ["strike"] : Object.keys(SMP).filter((q) => !SMP[q].file)) (async () => {
+      const g = hush ? { files: [k === "room" ? "room-1-loop.wav" : SMP[k].file], db: 0 } : man && SMP[k].gen ? choose(SMP[k].gen) : null;   // air and tap: the edited room-1 (the user's pick, its drip cut)
       if (g === "silence") { this.smp[k] = SILENT; this.genUsed[k] = "silence"; return; }
-      const urls = g ? g.files.map((f) => `./sounds/gen/${f}`) : SMP[k].u ? [`./sounds/${k}.mp3`] : [];
+      const urls = hush && k === "room" ? [this.airUrl || AIR_GEN] : g ? g.files.map((f) => `./sounds/gen/${f}`) : SMP[k].u ? [`./sounds/${k}.mp3`] : [];
       const set = (await Promise.all(urls.map(decode))).filter(Boolean); if (!set.length) return;
       set.db = g?.db || 0; this.smp[k] = set; this.genUsed[k] = g ? g.files : "recording";
       if (k === "room") this.roomSmp();
     })();
   }
   /* play a recording into node d at time t; g scales it, rate pitches it. False if it isn't loaded (use the synth) */
-  play(k, d, t, { g = 1, rate = 1 } = {}) {
+  play(k, d, t, { g = 1, rate = 1, len = 0 } = {}) {
     const set = this.smp?.[k]; if (!set) return false; if (set === SILENT) return true;
     const A = set.length > 1 ? set[this.rr[k] = ((this.rr[k] ?? -1) + 1) % set.length] : set[0];   // several candidates: each in turn
     const c = this.ctx, s = c.createBufferSource(); s.buffer = A.b; s.playbackRate.value = rate;
     const G = c.createGain(); G.gain.value = Math.pow(10, (SMP[k].pk + (set.db || 0)) / 20) / A.pk / SMP[k].busG * g;
-    s.connect(G).connect(d); s.start(Math.max(t, c.currentTime), A.off);
+    const t0 = Math.max(t, c.currentTime);
+    s.connect(G).connect(d); s.start(t0, A.off);
+    if (len) { const g0 = G.gain.value; G.gain.setValueAtTime(g0, t0 + len); G.gain.setTargetAtTime(0, t0 + len, .022); s.stop(t0 + len + .2); }   // cut short: faded out from len on (seconds of the file)
     return true;
   }
   /* the recorded room replaces the synthesised one (Sparse keeps its hum) */
-  roomSmp() {
-    const B = this.bed, A = this.smp?.room?.[0]; if (!B || !A || B.rec || this.S === "sparse") return;
-    const c = this.ctx, s = c.createBufferSource(); s.buffer = A.b; s.loop = true;
-    const g = c.createGain(); g.gain.value = Math.pow(10, (SMP.room.rms + (this.smp.room.db || 0)) / 20) / A.rms / .026;   // the bed's out sits at .026
-    s.connect(g).connect(B.out); s.start(0, rnd(0, A.b.duration)); B.nodes.push(s); B.rec = s;
-    B.syn.gain.setTargetAtTime(0, c.currentTime, .5);
+  roomSmp(A = this.smp?.room?.[0], url = null, weave = false) {
+    const B = this.bed; if (!B || !A || B.rec || this.S === "sparse") return;
+    const c = this.ctx, inN = c.createGain();
+    const g = c.createGain(); g.gain.value = Math.pow(10, (SMP.room.rms + (this.smp.room.db || 0) + (this.S === "hush" ? HUSH.recDb : 0)) / 20) / A.rms / .026;   // the bed's out sits at .026
+    const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = .4; lp.frequency.value = B.P?.recLp || 20000; B.recLp = lp;
+    const hp = c.createBiquadFilter(); hp.type = "highpass"; hp.Q.value = .5; hp.frequency.value = this.S === "hush" ? B.P?.gloomHp || 20 : 20; B.recHp = hp;
+    const gg = c.createGain(); gg.gain.value = this.S === "hush" && B.P ? this.gloomGain(B.P, A) * B.P.roomK : 1; B.recGloom = gg; B.recOut = gg; B.recA = A;
+    inN.connect(hp).connect(lp).connect(g).connect(gg).connect(B.out);
+    const R = B.rec = { url, A, rate: B.P?.rate || 1, segs: new Set() };
+    R.stop = (f = .5) => { clearInterval(R.timer); gg.gain.setTargetAtTime(0, c.currentTime, f / 3); setTimeout(() => R.segs.forEach((q) => { try { q.stop(); } catch (e) { /* stopped */ } }), f * 1000 + 1500); };
+    if (!weave) {   // the whole recording, looped
+      const s = c.createBufferSource(); s.buffer = A.b; s.loop = true; s.playbackRate.value = R.rate;
+      s.connect(inN); s.start(0, rnd(0, A.b.duration)); R.segs.add(s);
+      R.setRate = (r, t) => { R.rate = r; s.playbackRate.setTargetAtTime(r, t, .5); };
+    } else {   // woven: a new stretch from somewhere else every 4-10 s (see XF)
+      const seg = (t0) => {
+        const len = rnd(7, 13), s = c.createBufferSource(), e = c.createGain();
+        s.buffer = A.b; s.loop = true; s.playbackRate.value = R.rate * rnd(.985, 1.015);
+        e.gain.value = 0; e.gain.setValueCurveAtTime(UP, t0, XF); e.gain.setValueCurveAtTime(DOWN, t0 + len - XF, XF);
+        s.connect(e).connect(inN); s.start(t0, rnd(0, A.b.duration)); s.stop(t0 + len + .05);
+        R.segs.add(s); s.onended = () => R.segs.delete(s);
+        return t0 + len - XF;
+      };
+      R.next = c.currentTime + .05;
+      R.tick = () => { const now = c.currentTime; while (R.next < now + 2) R.next = seg(Math.max(R.next, now + .03)); };
+      R.timer = setInterval(R.tick, 400); R.tick();
+      R.setRate = (r) => { R.rate = r; };   // the next stretches take it
+    }
+    if (this.S === "hush") B.brW.gain.setTargetAtTime(0, c.currentTime, .5);
+    else B.syn.gain.setTargetAtTime(0, c.currentTime, .5);
   }
   /* things in the hands: pickup, coins, quaff, eat, unlock, chest, wear, drop; and what happens to you: beartrap,
      trapdoor. At you, one at a time (a pile picked up is a few in a row) */
   act(k) {
-    if (!this.on) return;
+    if (!this.full) return;
     const t = Math.max(this.T(0), this.actNext || 0); this.actNext = t + .14;
     this.play(k, this.at(.08, .1, this.fx, .15), t, { rate: rnd(.96, 1.04) });
   }
@@ -253,7 +376,7 @@ export class Sound {
   /* the style's mix: which buses speak and how loud, the lo-fi render, the grain */
   applyMode() {
     const t = this.ctx.currentTime, S = this.S;
-    const lv = { film: { amb: 1, lampB: 1, feet: 1, sub: 1, fsub: 1 }, lofi: { amb: 1.2, lampB: 1, feet: 1, sub: 1, fsub: 1 }, dry: { amb: .6, lampB: 3.2, feet: .8, sub: 0, fsub: 0 }, sparse: { amb: 1, lampB: 1, feet: 0, sub: 1, fsub: 1 } }[S];
+    const lv = { hush: { amb: 1, lampB: 0, feet: 1, sub: 1, fsub: 1 }, film: { amb: 1, lampB: 1, feet: 1, sub: 1, fsub: 1 }, lofi: { amb: 1.2, lampB: 1, feet: 1, sub: 1, fsub: 1 }, dry: { amb: .6, lampB: 3.2, feet: .8, sub: 0, fsub: 0 }, sparse: { amb: 1, lampB: 1, feet: 0, sub: 1, fsub: 1 } }[S];
     for (const k in lv) this[k].gain.setValueAtTime(lv[k], t);
     const lo = S === "lofi" && !this.noCrush;
     this.clean.gain.setValueAtTime(lo ? 0 : 1, t); this.crushed.gain.setValueAtTime(lo ? 1 : 0, t); this.grain.gain.setValueAtTime(lo ? .0003 : 0, t);
@@ -308,13 +431,13 @@ export class Sound {
   // ------------------------------------------------------------------ the bed and the lamp
   startBed() {
     const c = this.ctx; if (!c) return;
-    if (this.bed) { const old = this.bed, t = c.currentTime; old.out.gain.setTargetAtTime(0, t, .3); old.lampOut.gain.setTargetAtTime(0, t, .1); setTimeout(() => old.nodes.forEach((n) => { try { n.stop(); } catch (e) { /* stopped */ } }), 2000); }
+    if (this.bed) { const old = this.bed, t = c.currentTime; old.rec?.stop(.3); old.out.gain.setTargetAtTime(0, t, .3); old.lampOut.gain.setTargetAtTime(0, t, .1); setTimeout(() => old.nodes.forEach((n) => { try { n.stop(); } catch (e) { /* stopped */ } }), 2000); }
     const B = { nodes: [] }, out = c.createGain(); out.gain.value = 0; out.connect(this.amb); B.out = out;
     const lampOut = c.createGain(); lampOut.connect(this.lampB); B.lampOut = lampOut;
     const loop = (buf, rate = 1) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate; s.start(0, rnd(0, 3)); B.nodes.push(s); return s; };
     // the room's weight, L and R from different stretches of noise so it's wide on headphones
     const syn = c.createGain(); syn.connect(out); B.syn = syn;
-    const mg = c.createChannelMerger(2); mg.connect(syn);
+    const mg = c.createChannelMerger(2), brW = c.createGain(); mg.connect(brW).connect(syn); B.brW = brW; if (this.S === "hush") brW.gain.value = 0;   // air and tap: no noise bed, even before the recording loads
     B.lp = []; B.br = [];
     for (let ch = 0; ch < 2; ch++) { const s = loop(this.N.b, rnd(.9, 1.1)), lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = .3; const g = c.createGain(); s.connect(lp).connect(g).connect(mg, 0, ch); B.lp.push(lp); B.br.push(g); }
     // the draught: a faint band of air that drifts across
@@ -336,11 +459,17 @@ export class Sound {
   /* a new level (or the first): its branch's air, coming up over `rise` seconds from `inS` */
   place(where, rise = 2.5, inS = 0) {
     this.where = where; const B = this.bed; if (!B) return;
-    const t = this.ctx.currentTime + inS, P = bedFor(where); B.P = P;
+    const t = this.ctx.currentTime + inS, P = bedFor(where, this.seed); B.P = P;
+    if (B.rec) B.rec.setRate(P.rate, t);
+    if (B.recLp) B.recLp.frequency.setTargetAtTime(P.recLp, t, .5);
+    if (B.recHp && this.S === "hush") { B.recHp.frequency.setTargetAtTime(P.gloomHp, t, .5); B.recGloom.gain.setTargetAtTime(this.gloomGain(P, B.recA) * P.roomK, t, .5); }
+    this.spaK = this.S === "hush" ? P.spa : 0; this.space(this.open);
+    this.ensureAir();   // a new place may want another recording (Gehennom)
     this.leak = null; this.nextDrip = t + rnd(2, 6);   // a new place: its own water
     const sp = this.S === "sparse";
     B.br.forEach((g) => g.gain.setTargetAtTime(P.brown * (sp ? .5 : 1), t, .5)); B.lp.forEach((l) => l.frequency.setTargetAtTime(P.lp, t, .5));
-    B.air.gain.setTargetAtTime(P.air * (sp ? .5 : 2), t, .5); B.bp.frequency.setTargetAtTime(P.airF, t, .5); B.sub.gain.setTargetAtTime(P.sub * .05, t, .8);
+    const hu = this.S === "hush";
+    B.air.gain.setTargetAtTime(P.air * (sp ? .5 : 2) * (hu ? P.airK * HUSH.airK : 1), t, .5); B.bp.frequency.setTargetAtTime(P.airF * (hu ? P.airFk : 1), t, .5); B.sub.gain.setTargetAtTime(P.sub * .05, t, .8);
     for (const h of B.hum) { h.bp.frequency.setTargetAtTime(P.f0 * h.r * 2, t, .5); h.g.gain.setTargetAtTime(P.f0 ? 2.2 * h.w : 0, t, .8); }
     B.singBp.frequency.setValueAtTime(P.f0 ? P.f0 * 16 : 880, t);
     B.out.gain.setTargetAtTime(.026, t, rise / 3);   // about -40 dBFS: the quiet the big moments rise out of
@@ -386,24 +515,27 @@ export class Sound {
     this.open = open; if (!this.ctx) return; const t = this.ctx.currentTime, S = this.S;
     if (S === "dry") { this.gS.gain.setTargetAtTime(.12, t, .4); this.gL.gain.setTargetAtTime(0, t, .4); }
     else if (S === "sparse") { this.gS.gain.setTargetAtTime(.1, t, .4); this.gL.gain.setTargetAtTime(.35 + .3 * open, t, .4); }
-    else { this.gS.gain.setTargetAtTime(.5 * (1 - open) + .15, t, .4); this.gL.gain.setTargetAtTime(.45 * open * open + .04, t, .4); }
+    else { const h = this.spaK || 0; this.gS.gain.setTargetAtTime((.5 * (1 - open) + .15) * (1 - .6 * h), t, .4); this.gL.gain.setTargetAtTime((.45 * open * open + .04) * (1 - h), t, .4); this.gH.gain.setTargetAtTime(h * (.15 + .2 * open), t, .4); }
   }
   /* every frame: the lamp's level and flicker, and the bed's slow drift */
   frame(lamp, flicker) {
     if (!this.on || !this.bed) return;
     const c = this.ctx, t = c.currentTime, B = this.bed, S = this.S, k = lamp * clamp(flicker, 0, 1.3);
-    if (S === "sparse") { B.sing.gain.setTargetAtTime(.12 * k, t, .08); B.hiss.gain.setTargetAtTime(0, t, .05); B.burn.gain.setTargetAtTime(.0015 * k, t, .05); }
+    if (S === "hush") { B.hiss.gain.setTargetAtTime(0, t, .05); B.burn.gain.setTargetAtTime(0, t, .05); B.sing.gain.setTargetAtTime(0, t, .05); }
+    else if (S === "sparse") { B.sing.gain.setTargetAtTime(.12 * k, t, .08); B.hiss.gain.setTargetAtTime(0, t, .05); B.burn.gain.setTargetAtTime(.0015 * k, t, .05); }
     else {
       const dry = S === "dry";
       B.hiss.gain.setTargetAtTime((dry ? .0016 : .0022) * k * k, t, .03); B.burn.gain.setTargetAtTime((dry ? .005 : .012) * k, t, .05); B.sing.gain.setTargetAtTime(0, t, .05);
       if (lamp > .3 && Math.random() < (dry ? .08 : .045) * (1 + 4 * Math.abs(flicker - .9))) this.crackle();
     }
-    if (lamp > .05 && this.lampK <= .05) this.ignite();
-    this.drips(t);
+    if (lamp > .05 && this.lampK <= .05 && S !== "hush") this.ignite();
+    if (S !== "hush") this.drips(t);
     if (t > this.nextDrift && B.P) {   // the air drifts, slowly: a gust, a lull
-      this.nextDrift = t + rnd(1.5, 3.5); const P = B.P, k2 = rnd(.75, 1.25), sp = S === "sparse" ? .5 : 1;
+      const P = B.P, k2 = rnd(.75, 1.25), sp = S === "sparse" ? .5 : 1, hu = S === "hush";
+      this.nextDrift = t + (hu ? P.gust * rnd(.6, 1.4) : rnd(1.5, 3.5));
       B.br.forEach((g, i) => g.gain.setTargetAtTime(P.brown * sp * (i ? 2 - k2 : k2) * rnd(.9, 1.1), t, 2.2));
-      B.air.gain.setTargetAtTime(P.air * 2 * sp * rnd(.3, 1.6), t, 2); B.bp.frequency.setTargetAtTime(P.airF * rnd(.8, 1.25), t, 2.5); B.pan.pan.setTargetAtTime(rnd(-.7, .7), t, 3);
+      B.air.gain.setTargetAtTime(P.air * 2 * sp * (hu ? P.airK * HUSH.airK * rnd(.5, 1.4) : rnd(.3, 1.6)), t, 2); B.bp.frequency.setTargetAtTime(P.airF * (hu ? P.airFk : 1) * rnd(.8, 1.25), t, 2.5);
+      B.pan.pan.setTargetAtTime(hu ? clamp(this.windX * .55 + rnd(-.25, .25), -.8, .8) : rnd(-.7, .7), t, 3);   // air and tap: the draught crosses the way the level's fog drifts
       for (const h of B.hum) h.g.gain.setTargetAtTime(P.f0 ? 2.2 * h.w * rnd(.3, 1.4) : 0, t, 3);
     }
     this.lampK = lamp;
@@ -419,12 +551,56 @@ export class Sound {
   /* one footfall, from the walk cycle (world3d heroFeet). surf: stone | dirt | wood | cobble | gravel | rubble | ice.
      o.dark / o.wet / o.g for the stairs. Quiet: at or under the room. Sparse has none. */
   step(surf, inS = 0, o = {}) {
-    if (!this.on || this.S === "sparse") return;
+    if (!this.full || this.S === "sparse") return;
     const t = this.T(inS), side = (this.foot = !this.foot) ? 1 : -1, dry = this.S === "dry";
     const v = rnd(.7, 1.1) * (o.g ?? 1), p = rnd(.9, 1.1), d0 = this.at(side * .12, .1, this.feet, dry ? .08 : (o.wet ?? .3));
     let d = d0;
     if (o.dark) { const lp = this.ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = o.dark; lp.connect(d0); d = lp; }
-    const G = .16 * v * (surf === "gravel" ? 6 : 1);
+    this.voice(d, t, surf, .16 * v, p);
+    if (dry) {   // close: the cloak brushing, and now and then the lamp's handle creaking in its bail
+      this.burst(d0, Math.max(this.ctx.currentTime, t - .03), { n: "p", f: rnd(1600, 2600), q: .6, a: .03, d: .12, g: .012 * v });
+      if (this.lampK > .3 && Math.random() < .18) this.creak(this.at(-.2, -.1, this.lampB, .05), t + rnd(.05, .12), { f: rnd(1300, 1900), g: .01 });
+    }
+  }
+  /* the tap (air and tap): the one sound the hero makes, for everything they do. o: { surf, act, cap, lev, in }.
+     A step is a tap on the floor under them (one per square, alternating feet); any other command that takes time
+     is the same tap, centred. Quieter than the room. The room's reverb comes from how open the known map is
+     (space()); the camera's distance from view(). tapG scales them all (console: sdnethack.sound.tapG). */
+  tap(o = {}) {
+    if (!this.on || this.S !== "hush") return;
+    const t = this.T(o.in), act = !!o.act, side = act ? 0 : (this.foot = !this.foot) ? 1 : -1;
+    const cap = clamp(o.cap || 0, 0, 4), G0 = (this.tapG ?? 1) * rnd(.8, 1.05) * (act ? .8 : 1);
+    const d = this.at(side * .12, .1, this.feet, .1 + .4 * this.open + .15 * (this.spaK || 0));
+    if (this.spaK && !o.lev) d.connect(this.echo(this.spaK));   // the hall: its echo
+    if (o.lev) { this.burst(d, t, { n: "p", f: rnd(1500, 2200), q: .7, a: .02, d: .07, g: .02 * G0 }); return; }   // nothing underfoot: only the cloak's air
+    this.voice(d, t, o.surf || "stone", .16 * G0 * (1 + .12 * cap), rnd(.93, 1.07) * (1 - .05 * cap));   // Burdened and worse: a heavier, lower tap
+  }
+  /* the hall's echo (air and tap, Dlvl 1-2): what goes in comes back off the walls, left and right at different
+     distances, each pass darker and more smeared (two allpasses in the loop), crossing sides, so the reflections
+     never fall into a beat and melt into the hall's reverb. Built once; echo(node) gives a send. */
+  echoNet() {
+    if (this.echoIn) return this.echoIn;
+    const c = this.ctx, inN = c.createGain(), out = c.createGain(), mg = c.createChannelMerger(2);
+    const side = (dt) => {
+      const d = c.createDelay(1); d.delayTime.value = dt;
+      const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2400; lp.Q.value = .5;
+      const a1 = c.createBiquadFilter(); a1.type = "allpass"; a1.frequency.value = 700; a1.Q.value = .6;
+      const a2 = c.createBiquadFilter(); a2.type = "allpass"; a2.frequency.value = 1900; a2.Q.value = .6;
+      const fb = c.createGain(); fb.gain.value = .42;
+      d.connect(lp).connect(a1).connect(a2); return { d, end: a2, fb };
+    };
+    const L = side(.083), Rr = side(.127);
+    const pre = c.createDelay(1); pre.delayTime.value = .045; inN.connect(pre);   // the first wall is a few metres off
+    pre.connect(L.d); pre.connect(Rr.d);
+    L.end.connect(L.fb).connect(Rr.d); Rr.end.connect(Rr.fb).connect(L.d);         // each side feeds the other
+    L.end.connect(mg, 0, 0); Rr.end.connect(mg, 0, 1);
+    mg.connect(out); out.connect(this.feet);
+    const w = c.createGain(); w.gain.value = .6; out.connect(w).connect(this.wet);   // and the room's tail after them
+    return (this.echoIn = inN);
+  }
+  echo(k = 1) { const g = this.ctx.createGain(); g.gain.value = HUSH.echoG * k; g.connect(this.echoNet()); return g; }
+  /* one footfall on a surface, into d at t: G its level, p its pitch */
+  voice(d, t, surf, G, p) {
     switch (surf) {
       case "dirt":   // a corridor's packed earth and grit
         this.tone(d, t, { f: 95 * p, f1: 60, d: .06, g: .16 * G }); this.burst(d, t, { n: "p", f: 900 * p, q: .6, a: .004, d: .07, g: .12 * G });
@@ -434,9 +610,13 @@ export class Sound {
         this.burst(d, t, { f: 320 * p, q: 5, d: .07, g: .35 * G }); this.burst(d, t + .02, { f: 1500 * p, q: 2, d: .02, g: .05 * G }); break;
       case "cobble":
         this.tone(d, t, { f: 110 * p, f1: 70, d: .04, g: .15 * G }); this.burst(d, t, { f: 1900 * p, q: 3, d: .03, g: .14 * G }); this.burst(d, t + .03, { f: 2600 * p, q: 3, d: .02, g: .06 * G }); break;
-      case "gravel":   // Sokoban's raked garden
-        for (let i = 0; i < 9; i++) this.burst(d, t + rnd(0, .09), { f: rnd(2000, 7000), q: 3, d: rnd(.006, .02), g: rnd(.03, .08) * G });
-        this.burst(d, t, { n: "p", f: 700, q: .5, d: .08, g: .07 * G }); break;
+      case "gravel":   // Sokoban's raked garden: the heel beds in and the stones shift under the roll of the foot
+        /* (2026-12-11, user: "like someone stepping in mud". It was resonant blips, droplets more than stones, over a
+           soft low pff. Now dry grains: short, wide, never ringing, as loud and as bright as the other floors) */
+        this.tone(d, t, { f: 90 * p, f1: 60, d: .035, g: .16 * G });
+        this.burst(d, t, { n: "p", f: 2200 * p, q: .7, a: .004, d: .05, g: .16 * G });
+        for (let i = 0; i < 16; i++) { const u = Math.random(), late = i > 11; this.burst(d, t + (late ? .03 + .04 * u : .06 * u * u), { n: "p", f: rnd(1000, 4500) * p, q: rnd(.7, 1.2), a: .0015, d: rnd(.004, .01), g: rnd(.11, .25) * G * (late ? .6 : 1) }); }
+        break;
       case "rubble":   // the Mines: stone with grit, now and then a pebble kicked on
         this.tone(d, t, { f: 100 * p, f1: 65, d: .045, g: .16 * G }); this.burst(d, t, { f: 2000 * p, q: .9, d: .045, g: .1 * G });
         for (let i = 0; i < 4; i++) this.burst(d, t + rnd(.005, .07), { f: rnd(2500, 6500), q: 4, d: .008, g: .05 * G });
@@ -448,10 +628,6 @@ export class Sound {
         this.tone(d, t, { f: 110 * p, f1: 70, d: .04, g: .18 * G }); this.burst(d, t, { f: 2200 * p, q: .8, d: .04, g: .09 * G });
         this.burst(d, t + rnd(.015, .03), { f: 1400 * p, q: 1.5, d: .015, g: .045 * G });
     }
-    if (dry) {   // close: the cloak brushing, and now and then the lamp's handle creaking in its bail
-      this.burst(d0, Math.max(this.ctx.currentTime, t - .03), { n: "p", f: rnd(1600, 2600), q: .6, a: .03, d: .12, g: .012 * v });
-      if (this.lampK > .3 && Math.random() < .18) this.creak(this.at(-.2, -.1, this.lampB, .05), t + rnd(.05, .12), { f: rnd(1300, 1900), g: .01 });
-    }
   }
 
   // ------------------------------------------------------------------ blows
@@ -460,9 +636,34 @@ export class Sound {
      They're on their own bus, which follows your own zoom (view): subtle at the usual view, close only right in.
      A kill is told in three beats: the room drops away, the blow, and after a breath the body falls. */
   swish(d, t0, t1, g) { const len = Math.max(.06, t1 - t0); this.burst(d, t0, { n: "p", f: 500, f1: 1400, q: .8, a: len * .85, d: len * .3 + .03, g }); }
+  /* NetHack names a sound (patch 0043): ev = { kind: "effect" | "notes" | "achievement", name ("door_open", the se_
+     name without its prefix), vol (NetHack's 1-100), text (notes played), msg (how many messages came before) }.
+     Heard nothing yet: what each sounds like comes with the sound packs (game/sound-packs). */
+  nhSound(ev) {
+    if (!this.on) return;
+    this.lastNh = ev;
+  }
+  /* air and tap: the hero's own blows, hit or miss or the kill, are one sound (strike); everything else in a fight
+     stays silent for now. True when the mode is air and tap (the caller stops there) */
+  hushed(o) {
+    if (this.mode !== "hush") return false;
+    if (this.on && o.byHero && o.kind !== "shot") this.strike(o);   // (a throw or a shot is its command's tap)
+    return true;
+  }
+  /* the hero's attack: at the moment the blow lands in the picture (o.in), on the one struck. The tap's bigger
+     sibling, on the same near bus, so the camera's distance and the room's size colour it the same way */
+  strike(o) {
+    /* only the bright clink: the file's first ~60 ms. It's faded from .085 s (its tail ran on to half a second,
+       user 2026-12-10: "a bit too long"), and sends half the tap's share to the room so the reverb doesn't
+       lengthen it again. strikeLen in the console to try other lengths */
+    const t = this.T(o.in), d = this.at(o.x, o.z, this.feet, .05 + .2 * this.open);
+    if (this.play("strike", d, t, { g: this.strikeG ?? 1, rate: rnd(.93, 1.07), len: this.strikeLen ?? .085 })) return;
+    this.blow(d, t, o.kind || "lunge", "flesh", 1);   // not loaded (yet): the synthesised blow
+  }
   /* a blow lands. o: { w, in, x, z, kind, mat, onHero, byHero, hp } (w = when the swing starts, hp = your health 0..1) */
   hit(o) {
-    if (!this.on) return;
+    if (this.hushed(o)) return;
+    if (!this.full) return;
     const t = this.T(o.in), near = o.onHero || o.byHero;
     if (this.S === "sparse") return this.hitSparse(o, t);
     const d = this.at(o.x, o.z, this.fight, this.S === "dry" ? .08 : near ? .25 : .4);
@@ -497,14 +698,16 @@ export class Sound {
   }
   /* a blow that misses: only the swing's air (Sparse: nothing) */
   miss(o) {
-    if (!this.on || this.S === "sparse") return;
+    if (this.hushed(o)) return;
+    if (!this.full || this.S === "sparse") return;
     const t = this.T(o.in), tw = this.T(o.w ?? o.in), near = o.onHero || o.byHero;
     const d = this.at(o.x, o.z, this.fight, .2);
     if (!this.play("swish", d, t - .12, { g: near ? 1 : .4, rate: rnd(.94, 1.06) })) this.swish(d, Math.min(tw, t - .12), t + .04, near ? .04 : .015);
   }
   /* a death. o: { w, in, x, z, big, byHero, kind, mat, hold } (hold = the hit-stop's length) */
   kill(o) {
-    if (!this.on) return;
+    if (this.hushed(o)) return;
+    if (!this.full) return;
     const S = this.S, t = this.T(o.in), tw = this.T(o.w ?? o.in), big = !!o.big, hold = o.hold ?? (big ? .26 : .16);
     if (S === "sparse") return this.killSparse(o, t, tw, big);
     const d = this.at(o.x, o.z, this.fight, S === "dry" ? .1 : .4), K = big ? 1.25 : 1;
@@ -540,7 +743,7 @@ export class Sound {
      broken in, and the rest from NetHack's messages: locked (the handle, the bolt), stuck ("The door resists!",
      it shudders in its frame), kick ("WHAMM!!", it holds). */
   door(what, o = {}) {
-    if (!this.on) return;
+    if (!this.full) return;
     const t = this.T(o.in), v = o.v ?? 1, d = o.d || this.at(o.x, o.z, this.fx, .35);
     switch (what) {
       case "open":   // the latch lifts, the hinge complains (not always), the air it moves
@@ -580,7 +783,7 @@ export class Sound {
   /* kicking a sink. what: pipes ("Klunk!  The pipes vibrate noisily."), klunk ("Klunk!"), gush (something comes up
      the drain). The one place a kick gets drama: a dead klunk, then the iron behind the walls takes it up. */
   sink(what, o = {}) {
-    if (!this.on) return;
+    if (!this.full) return;
     const t = this.T(o.in), d = this.at(o.x, o.z, this.fx, .4);
     this.hole(t - .05, .1, t + (what === "pipes" ? 2.6 : .8), 2.6);
     if (this.play("sink", d, t, { g: what === "pipes" ? 1 : .5 })) { if (what === "gush") this.gurgle(d, t + .4, 1); return; }
@@ -613,7 +816,7 @@ export class Sound {
     const c = this.ctx, t = c.currentTime, st = this.fntStyle || "a";
     let F = this.fnt;
     if (F && F.st !== st) { F.g.disconnect(); F.nodes.forEach((n) => n.stop()); F = this.fnt = null; }
-    const dist = f ? Math.hypot(f.x, f.z) : 99, g = f && f.see && this.on ? clamp(1.4 / (1 + .8 * dist) - .15, 0, 1) : 0;
+    const dist = f ? Math.hypot(f.x, f.z) : 99, g = f && f.see && this.full ? clamp(1.4 / (1 + .8 * dist) - .15, 0, 1) : 0;
     if (!g) { if (F && F.on) { F.g.gain.setTargetAtTime(0, t, .6); F.on = false; } return; }
     if (!F) {
       F = this.fnt = { st, nodes: [] }; F.pan = c.createPanner(); F.pan.panningModel = "HRTF"; F.pan.rolloffFactor = 0; F.pan.connect(this.water);
@@ -642,7 +845,7 @@ export class Sound {
   /* "You hear ...": NetHack's own sounds from out of sight, from no particular direction, dark through the stone.
      what: door, crash, bubbling (a fountain on the level), drip (a sink), gurgle, pipes */
   heard(what) {
-    if (!this.on) return;
+    if (!this.full) return;
     const t = this.T(.05), lp = this.ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 700; lp.connect(this.at(null, null, this.fx, .9));
     const d = this.ctx.createGain(); d.gain.value = .5; d.connect(lp);
     switch (what) {
@@ -659,12 +862,12 @@ export class Sound {
 
   /* a boulder moves (pushed, or set rolling): a quick rumble where it starts */
   boulder(o) {
-    if (!this.on) return;
+    if (!this.full) return;
     this.play("boulder", this.at(o.x, o.z, this.fx, .4), this.T(o.in), { rate: rnd(.94, 1.06) * (o.dist > 1.5 ? .9 : 1) });
   }
   /* a dart or a dagger: fly = it sets off (on the fight bus, so it's heard in a fight); land = it comes down on the floor */
   missile(what, o) {
-    if (!this.on) return;
+    if (!this.full) return;
     if (what === "fly") this.play("missFly", this.at(o.x, o.z, this.fight, .2), this.T(o.in), { rate: rnd(.95, 1.08) });
     else this.play("missLand", this.at(o.x, o.z, this.fx, .35), this.T(o.in), { rate: rnd(.92, 1.08) });
   }
@@ -675,6 +878,7 @@ export class Sound {
     if (!this.on) return;
     const c = this.ctx, S = this.S, t = this.T(o.in), dur = o.dur || 1, B = this.bed, at0 = t - c.currentTime;
     if (B) B.out.gain.setTargetAtTime(0, t, dur * .35);   // the level you leave goes, with the picture
+    if (S === "hush") { this.hole(t + dur, 0, t + dur + 9, 1); return; }
     if (S === "sparse") {   // a slow glide, down or up, and then nothing
       const d = this.at(0, 0, this.fx, .6), f = this.f0 * 4;
       const os = c.createOscillator(); os.type = "triangle"; os.frequency.setValueAtTime(f, t); os.frequency.exponentialRampToValueAtTime(o.down ? f / 2 : f * 1.5, t + dur);
@@ -705,10 +909,12 @@ export class Sound {
   /* arriving on a level: the new air comes up out of silence; by the stairs, the hero's feet coming off them;
      the first sight of a level, a deep low swell under the title card (Sparse: the room's chord) */
   arrive(o) {
+    if (o.seed != null) this.seed = o.seed; if (o.wind) this.windX = o.wind[0];   // the level's own voice, and the way its draught goes
     if (!this.on) { this.where = o.where; return; }   // remembered, so turning sound on mid-level gets this place's air
     const S = this.S, t = this.T(o.in), at0 = t - this.ctx.currentTime;
     this.place(o.where, S === "dry" ? 1.2 : 3, at0);
     const g = this.duck.gain; g.cancelScheduledValues(t); g.setTargetAtTime(1, t, .5);
+    if (S === "hush") return;
     if (o.stairs) for (let i = 0; i < 4; i++) { const k = i / 3; this.step("stone", at0 + .12 + i * .19, S === "dry" ? { g: .8 + .3 * k } : o.down ? { dark: 1200 + 4800 * k, wet: .75 - .4 * k, g: 1 + .5 * k } : { wet: .35, g: 1 + .5 * k }); }
     if (!o.first || S === "dry") return;
     if (S === "sparse") { const d = this.at(0, -.5, this.fx, .9), f = this.f0 * 2; [1, 1.5, 2.38].forEach((r, i) => this.tone(d, t + .3 + i * .25, { type: "triangle", f: f * r, a: 1.2, d: 3, g: .05 / (i + 1) })); return; }

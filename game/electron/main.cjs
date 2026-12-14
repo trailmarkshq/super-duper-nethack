@@ -73,6 +73,9 @@ ipcMain.on("disk-store-sync", (ev, name, files) => {
   try { store(name, files); ev.returnValue = true; } catch (e) { console.error("disk-store-sync", e); ev.returnValue = false; }
 });
 
+// Look's Exit: the window closes the usual way (the page saves first), and with the last window the app goes
+ipcMain.on("quit", (ev) => BrowserWindow.fromWebContents(ev.sender)?.close());
+
 // ---- window ----------------------------------------------------------------------------------------------
 const PREFS = () => path.join(DATA(), "window.json");
 const readPrefs = () => { try { return JSON.parse(fs.readFileSync(PREFS(), "utf8")); } catch { return { fullscreen: true }; } };
@@ -115,8 +118,10 @@ function createWindow() {
   // the game never navigates away; outside links open in the player's browser
   const outside = (url) => { if (/^https?:/.test(url)) shell.openExternal(url); };
   win.webContents.setWindowOpenHandler(({ url }) => { outside(url); return { action: "deny" }; });
+  // (a reload comes this way too. Not by .origin: Node's URL doesn't know the app: scheme and makes it "null")
   win.webContents.on("will-navigate", (e, url) => {
-    if (new URL(url).origin === "app://game") return;
+    const u = new URL(url);
+    if (u.protocol === "app:" && u.host === "game") return;
     e.preventDefault();
     outside(url);
   });

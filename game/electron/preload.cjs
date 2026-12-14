@@ -12,4 +12,5 @@ contextBridge.exposeInMainWorld("sdnethackDisk", {
   store: (dir, files) => ipcRenderer.invoke("disk-store", dir, files),
   storeSync: (dir, files) => ipcRenderer.sendSync("disk-store-sync", dir, files),
   onFlush: (fn) => { flush = fn; },
+  quit: () => ipcRenderer.send("quit"),   // Look's Exit: closes the window (which saves first, as its close button does)
 });

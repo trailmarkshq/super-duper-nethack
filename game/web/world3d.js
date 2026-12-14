@@ -39,8 +39,12 @@ import { isSwallowSym, whirls, insideUniforms, buildFlesh, INSIDE_GLSL } from ".
 import { TRAP_KIND, TRAP_CUT, SUNK, PIT, PLATE, PIT_GLSL, buildTrap } from "./traps.js";
 import { roleOf, heroStreaks, setAlignment } from "./roles.js";
 import { readCond, isDown, noStep } from "./states.js";
+import { startAct, heroAct, endAct, tasted, kickFx, updateDebris, lampWithHand, overlap } from "./acts.js";
 import { Tape } from "./tape.js";
 import { Photo } from "./photo.js";
+import { Surface, surfaceMap } from "./surface.js";
+import { buildRuinChunk, VAULT_SY } from "./ruin.js";
+const SURF_LEDGER = -2;   // the surface's own ledger (the way in): NetHack's first level is a new one after it
 import { N8, buildTree, tickTree, shakeTree, catchFruit, crownAt, fellTree, tickFelled } from "./trees.js";
 /* the killcam: the last two moves replayed after you die (deathScene). On hold (2026-11-20): the user isn't
    sure they love it. Set true to bring it back; the code is all still here. */
@@ -65,6 +69,8 @@ import { thinPatch } from "./skin.js";
 import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt, flinchAt } from "./motions.js";
 
 import * as THREE from "./three.js";
+// the Look settings players see (index.html); the rest is tuning, shown on localhost only, and players get its defaults
+const LOOK_PLAYER = new Set(["v", "memo", "px", "grain", "mark", "fig", "film", "blood", "acts", "ss", "tilt", "lens", "run", "cineC", "nudge", "breathe", "float", "edge"]);
 // (the light loop's skip of lights that add nothing, and r128's light falloff: three.js)
 const N = W * H;
 const idx = (x, y) => y * W + x;
@@ -101,9 +107,12 @@ const clock = {
 function setRate(k) { const r = realT(); _aV = vt(r); _aR = r; _rate = k; }
 // blows: the struck thing is shoved back at the moment of contact, a miss is a visible dodge
 const IMPACT = .09;
+/* turns and keys (2026-12-11): an exchange is played in about EXCH_S seconds at most (drainEvents, tempo), and the next
+   command waits till the last of it is SETTLE_LEAD from played (settle), never more than SETTLE_MAX */
+const EXCH_S = .95, EAGER = .65, SETTLE_LEAD = .18, SETTLE_MAX = 1200;
 const STOP_MOTION = false;   // hostiles in held poses and few frames (see updateEnt)
 // sdnethack_events() types (include/extern.h, patch 0006)
-const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13, TELE: 14, SHIELD: 15 };
+const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13, TELE: 14, SHIELD: 15, KICK: 16 };
 /* kept levels (depth.js care): the walls stand back from the rooms they face by this much, the room's floor running
    on to their foot, so they read as walls and not as blocks of masonry a whole square thick (2026-12-03: the thick
    white walls read as a prison) */
@@ -273,13 +282,14 @@ export class World3D {
     else console.warn("sdnethack_view() missing: rebuild with game/scripts/build.sh");
     if (typeof M._sdnethack_events === "function") { this.evPtr = M._malloc(128 * 8 * 4); this.monPtr = M._malloc(256 * 2 * 4); }
     if (typeof M._sdnethack_steps === "function") this.stepPtr = M._malloc(256 * 3 * 4);   // each monster's steps in a turn (patch 0038)
-    if (typeof M._sdnethack_where === "function") this.wherePtr = M._malloc(4 * 4);
+    if (typeof M._sdnethack_where === "function") this.wherePtr = M._malloc(5 * 4);
     if (typeof M._sdnethack_delphi === "function") this.delphiPtr = M._malloc(4 * 4);
     if (typeof M._sdnethack_worms === "function") this.wormPtr = M._malloc(64 * 4 * 4);
     else console.warn("sdnethack_events() missing: rebuild with game/scripts/build.sh");
   }
   markRow(y) { this.rowsDirty.add(y); }
   setInventory(items) {
+    this.invNow = items;
     // the hero carries a light only if the inventory says so: "(lit)" on a lamp, lantern or candle
     const lit = items.some((it) => /\b(lamp|lantern|candles?)\b.*\(lit\)/i.test(it.text || ""));
     const has = items.some((it) => /\b(lamp|lantern|candles?)\b/i.test(it.text || ""));
@@ -863,6 +873,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   /* the top of a wall: one continuous, broken line, never a row of identical blocks */
   wallTop(wx, wz, low, built, bare) {   // bare: without the corners and jambs standing proud (they follow what's seen)
+    if (this.surf) return this.surfTop(wx, wz, low);
     const kept = (this.care || 0) > .5; if (kept) built = true;   // the kept levels (depth.js): walls looked after, tops whole
     const n = fbm2(wx * .5 + 3, wz * .5 + 7, 3), ru = built ? 0 : this.ruin || 0;
     const crumble = sm(Math.min(1, Math.max(0, (n - .54 + .16 * ru) / (.18 - .04 * ru)))) * (built ? .1 : 1);   // a town's houses are kept up
@@ -1082,6 +1093,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     buildFixtureChunk(this, c, g, cellRng, K);
     buildTunnelChunk(this, c, g, cellRng, K);
     buildGrimeChunk(this, c, g, cellRng, K);   // after the torches: a cobweb doesn't last by a flame
+    if (this.surf) buildRuinChunk(this, c, g);   // the way in's ruin: its columns and arches
     c.group = g; this.levelRoot.add(g);
   }
 
@@ -1103,7 +1115,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (edge) { kk.push(this.kAt(x, y) === K.FOUNT ? 1 : 0); continue; }
         kk.push(this.kAt(x, y), this.isSolid(x, y) ? 1 : 0, this.town && inb(x, y) ? this.town[idx(x, y)] || 0 : 0);
       }
-      key = kk.join(",") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
+      key = kk.join(",") + (this.surf ? "|S" : "") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
     }
     if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; this.footSet(); return; }
     /* only the plants' habitat changed (light found nearby): that only tints the moss, so retint those pixels of the
@@ -1169,7 +1181,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const gro = this.growth && (this.growth.life > 0 || this.growth.dead > 0) ? this.growth : null;
     /* a corridor is a path: the line feet take through each square runs to the middle of every side it opens onto
        (cutting a corner only where neither side runs that way), packed and a little lower, grit kicked to the edges */
-    const walkK = (x, y) => { const k = this.kAt(x, y); return k === K.CORR || k === K.DOOR || k === K.ROOM || k === K.FEAT || k === K.FOUNT || k === K.ICE; };
+    const walkK = (x, y) => { const k = this.kAt(x, y); if (this.surf && inb(x, y) && this.surf.S.ground[idx(x, y)]) return false; return k === K.CORR || k === K.DOOR || k === K.ROOM || k === K.FEAT || k === K.FOUNT || k === K.ICE; };
     const cmask = new Map(), corrMask = (x, y) => {
       const q = x * 512 + y; let m = cmask.get(q); if (m !== undefined) return m;
       m = 0; for (let b = 0; b < 8; b++) { const [dx, dy] = D8[b]; if (!walkK(x + dx, y + dy)) continue;
@@ -1217,7 +1229,19 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         }
         const n = fbm2(wx * 3.1, wz * 3.1, 4), fine = vn2(wx * 22, wz * 22);
         let r, gg, b, hh, rough = 235, seamK = 1, footW = 0;
-        if (k === K.CORR) {
+        const gnd = this.surf && (k === K.ROOM || k === K.TREE) ? this.surf.S.ground[idx(cx, cy)] || (k === K.TREE ? 2 : 0) : 0;
+        if (gnd) {
+          /* the way in (surface): the ground outside, under the grass. Dark loam, greener where the grass is thick, the
+             last of the leaves lying in it; where a wall came down (gnd 1), its grit and chips of stone */
+          const gr = fbm2(wx * 1.9 + 41, wz * 1.9 + 7, 3), gk = sm(Math.min(1, Math.max(0, (gr - .34) / .3))) * (gnd === 2 ? 1 : .55);
+          const loam = .095 + n * .08 + (fine - .5) * .05;
+          r = loam; gg = loam * .9; b = loam * .68;
+          r += (.07 - r) * gk * .85; gg += (.115 - gg) * gk * .85; b += (.045 - b) * gk * .85;
+          const lf = vn2(wx * 13 + 5, wz * 13 + 9); if (lf > .74) { const q = Math.min(1, (lf - .74) * 5); r += q * .1; gg += q * .055; b += q * .015; }   // dead leaves
+          hh = .34 + n * .26 + (fine - .5) * .16 + gk * .08;
+          if (gnd === 1) { const peb = vn2(wx * 10 + 3, wz * 10 + 11); if (peb > .72) { const q = (peb - .72) * 3.5; r += (.32 - r) * q; gg += (.31 - gg) * q; b += (.29 - b) * q; hh += q * .5; } }
+          rough = 250;
+        } else if (k === K.CORR) {
           let dP = 9;
           { const m = corrMask(cx, cy), ccx = cx + .5, ccz = cy + .5;
             const qx = wx + (fbm2(wx * 1.3 + 2, wz * 1.3 + 5, 2) - .5) * .22, qz = wz + (fbm2(wx * 1.3 + 8, wz * 1.3 + 1, 2) - .5) * .22;
@@ -1231,7 +1255,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           r = v; gg = v * .9; b = v * .78;
           hh = .3 + n * .3 * (1 - .4 * tk) + (peb > pt ? (peb - pt) * 2.4 : 0) + (fine - .5) * .1 * (1 - .6 * tk) + .22 * sm(Math.min(1, dP / .5));
           rough = Math.round(255 * (.93 - .2 * tk));
-          if (care > 0 && !this.soko) {
+          if (this.surf) { r = v * 1.02; gg = v * .86; b = v * .66; }   // the way in: a track trodden in the earth, its grit kicked to the edges
+          else if (care > 0 && !this.soko) {
             /* kept levels: a pebble path down the tunnel, island-style (chochlaki), set in lime: river pebbles on end,
                light and dark, packed tight; either side of it packed lime earth. On the second level worn, pebbles out */
             const g = .062; let f1 = 9, f2 = 9, id = 0;
@@ -1242,10 +1267,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
               if (dd < f1) { f2 = f1; f1 = dd; id = h3(qx2, qz2, 141); } else if (dd < f2) f2 = dd;
             }
             const edge = sm(Math.min(1, (f2 - f1) / .016)), dome = Math.max(0, 1 - f1 / (g * .7));
-            const onPath = 1 - sm(Math.min(1, Math.max(0, (dP - .26) / .06))), lost = care < .9 && vn2(wx * 2.3 + 5, wz * 2.3 + 1) > .62 + .3 * care ? 1 : 0;
+            const onPath = 1 - sm(Math.min(1, Math.max(0, (dP - .26) / .06))), lost = (care < .9 || this.surf) && vn2(wx * 2.3 + 5, wz * 2.3 + 1) > (this.surf ? .6 : .62 + .3 * care) ? 1 : 0;
             const dark = id < .38, pv = (dark ? .17 + id * .12 : .44 + (id - .38) * .18) * (.55 + .45 * edge);
-            const lime = .36 + (n - .5) * .08 + (fine - .5) * .04;
-            const mortar = .38 + (fine - .5) * .04, pav = lost ? lime * .92 : mortar + (pv - mortar) * edge;
+            const lime = this.surf ? .13 + (n - .5) * .07 + (fine - .5) * .05 : .36 + (n - .5) * .08 + (fine - .5) * .04;   // (the way in: earth either side, not lime)
+            const mortar = (this.surf ? .2 : .38) + (fine - .5) * .04, pav = lost ? lime * .92 : mortar + (pv - mortar) * edge;
             const vv = lime + (pav - lime) * onPath;
             r += (vv * .99 - r) * care; gg += (vv * .97 - gg) * care; b += (vv * .92 - b) * care;
             hh += ((.3 + (lost ? 0 : .35 * dome * edge * onPath) + (n - .5) * .08) - hh) * care;
@@ -1293,8 +1318,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           }
           if (!this.soko) hh += ((fu - .5) * (h3(col, row, 59) - .5) + (fv - .5) * (h3(col, row, 61) - .5)) * .24 * (1 - .6 * wk);
           if (wk > 0) { r *= 1 - .07 * wk; gg *= 1 - .07 * wk; b *= 1 - .07 * wk; hh += (.5 - hh) * .3 * wk; rough = Math.round(rough - 255 * .24 * wk); }
-          if (this.ruin && !this.soko) { // the Mines: slabs heaved askew, and here and there one gone, bare earth and grit where it lay
-            const ru = this.ruin;
+          if ((this.ruin || this.surf) && !this.soko) { // the Mines: slabs heaved askew, and here and there one gone, bare earth and grit where it lay
+            const ru = this.surf ? .5 : this.ruin;   // (the way in's ruin, too)
             hh += ((fu - .5) * (h3(col, row, 59) - .5) + (fv - .5) * (h3(col, row, 61) - .5)) * .5 * ru;
             if (h3(col, row, 57) < .08 + .22 * ru) {
               const peb = vn2(wx * 9 + 3, wz * 9 + 11);
@@ -1424,6 +1449,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const WB = { pos: [], nrm: [], col: [] }, SB = { pos: [], nrm: [], col: [] }, bo = this.tmpO || (this.tmpO = new THREE.Object3D()), TILT = Math.atan(LEAN);
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       if (!this.isWallAt(x, y)) continue;
+      if (this.surf?.S.pillar[idx(x, y)]) continue;   // the way in's columns are their own (ruin.js)
       const low = this.lowWall(x, y), bt = !!(town && town[idx(x, y)] === 3), rw = bt ? 0 : ru;
       const sideOpen = (dx, dy) => !this.isWallAt(x + dx, y + dy);
       const sideDiff = (dx, dy) => this.isWallAt(x + dx, y + dy) && this.lowWall(x + dx, y + dy) !== low && low === false;
@@ -2412,7 +2438,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   /* one map row from the window port: glyph layer, door state, stair direction */
   updateRow(y) {
-    const row = this.port.map[y], gd = this.glyphData;
+    const row = (this.surf ? this.surf.S.cells : this.port.map)[y], gd = this.glyphData;
     let props = false;
     for (let x = 0; x < W; x++) {
       const i = idx(x, y), o = i * 4;
@@ -2440,8 +2466,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (ds === 2 && top && top !== c) ds = top.sym >= SYM_M && top.sym < SYM_W && !(top.flags & MG.HERO) ? 1 : (top.flags & MG.HERO) || isObjSym(top.sym) ? 0 : 2;
         if (ds >= 0 && this.doorState[i] !== ds) {
           if (this.doorState[i] === 2 && ds === 0 && this.visNow[i]) {   // a shut door broken in
-            this.puff(x, y, .7, 1);
-            this.sfx?.door("crash", { ...this.sfxXZ(null, x, y), shatter: (this.port?.messages || []).slice(-3).some((m) => /shatters to pieces/.test(m.text)) });
+            if (!(this.kickImpAt > now())) this.puff(x, y, .7, 1);   // (kicked in: the dust comes with the foot, acts.js)
+            const o = { ...this.sfxXZ(null, x, y), shatter: (this.port?.messages || []).slice(-3).some((m) => /shatters to pieces/.test(m.text)) }, w0 = this.kickImpAt;
+            if (this.sfx) { if (w0 > now()) this.later(w0, () => this.sfx.door("crash", o)); else this.sfx.door("crash", o); }   // (when the foot gets there)
           }
           this.doorState[i] = ds; props = true;
         }
@@ -2606,14 +2633,49 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* ---------------- post: low resolution, grain, vignette, fog, halation, AO ---------------- */
+  /* the daylight down Dlvl 1's up stair (updateWells): motes turning slowly in it, sinking, and a few midges looping
+     fast that catch it now and then. In the dust's pass (a game pixel each, tested against the scene's depth), placed
+     along the beam from its opening; nothing outside it */
+  initBeamMotes() {
+    const NM = 160, geo = new THREE.BufferGeometry(), p = new Float32Array(NM * 3), s = new Float32Array(NM);
+    for (let i = 0; i < NM; i++) { p[i * 3] = Math.random() * 2 - 1; p[i * 3 + 1] = Math.random() * 2 - 1; p[i * 3 + 2] = Math.random(); s[i] = Math.random(); }
+    geo.setAttribute("position", new THREE.BufferAttribute(p, 3)); geo.setAttribute("aSeed", new THREE.BufferAttribute(s, 1));
+    const du = this.dustMat.uniforms, pu = this.postMat.uniforms;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: du.uTime, uPx: du.uPx, uScr: du.uScr, uSub: du.uSub, tDepth: du.tDepth, uHatch: pu.uHatch, uHatchY: pu.uHatchY },
+      vertexShader: `attribute float aSeed; uniform float uTime,uPx,uHatchY; uniform vec4 uHatch; uniform vec2 uScr,uSub; varying float vB; varying vec3 vN;
+        const vec3 HD=vec3(-0.287,-0.954,0.087);
+        void main(){
+          vec3 q=position; float midge=step(0.965,aSeed);
+          q.x+=sin(uTime*0.11+aSeed*31.0)*0.22+sin(uTime*0.29+aSeed*7.0)*0.06; q.y+=cos(uTime*0.09+aSeed*17.0)*0.22;
+          q.z=fract(q.z-uTime*0.01*(0.3+aSeed)+midge*0.25*sin(uTime*0.3+aSeed*9.0));
+          vec2 o=uHatch.xy+q.xy*vec2(uHatch.z,uHatch.z*0.8);
+          vec3 w=vec3(o.x,uHatchY,o.y)+HD*(q.z*uHatchY/0.954);
+          float a=uTime*(4.0+aSeed*5.0)+aSeed*50.0;   // a midge: small quick loops, wandering
+          w+=midge*vec3(cos(a)*0.07+sin(a*0.31)*0.06,sin(a*1.27)*0.05,sin(a)*0.07);
+          float edge=smoothstep(1.1,0.55,abs(q.x))*smoothstep(1.1,0.55,abs(q.y))*smoothstep(0.02,0.15,w.y)*smoothstep(uHatchY,uHatchY-0.6,w.y);
+          float tw=0.5+0.5*sin(uTime*(0.6+1.4*aSeed)+aSeed*40.0), glint=pow(0.5+0.5*sin(uTime*7.0+aSeed*70.0),8.0);
+          vB=uHatch.w*edge*mix((0.3+0.7*tw)*0.75,0.35+1.8*glint,midge);
+          vec4 cp=projectionMatrix*viewMatrix*vec4(w,1.0);
+          gl_PointSize=uPx;
+          vec2 sp=(cp.xy/cp.w*0.5+0.5)*uScr; sp=(floor(sp/uPx)+0.5)*uPx;
+          vN=vec3(sp/uScr,cp.z/cp.w*0.5+0.5); sp-=uSub*uPx;
+          gl_Position=vec4((sp/uScr*2.0-1.0)*cp.w,cp.z,cp.w);
+        }`,
+      fragmentShader: `uniform sampler2D tDepth; varying float vB; varying vec3 vN;
+        void main(){ if(vB<0.01) discard; if(vN.z>texture2D(tDepth,vN.xy).x+0.00002) discard; gl_FragColor=vec4(pow(vec3(1.0,0.9,0.72)*vB*0.6,vec3(1.0/2.2)),1.0); }`,
+      depthTest: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Points(geo, mat); m.frustumCulled = false; this.dustScene.add(m);
+  }
   initPost() {
     const rt = this.rt, aoRT = this.aoRT;
     this.postMat = new THREE.ShaderMaterial({
-      uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaft: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaftB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
-        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: .6 }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null }, uVal: { value: 0 }, uHero: { value: new THREE.Vector2(.5, .5) }, uExpo: { value: 1 }, uSatK: { value: 0 } },
+      uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaft: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaftB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uHatch: { value: new THREE.Vector4(0, 0, 0, 0) }, uHatchY: { value: 2.3 },
+        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: 0 }, tHal: { value: null }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null }, uVal: { value: 0 }, uHero: { value: new THREE.Vector2(.5, .5) }, uExpo: { value: 1 }, uSatK: { value: 0 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
-        uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3],uShaft[4],uShaftB[4]; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
+        uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3],uShaft[4],uShaftB[4],uHatch; uniform float uHatchY; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
         uniform sampler2D tPre,tFogLo; uniform float uStage,uHaze,uPhR,uPhZ,uFar,uFogPass,uFogLo; uniform int uSteps; uniform vec4 uPh,uPhSub; uniform vec3 uPhC;   // photo mode: in two stages (its lens comes between), air to catch the light, and its light
         /* the photograph's light in the air knows nothing of shadows, so round the light the lit air lay over the floor and
            filled the subject's shadow in (a disc with none, the shadow carrying on only beyond it). The subject is what
@@ -2621,7 +2683,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         float segD_(vec3 p1,vec3 q1,vec3 p2,vec3 q2){ vec3 d1=q1-p1,d2=q2-p2,r=p1-p2; float a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),c=dot(d1,r),b=dot(d1,d2),dn=a*e-b*b;
           float s=dn>1e-6?clamp((b*f-c*e)/dn,0.0,1.0):0.0, t=(b*s+f)/e; if(t<0.0){t=0.0;s=clamp(-c/a,0.0,1.0);} else if(t>1.0){t=1.0;s=clamp((b-c)/a,0.0,1.0);} return length(p1+d1*s-p2-d2*t); }
         float phSub_(vec3 p){ if(uPhSub.w<=0.0) return 1.0; return smoothstep(uPhSub.w*0.5,uPhSub.w*1.6,segD_(p,uPh.xyz,vec3(uPhSub.x,0.0,uPhSub.y),vec3(uPhSub.x,uPhSub.z,uPhSub.y))); }
-        uniform sampler2D tScene,tAO; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu,uVal,uExpo,uSatK; uniform vec2 uHero; uniform vec3 uFlash; varying vec2 vUv;
+        uniform sampler2D tScene,tAO,tHal; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu,uVal,uExpo,uSatK; uniform vec2 uHero; uniform vec3 uFlash; varying vec2 vUv;
         float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
         float b4(vec2 a){return b2(0.5*a)*0.25+b2(a);}
@@ -2646,6 +2708,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             float hb=abs(o.y-(b.x+b.y)*0.5); bm*=mix(0.45,1.0,smoothstep(0.003,0.012+0.04*t,hb));
             s+=a.z*m*mix(1.0,bm,barK)*exp(-t*0.35); }
           return s;
+        }
+        /* daylight down the first level's up stair (updateWells): the way out is open to the sky. uHatch x, z the opening
+           (uHatchY up), z its half width, w how much. Slanting down to the west, as the flight climbs east */
+        const vec3 HD_=vec3(-0.287,-0.954,0.087);
+        float hatchAt(vec3 p){
+          if(uHatch.w<0.003||p.y>uHatchY||p.y<-0.02) return 0.0;
+          float t=(uHatchY-p.y)/0.954; vec3 o=p-HD_*t; float pe=0.03+0.05*t;
+          vec2 d=abs(o.xz-uHatch.xy);
+          return uHatch.w*smoothstep(uHatch.z+pe,uHatch.z-pe,d.x)*smoothstep(uHatch.z*0.8+pe,uHatch.z*0.8-pe,d.y);
         }
         #define FOG_STEPS 72
         #define FOG_TOP 2.0
@@ -2727,6 +2798,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 if(uHaze>0.0) sg+=uHaze*kn_*(0.3+0.9*vn3(p*vec3(0.7,0.9,0.7)+vec3(uDrift.x,-uTime*0.04,uDrift.y)))*smoothstep(FOG_TOP,0.5,p.y);
                 float ins=0.0, il=1.0; if(uIn.w>0.003) ins=insideD(p,il); sg*=uInFog; pd*=uInFog; cd*=uInFog;
                 float shd_=0.0; if(uShaft[0].z+uShaft[1].z+uShaft[2].z+uShaft[3].z>0.003){ shd_=shaftAt(p,0.25)*kn_; if(shd_>0.0) shd_*=0.75*(0.45+1.1*vn3(p*vec3(5.0,3.0,5.0)+vec3(0.0,-uTime*0.06,uTime*0.04))); }   // dust turning in the daylight
+                if(uHatch.w>0.003){ float hs_=hatchAt(p)*kn_; if(hs_>0.0) shd_+=hs_*0.9*(0.45+1.1*vn3(p*vec3(5.0,3.0,5.0)+vec3(0.0,-uTime*0.05,uTime*0.03))); }
                 float tot=sg+pd+cd+ins+shd_;
                 if(tot>0.002){
                   float dl=length(p-uLamp), lk=uLampK*pow(clamp(1.0-dl/uReach,0.0,1.0),2.0);
@@ -2787,6 +2859,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 }
               }
               if(uShaft[0].z+uShaft[1].z+uShaft[2].z+uShaft[3].z>0.003){ float sk_=shaftAt(P+vec3(0.0,0.015,0.0),1.0); if(sk_>0.001) c*=1.0+sk_*vec3(1.55,1.4,1.15); }   // where the daylight falls
+              if(uHatch.w>0.003){ float hk_=hatchAt(P+vec3(0.0,0.015,0.0)); if(hk_>0.001) c=c*(1.0+hk_*vec3(1.9,1.75,1.45))+hk_*vec3(0.05,0.045,0.035); }
             }
           }
           if(uIn.z>0.001){   // swallowed: what's outside goes dark, from the hero's feet outward
@@ -2802,14 +2875,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             fogT=max(F_.a,0.38);
           }
           c+=cauC*cauK*3.5*mix(1.0,fogT,0.4);
-          if(uHal>0.001){
-            float hs=uRes.y/260.0, hal=0.0;
-            for(int k=0;k<12;k++){
-              float a=float(k)*0.5236+(k>5?0.26:0.0), r=(k>5?7.0:3.0)*hs;
-              vec3 t=texture2D(tScene,(px+0.5+vec2(cos(a),sin(a))*r)/uRes).rgb;
-              float warm=clamp((t.r-t.b)*2.2/max(t.r,1e-3),0.0,1.0);
-              hal+=max(dot(t,vec3(0.3,0.59,0.11))-0.3,0.0)*warm*(k>5?0.45:1.0);
-            }
+          if(uHal>0.001){   // halation: the blurred glow of the bright warm parts (haloPass), as film's red layer gives
+            float hal=texture2D(tHal,(px+0.5)/uRes).r*8.7;
             c+=vec3(1.0,0.3,0.1)*hal*0.32*uHal;
           }
           }
@@ -2858,6 +2925,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         }`,
       depthTest: false, depthWrite: false,
     });
+    this.initBeamMotes();
     this.postScene = new THREE.Scene(); this.postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMat));
     /* Up to the screen. Each big pixel stays one solid colour; only the one screen pixel where two meet is
@@ -2876,12 +2944,6 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       depthTest: false, depthWrite: false,
     });
     this.upScene = new THREE.Scene(); this.upScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.upMat));
-    /* the light meter (Look, Metered light): the finished picture, small, read back now and then (meterTick) */
-    this.meterRT = new THREE.WebGLRenderTarget(64, 36, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat, depthBuffer: false });
-    this.meterScene = new THREE.Scene(); this.meterScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-      uniforms: { tIn: { value: this.postRT.texture } }, vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
-      fragmentShader: `uniform sampler2D tIn; varying vec2 vUv; void main(){ gl_FragColor=texture2D(tIn,vUv); }`, depthTest: false, depthWrite: false })));
-    this.renderer.compile(this.meterScene, this.postCam);
     this.aoMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: rt.depthTexture }, uRes: { value: new THREE.Vector2(4, 4) }, uInvProj: { value: new THREE.Matrix4() }, uProjScale: { value: 1 }, uRadius: { value: .5 }, uStrength: { value: 2.4 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
@@ -2962,6 +3024,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const t1 = performance.now();
       if (this.renderer.compileAsync) await this.renderer.compileAsync(this.scene, this.cam); else this.renderer.compile(this.scene, this.cam);
       this.scene.remove(g);
+      this.renderer.compile(this.dustScene, this.cam);   // (the motes, and the daylight's on Dlvl 1's stair)
       this.warmMs = performance.now() - t0;
       console.log(`[world3d] warmed behind the title: ${this.renderer.info.programs.length} programs, ${(t1 - t0).toFixed(0)}ms building, ${(performance.now() - t1).toFixed(0)}ms compiling`);
     } catch (e) { console.warn("[world3d] warm-up:", e); }
@@ -3092,7 +3155,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     e.anim = { fx: e.dx, fz: e.dz, vx, vz, tx, tz, t0: t + delay, dur, made: t };
     if (nx !== e.x || ny !== e.y) e.faceT = Math.atan2(nx - e.x, ny - e.y);
     if (isP && (nx !== e.x || ny !== e.y)) for (const o of this.ents) if (o !== e) this.hurry(o);   // you move on: nobody's still finishing last turn's step
-    if (e === this.P && this.sfx && (nx !== e.x || ny !== e.y) && !this.trans) this.sfx.space(this.openAt(nx, ny));   // the room's size, for the reverb (the steps come from the feet: heroFeet)
+    if (e === this.P && this.sfx && (nx !== e.x || ny !== e.y) && !this.trans) {
+      this.sfx.space(this.openAt(nx, ny));   // the room's size, for the reverb (the style frames' steps come from the feet: heroFeet)
+      if (Math.max(Math.abs(nx - e.x), Math.abs(ny - e.y)) <= 1) {   // air and tap: a tap per square walked (not a teleport or a hurtle)
+        const c = this.heroCond; this.sfx.tap({ surf: this.surfAt(nx, ny), cap: c?.cap, lev: !!(c && (c.lev || c.fly)), in: .06 }); this.heroStepped = true;
+      }
+    }
     e.x = nx; e.y = ny; e.lastMoveT = now();
   }
   /* Hermite step: from (fx, fz) leaving at (vx, vz), to (tx, tz) arriving still. k in 0..1 */
@@ -3419,7 +3487,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (c && !(c.flags & MG.HERO) && (isObjSym(c.sym) || (c.flags & MG.STATUE))) key = c.glyph + "|" + c.flags;
       const cur = this.items.get(i);
       if (cur && cur.key === key) continue;
-      if (cur) { this.items.delete(i); if (cur.kind === "boulder") goneB.push(cur); else this.dropItem(cur); }
+      if (cur) {
+        this.items.delete(i);
+        if (cur.kind === "boulder") goneB.push(cur);
+        else if (!key && x === this.ux && y === this.uy && this.floorMealNow()) { if (this.mealHold) this.dropItem(this.mealHold.it); this.mealHold = { it: cur, t: now() }; }   // eaten: it stays till the hero has eaten it (acts.js)
+        else this.dropItem(cur);
+      }
       if (!key) continue;
       const it = this.mkItemMesh(c, x, y); it.key = key; it.i = i; it.born = now(); this.fruitFall(it);
       if (it.kind === "boulder") newB.push(it);
@@ -3820,6 +3893,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   airFor() {
     // [density, height, drift, -, tint r g b, vapour, lit room keeps, dust]
     const w = this.where || {}, n = w.dname || "", d = w.depth || 1, k = this.levelKnown || 0;
+    if (this.surf) return [.35, .45, .5, 0, .8, .88, 1.05, 0, .4, .35];   // the way in: outdoors at night, a thin mist low on the ground
     if (/Sokoban/.test(n)) return [0, 1, 1, 0, 1, 1, 1, 0, 1, 0];                          // perfectly still and clear
     if (/Elemental Planes/.test(n)) return [0, 1, 1, 0, 1, 1, 1, .5, 1, 0];               // its clouds are real ones
     if (/Gnomish Mines/.test(n)) return k & 4 ? [.12, .8, .5, 0, 1.05, .95, .85, 1, 1, .7]  // a town: swept, incense at the altar
@@ -3851,6 +3925,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (w.k > .005) on.push(w);
     }
     on.sort((a, b) => Math.hypot(a.a - this.ux, a.y - this.uy) - Math.hypot(b.a - this.ux, b.y - this.uy));
+    /* the first level's up stair is the way out, open to the day: light comes down it, motes and
+       a midge or two turning in it (initBeamMotes) */
+    {
+      const wh = this.where, top = wh && wh.dnum === 0 && wh.dlevel === 1;
+      if (top && this.hatchI == null && (this.hatchI === undefined || (this.frameN || 0) % 15 === 0)) { this.hatchI = null; for (const [i, p] of this.props) if (p.key === "stairs:up") { this.hatchI = i; break; } }
+      const hi = top ? this.hatchI : null, want = hi != null && (this.visCur[hi] || 0) > .5 ? 1 : 0;
+      this.hatchK = (this.hatchK || 0) + (want - (this.hatchK || 0)) * Math.min(1, dt * 1.2);
+      if (hi == null && this.hatchK < .005) pu.uHatch.value.set(0, 0, 0, 0);
+      else {
+        if (hi != null) this.hatchAt = [hi % W + .5, ((hi / W) | 0) + .5];
+        const [cx, cz] = this.hatchAt, Y = pu.uHatchY.value;
+        // the opening over the flight's top (east), placed so the light lands on the flight and the floor west of it
+        pu.uHatch.value.set(cx - .05 + .301 * Y, cz - .091 * Y, .36, this.hatchK * .9);
+      }
+    }
     for (let q = 0; q < 4; q++) {
       const w = on[q];
       if (w) { pu.uShaft.value[q].set(w.a, w.fz, w.k, w.hw); pu.uShaftB.value[q].set(w.y0, w.y1, 0, 0); }
@@ -4221,6 +4310,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   // ------------------------------------------------------ engine reads
   poll(t) {
+    if (this.surf) { this.surfPoll(t); return; }   // the way in: the surface's map, not NetHack's
     const M = this.M, p = this.port;
     if (!M || !this.snapPtr || !p) return;
     const r = M._sdnethack_view(this.snapPtr) >>> 0;
@@ -4358,6 +4448,25 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (nm) { this.stains.setGame(nm, mv); this.wallStains.setGame(nm, mv); }
       this.stains.tick(mv); this.wallStains.tick(mv);
       this.stainU.value.y = this.heroCond.hallu ? 1 : 0; this.stainU.value.z = (mv * .618) % 1;   // (a new nonsense every turn)
+      /* air and tap (sound.js): the hero's actions that took time (patch 0042). Steps tapped as they're drawn
+         (moveEnt); anything else is one tap per command the player gave (a multi-turn search or a meal is one) */
+      const acts = M.getValue(this.wherePtr + 16, "i32");
+      if (acts !== this.actsSeen) {
+        const ks = this.port?.keySeq || 0;
+        if (this.actsSeen != null && acts > this.actsSeen && !this.heroStepped && !this.heroSwung && ks !== this.tapKey && this.P && !this.trans) {
+          const c = this.heroCond; this.sfx?.tap({ act: true, surf: this.surfAt(this.P.x, this.P.y), cap: c?.cap, lev: !!(c && (c.lev || c.fly)) });
+        }
+        if (this.actsSeen != null && acts > this.actsSeen) this.actsBump = { t, n: acts - this.actsSeen, ks };   // (a meal is told by it: actsTick)
+        this.tapKey = ks; this.actsSeen = acts; this.heroStepped = false; this.heroSwung = false;
+      }
+    }
+    /* a counted rest or search (0044): the hero sits down to it, and stays sat until they do something else that
+       takes time (acts.js) */
+    { const doing = M._sdnethack_doing ? M._sdnethack_doing() : 0, P = this.P, A = P?.act, ks = this.port?.keySeq || 0;
+      if (doing && P && !P.anim && !this.trans && !this.swal) {
+        if (!A || A.kind !== "rest" || A.end !== undefined) startAct(this, P, "rest", t, { search: doing === 2, ks });
+        else { A.search = doing === 2; A.ks = ks; }
+      } else if (A && A.kind === "rest" && A.end === undefined && this.actsBump?.t === t && this.actsBump.ks !== A.ks) A.end = t;
     }
     const al = /\b(Lawful|Neutral|Chaotic)\b/.exec(st[7]?.text || "")?.[1];
     if (al) { this.align = al; if (this.P) setAlignment(this.P.parts, al); }
@@ -4388,6 +4497,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   newLevel(ledger, ux, uy) {
+    if (this.P?.act) endAct(this.P);   // (acts.js: a meal or a rest doesn't come along)
+    for (const d of this.debris || []) { this.scene.remove(d.h); d.h.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+    this.debris = []; this.eatQ = null;
+    if (this.mealHold) { this.dropItem(this.mealHold.it); this.mealHold = null; }
     this.cameDown = this.goingDown ?? (this.ledger < 0 || ledger > this.ledger);
     this.ledger = ledger;
     this.stains.level(ledger); this.wallStains.level(ledger);   // its own blood, as dry as it's got since (blood.js)
@@ -4426,8 +4539,153 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.featSym.fill(-1); this.doorState.fill(0); this.seenStone.fill(0); this.stoneSeen.fill(0); this.stoneFresh = true; this.floraBlock.fill(0); this.visCur.fill(0); this.memCur.fill(0); this.memTgt.fill(0);
     for (let y = 0; y < H; y++) this.rowsDirty.add(y);
     this.snapEnt(this.P, ux, uy); this.ux = ux; this.uy = uy; this.camSnap = true;
-    this.arriveT = now(); const first = this.titleCard(); this.fntT = 0;
-    this.sfx?.arrive({ where: this.where, stairs: !!this.trans, down: this.cameDown, first }); this.sfx?.space(this.openAt(ux, uy));
+    this.arriveT = now(); this.fntT = 0; this.hatchI = undefined;
+    if (this.entry?.on) return;   // the way in's surface (surfStart): no card, no air of a level
+    const first = this.titleCard();
+    this.sfx?.arrive({ where: this.where, stairs: !!this.trans, down: this.cameDown, first, seed: levelSeed, wind: [this.windU.value.x, this.windU.value.y] }); this.sfx?.space(this.openAt(ux, uy));
+  }
+  /* ---------------- the way in (surface.js) ----------------
+     A new game opens above ground: a path through the trees at night to a ruined temple, the way down in it. It is a
+     level of the view's own, drawn as any other (the floors, walls, plants, lamp and letters are the level's own):
+     surfPoll feeds its map where NetHack's snapshot would be, the hero walks it a square at a time, and what they see
+     comes up out of the letters and stays. The story (winport) comes up when they're past the left of the screen;
+     closed, they go down the > as down any stairs, and the first level comes up the way every arrival does (poll,
+     newLevel: the surface's ledger is its own, so NetHack's first level is a new one, come to by the stairs).
+     Look > Tuning "The way in" turns it off; not with the cinematic camera off, nor with reduced motion. */
+  entr() { return this.entry ||= new Surface(this); }
+  /* the story's there: the walk starts; resolves when the story should come up (null: not doing it) */
+  entranceBegin() {
+    if (this.look.surface !== true || !this.look.cineC || reduceMotion || this.photo?.on) return null;   // (the surface is parked: Look > Tuning)
+    const cue = this.entr().begin(now());
+    document.body.classList.add("entering");
+    clearTimeout(this.cardTO); document.getElementById("card")?.classList.remove("show"); this.visited?.clear();
+    try { this.surfStart(); } catch (e) { console.error("[world3d] the way in", e); this.surf = null; this.entry.on = false; document.body.classList.remove("entering"); return null; }
+    return cue;
+  }
+  /* the story's closed: down the >; resolves once they're down, the game waiting till then */
+  entranceGo() {
+    const E = this.entry; if (!E?.on) return Promise.resolve();
+    return E.go(now()).then(() => document.body.classList.remove("entering"));
+  }
+  entryWalking() { return !!this.entry?.walking; }
+  entryHurry() { this.entry?.hurryStory(); }
+  entryBusy() { return !!this.entry?.busy; }
+  entrySkip() { this.entry?.skip(now()); }
+  surfStart() {
+    const S = this.surfMap ||= surfaceMap(W, H), [sx, sy] = S.path[0];
+    this.surf = { S, k: 0, next: now() + 1.6, seen: new Uint8Array(N), rooms: new Set(), lamp: [this.lampOn, this.lampCarried] };
+    this.under = null; this.underSig = "";
+    this.goingDown = true; this.viaStairs = false;   // (the camera comes down onto it, out of black, as onto any level)
+    this.newLevel(SURF_LEDGER, sx, sy);
+    // a level near the top of the main dungeon, kept (the lime-washed walls), green; not the basement
+    this.where = { dnum: 0, dlevel: 0, depth: 1, dname: "The Dungeons of Doom" };
+    this.regrow(); this.ruin = 0; this.base = 0; this.wallFull = undefined;
+    this.growth = { ...this.growth, life: 1, dead: .15 };
+    this.enterGarden(SURF_LEDGER);
+    this.mem3U.value = 0; this.glyphMat.uniforms.uOn.value = 1;   // what's not been seen is NetHack's letters, whatever the Memory look
+    for (let i = 0; i < N; i++) { const ty = S.typ[i]; this.typ[i] = ty; this.cls[i] = TYP_K[ty] ?? K.STONE; this.way[i] = S.way[i]; }
+    for (let y = 0; y < H; y++) this.rowsDirty.add(y);
+    this.lampOn = this.lampCarried = true; this.lightRadius = 2;
+    this.active = true; document.body.classList.add("playing");
+    this.updateWear(); this.updateHabitat();
+    this.surfSee(sx, sy);
+    this.computeZones();
+  }
+  /* what the hero sees from (x, y): round them as far as the lamp reaches, unless trees or a wall stand between; in a
+     room of the ruin, the whole of it (it's lit: the moon on the white stone). Seen once, it stays */
+  surfSee(x, y) {
+    const s = this.surf, S = s.S; let ch = false;
+    const see = (i) => { if (!s.seen[i]) { s.seen[i] = 1; ch = true; } };
+    const R = 2.6, blocks = (xx, yy) => { const k = this.kAt(xx, yy); return k === K.TREE || k === K.WALL; };
+    for (let yy = y - 3; yy <= y + 3; yy++) for (let xx = x - 3; xx <= x + 3; xx++) {
+      if (!inb(xx, yy) || Math.hypot(xx - x, yy - y) > R) continue;
+      // the line from the hero: a tree or wall on it hides what's beyond (but is seen itself)
+      const n = Math.max(Math.abs(xx - x), Math.abs(yy - y)); let open = true;
+      for (let q = 1; q < n && open; q++) { const px = Math.round(x + (xx - x) * q / n), py = Math.round(y + (yy - y) * q / n); if (blocks(px, py)) open = false; }
+      if (open) see(idx(xx, yy));
+    }
+    const r = S.roomOf[idx(x, y)];
+    if (r >= 0) for (const rr of r === 0 ? [0, 2] : r === 1 ? [1, 3] : [r]) if (!s.rooms.has(rr)) {
+      s.rooms.add(rr);
+      for (let i = 0; i < N; i++) if (S.roomOf[i] === rr) {
+        see(i); this.lit[i] = 1;
+        const x0 = i % W, y0 = (i / W) | 0;   // and the ground round its walls, a square out (the ruin's own setting, under its eaves)
+        for (const [dx, dy] of D8) { const xx = x0 + dx, yy = y0 + dy; if (inb(xx, yy) && S.roomOf[idx(xx, yy)] < 0 && S.typ[idx(xx, yy)]) see(idx(xx, yy)); }
+      }
+      this.computeZones();
+    }
+    if (ch) {
+      for (let i = 0; i < N; i++) { const v = s.seen[i] ? VIS.COULD | VIS.IN_SIGHT : 0; this.vis[i] = v; this.visNow[i] = v ? 1 : 0; }
+      this.entsDirty = true;
+    }
+  }
+  /* each frame, in place of NetHack's snapshot (poll) */
+  surfPoll(t) {
+    const s = this.surf, S = s.S, P = this.P, E = this.entry, last = S.path.length - 1;
+    const going = E?.phase === "go";
+    if (s.k < last && (s.k < S.waitK || going) && t >= s.next && !this.trans) {   // (they wait before the shrine's porch till the story's closed)
+      if (E?.skipT != null) { s.k = last; const [x, y] = S.path[last]; this.snapEnt(P, x, y); this.ux = x; this.uy = y; this.camSnap = true; }
+      else { s.k++; const [x, y] = S.path[s.k]; this.moveEnt(P, x, y); this.ux = x; this.uy = y; }
+      const [x, y] = S.path[s.k], [px, py] = S.path[Math.max(0, s.k - 1)];
+      s.next = t + S.step * (x !== px && y !== py ? 1.35 : 1) * (going ? .7 : 1);
+      this.surfSee(x, y); this.assignRoomLights();
+      if (x >= S.storyX) E?.cueStory();
+    }
+    if (s.k >= S.waitK) E?.cueStory();
+    for (const y of this.rowsDirty) { this.updateRow(y); this.floraRow(y); }
+    this.rowsDirty.clear();
+    if (this.propsDirty) { this.syncProps(); this.propsDirty = false; }
+    // down the >, as down any stairs: the picture goes to black on the way (leaveK), and stays black till NetHack's first level
+    if (going && s.k >= last && !this.trans && t >= s.next - S.step * .3) {
+      const how = "stairs:down", dur = stairDur(how) + .12;
+      this.trans = { mode: "out", key: how, t0: t, dur };
+      this.sfx?.stairs({ down: true, ladder: false, n: STAIR[how].n, v: STAIR[how].v, dur });
+    }
+    if (this.trans?.mode === "out" && (t - this.trans.t0 >= this.trans.dur || E?.skipT != null && t - E.skipT > .35)) this.surfEnd(t);
+  }
+  surfEnd(t) {
+    const s = this.surf; if (!s) return;
+    this.surf = null; this.surfView = null;
+    if (this.trans) this.trans.t0 = Math.min(this.trans.t0, t - this.trans.dur);   // held black till the first level
+    [this.lampOn, this.lampCarried] = s.lamp;
+    { const m = this.roomLights[0].L; m.distance = 10; m.decay = .65; m.intensity = 0; m.color.copy(this.C("#8c9eb5")); m.shadow.camera.far = 22; m.shadow.camera.updateProjectionMatrix(); }
+    this.goingDown = true; this.viaStairs = true;   // the first level is come to by the stairs (newLevel)
+    this.setMemory();
+    this.entry?.finish();
+  }
+  /* the way in's light: a moon, high in the north-west, cool and low, casting the walls' and trees' shadows across
+     the ground (one of the rooms' shadowing lights, taken for it: nothing new to compile). Everything seen stays in
+     it, so what the hero has passed stays on the screen; the lamp is the only warm thing */
+  surfMoon(t, dt) {
+    const S = this.surf.S, b = S.box, [m, ...rest] = this.roomLights;
+    m.L.position.set((b[0] + b[2]) / 2 - 13, 16, b[3] + 7); m.L.distance = 0; m.L.decay = 0;
+    m.L.shadow.camera.far = 80; if (!this.surf.moonSet) { this.surf.moonSet = true; m.L.shadow.camera.updateProjectionMatrix(); }
+    m.L.color.copy(this.C("#b9c2d2"));
+    this.surf.moonK = Math.min(1, (this.surf.moonK || 0) + dt * .8);
+    m.L.intensity = 4.2 * sm(this.surf.moonK); m.zone = null; m.level = 0;
+    for (const rl of rest) { rl.L.intensity = 0; rl.zone = null; rl.level = 0; }
+  }
+  /* the surface's walls: the ruin stands higher than anything below, its inner room highest; the walls the camera
+     looks over (with the floor behind them) low; the court's pillars whole or broken off; crumbled tops */
+  surfTop(wx, wz, low) {
+    const S = this.surf.S, x = Math.floor(wx), y = Math.floor(wz), i = idx(x, y), r = S.roomOf[i];
+    const n = fbm2(wx * .55 + 3, wz * .55 + 7, 3), crumble = sm(Math.min(1, Math.max(0, (n - .46) / .16)));
+    const st = h3(Math.floor(wx / .4), Math.floor(wz / .4), 21), st2 = h3(Math.floor(wx / .4 + .5), Math.floor(wz / .4 + .5), 23);
+    let h;
+    const sh = S.shrine;
+    if (S.pillar[i] === 2) return 2.3;
+    if (!S.pillar[i] && x >= sh[0] && x <= sh[2] && y >= sh[1] && y <= sh[3]) {   // the vault's walls: carrying it where it stands, down where it fell
+      if (y === sh[1]) return 2.05 - .35 * crumble;                                  // its back, standing highest
+      if (y === sh[3]) return VAULT_SY + .3 + .3 * (1 - crumble) - .1 * st;          // the jambs of the broken arch
+      return y === sh[3] - 1 ? VAULT_SY + .1 + .2 * (1 - crumble) : VAULT_SY + .3;   // its sides (to the haunches, the vault's curve above them)
+    }
+    if (S.pillar[i]) { const q = h3(x, y, 77); h = q < .55 ? 2.3 : .45 + q * .9; }
+    else if (r === 2) h = low ? .5 + .35 * (1 - crumble) : 2.35 - 1.25 * crumble;
+    else h = low ? .36 + .25 * (1 - crumble) : 1.5 - .95 * crumble;
+    if (!S.pillar[i] && st > .72) h -= low ? .05 : .14;   // stones gone from the top course
+    if (ORTHO.some(([dx, dy]) => inb(x + dx, y + dy) && S.arch[idx(x + dx, y + dy)])) h = Math.max(h, 2.15 + .1 * h3(x, y, 31));   // beside an arch: high enough to carry it
+    if (!S.pillar[i] && st2 > .86) h -= low ? .04 : .1;
+    return Math.max(.2, h);
   }
   /* leaving by the stairs: how far the picture has gone to black (the last 60% of the way, then held) */
   leaveK(t) {
@@ -4667,6 +4925,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.builtOnce = true;
   }
 
+  /* the next command waits (winport nh_poskey) till this turn's blows are nearly played, so what's on the screen is
+     the turn you're answering and the picture never falls behind the game (2026-12-11: in a big fight it ran
+     seconds, then minutes, behind as keys came faster than the blows could be played). A frame first, so the
+     turn's events have been drained (poll); keys pressed meanwhile wait in order. Not in photo mode, a death
+     scene or between levels, and never longer than SETTLE_MAX. */
+  settle(f0 = this.frameN || 0) {
+    const t0 = performance.now();
+    return new Promise((res) => {
+      const go = () => {
+        const back = (this.evCursor || 0) - now();
+        if (((this.frameN || 0) > f0 && back <= SETTLE_LEAD) || _hold !== null || this.fin || this.trans || !this.active || performance.now() - t0 > SETTLE_MAX) res();
+        else setTimeout(go, 8);
+      };
+      go();
+    });
+  }
+
   // ------------------------------------------------------------ frame
   /* ---------------- blows and deaths (sdnethack_events) ----------------
      A key press can bring a whole exchange at once: your blow, the reply, the pet joining in. They're
@@ -4678,6 +4953,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const t = now(); let at = Math.max(t, this.evCursor || 0), lastAgr = null, lastDur = .2, lastImp = IMPACT, heroN = 0, blowN = 0;
     const sq = this.sfx ? [] : null;   // sounds for this exchange, played once it's all laid out (a kill takes over its blow's sound)
     const rows = []; for (let k = 0; k < n; k++) { const v = fake ? fake[k] : []; if (!fake) for (let q = 0; q < 8; q++) v.push(M.getValue(this.evPtr + (k * 8 + q) * 4, "i32")); rows.push(v); }
+    /* tempo (2026-12-11): a big exchange (several fast monsters, the pet joining in) is played quicker, so a turn
+       takes about a second to watch however many blows it holds, and quicker when the next key is already typed;
+       the next command waits for it (settle) */
+    const nb = rows.filter((v) => v[0] === EV.HIT || v[0] === EV.MISS || v[0] === EV.CAST || (v[0] === EV.WAND && v[7] === WAND.ZAP)).length;
+    const f = Math.min(this.port?.keys?.length ? EAGER : 1, Math.max(.5, EXCH_S / (nb * .24 || 1)));   // (a key already waiting: quicker still)
     // who shrugs something off in this exchange (0039): a ray that only meets their shield doesn't knock them back
     const resisted = new Set(rows.filter((v) => v[0] === EV.SHIELD).map((v) => v[6] >= 0 ? "m" + v[6] : "s" + v[4] + "," + v[5]));
     let lastA = null, lastD = null;
@@ -4692,6 +4972,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
       if (type >= EV.FLY_START && type <= EV.FLY_END) { this.flyEvent(v, t); continue; }
       if (type === EV.BREAK) { this.bottleBreaks(dx, dy, did, t); continue; }
+      if (type === EV.KICK) {   // the hero kicks at a square with no monster in it (0044), and how it went (acts.js)
+        if (!this.P) continue;
+        if (lastAgr !== null) at += Math.max(.2 * f, lastDur * .58);
+        lastAgr = "hero"; lastImp = impactOf("kick"); lastDur = durOf("kick");
+        this.lunge(this.P, dx, dy, at, "kick", 0);
+        kickFx(this, dx, dy, style, at, lastImp);
+        if (sq) this.heroSwung = true;   // (its sound is the door's, or the stone's: from the messages)
+        continue;
+      }
       if (type === EV.TELE) { this.teleport(ax, ay, aid, dx, dy, lastAgr !== null && lastAgr !== "shot" ? Math.max(t, at + lastImp + .12) : t); continue; }
       if (type === EV.SHOT || type === EV.SHOT_MISS) {
         // struck at range: knocked away from where the missile or ray came from, right now
@@ -4711,9 +5000,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (type === EV.CAST) {   // a spell (0017): gathered and loosed, in turn like a blow
         const A = this.entFor(aid, ax, ay); if (!A) continue;
         const key = aid === 0 ? "hero" : "m" + aid;
-        if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2, lastDur * .7) : lastDur * .62;
+        if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2 * f, lastDur * .7) : lastDur * .62;
         lastAgr = key;
-        const mo = style === CAST.CURSE ? "point" : A === this.P ? "hcast" : "cast", sk = A === this.P ? 1 : SIZE_K[A.size ?? 2] || 1;
+        const mo = style === CAST.CURSE ? "point" : A === this.P ? "hcast" : "cast", sk = (A === this.P ? 1 : SIZE_K[A.size ?? 2] || 1) * f;
         const imp = impactOf(mo) * sk; lastDur = durOf(mo) * sk; lastImp = imp;
         const T = A === this.P ? null : this.P;
         this.lunge(A, T ? T.x : A.x + Math.sin(A.face || 0), T ? T.y : A.y + Math.cos(A.face || 0), at, mo, 0).ts = sk;
@@ -4728,8 +5017,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (style === WAND.ZAP) {
           const A = this.entFor(aid, ax, ay); if (!A) continue;
           const key = aid === 0 ? "hero" : "m" + aid;
-          if (lastAgr !== null && key !== lastAgr) at += Math.max(.2, lastDur * .7);
-          lastAgr = key; lastDur = .3;
+          if (lastAgr !== null && key !== lastAgr) at += Math.max(.2 * f, lastDur * .7);
+          lastAgr = key; lastDur = .3 * f;
           const tx = dx === A.x && dy === A.y ? A.x + Math.sin(A.face || 0) : dx, ty = dx === A.x && dy === A.y ? A.y + Math.cos(A.face || 0) : dy;
           this.lunge(A, tx, ty, at).small = true;
           const L = Math.hypot(tx - A.x, ty - A.y) || 1, ux_ = (tx - A.x) / L, uz_ = (ty - A.y) / L;
@@ -4771,7 +5060,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const key = aid === 0 ? "hero" : aid > 0 ? "m" + aid : "at" + ax + "," + ay;
       /* the same attacker's next blow (claw, claw, bite) is a combo: it winds up from where the last one's
          follow-through left it, just after that one landed. Another attacker waits for most of the last blow */
-      if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2, lastDur * .58) : lastImp + .08;
+      if (lastAgr !== null) at += key !== lastAgr ? Math.max(.2 * f, lastDur * .58) : lastImp + .08 * f;
       blowN = key === lastAgr ? blowN + 1 : 0;   // a monster's second claw comes from the other side
       lastAgr = key;
       const A = this.entFor(aid, ax, ay), D = this.entFor(did, dx, dy);
@@ -4781,7 +5070,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const [ox, oy] = inner ? this.innerDir() : [0, 0];
       let mo = "lunge";
       if (A) {
-        const hero = A === this.P, sk = hero ? 1 : SIZE_K[A.size ?? 2] || 1;
+        const hero = A === this.P, sk = (hero ? 1 : SIZE_K[A.size ?? 2] || 1) * f;
         mo = hero ? heroMotion(style) : forBody(monMotion(style), A.parts, A.type);
         /* a creature of the dark (dwellers.js "dread") opening on you: sometimes it goes quite still first, its
            head cocking over and its eyes brightening, then strikes too fast (motions.js, the beats) */
@@ -4796,8 +5085,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (inner) {
         const L = Math.hypot(ox, oy) || 1, hit = type === EV.HIT, sw = this.swal; sw.struck = at + imp;
         this.later(at + imp, () => { sw.dent = { t: now(), x: ox / L, z: oy / L, k: hit ? 1 : .3 }; if (hit) this.innerBits(ox / L, oy / L); });
-        if (hit) this.stopAt(at + imp, .065);
+        if (hit) this.stopAt(at + imp, .065 * f);
       }
+      if (sq && A === this.P && D) this.heroSwung = true;   // air and tap: this command's sound is the blow (sound.js strike), not a tap
       if (sq && D && (A === this.P || D === this.P || D.seen !== false)) sq.push([type === EV.HIT ? "hit" : "miss", { w: at, in: at + imp, ...this.sfxXZ(D, dx, dy, A, ax, ay), kind: mo, onHero: D === this.P, byHero: A === this.P, mat: this.sfxMat(D), D }]);
       const hitAt = at + imp - IMPACT;   // knock() and dodge() count IMPACT on from the time they're given
       if (A === this.P && D) this.fight = { t: at, foe: D }; else if (D === this.P && A) this.fight = { t: at, foe: A };
@@ -4806,8 +5096,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (D && !burst) { const fx = A ? A.x + .5 : ax + .5, fz = A ? A.y + .5 : ay + .5; this.later(at + imp, () => this.impactBits(D, mo, fx, fz)); }
         if (A && D && A !== D && !burst && !inner) this.bleed(D, mo, at + imp, A.x, A.y, 1, A);
         if (D === this.P) this.heroHitQ = { at: at + imp, ax: A ? A.x + .5 : ax + .5, az: A ? A.y + .5 : ay + .5 };
-        if (D === this.P) { this.heroStruck = true; this.stopAt(at + imp, .08); }
-        else if (A === this.P) this.stopAt(at + imp, .065);
+        if (D === this.P) { this.heroStruck = true; this.stopAt(at + imp, .08 * f); }
+        else if (A === this.P) this.stopAt(at + imp, .065 * f);
       } else if (D && !burst) this.dodge(D, ax, ay, hitAt);
     }
     this.evCursor = at + Math.max(.12, lastDur * .5);
@@ -4843,7 +5133,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     let m;
     if (/^This door is locked\.$/.test(s)) S.door("locked", at(door));
     else if (/^The door resists!$/.test(s)) S.door("stuck", at(door));
-    else if (/^(?:Whamm+|Thwack)!!$/i.test(s)) S.door("kick", at(door));
+    else if (/^(?:Whamm+|Thwack)!!$/i.test(s)) { const q = at(door), w0 = this.kickImpAt; if (w0 > now()) this.later(w0, () => S.door("kick", q)); else S.door("kick", q); }   // (with the foot: acts.js kickFx)
     else if (/^Klunk!  The pipes vibrate noisily\.$/.test(s)) S.sink("pipes", at(sink));
     else if (/^Klunk!$/.test(s) && this.lastDir && now() - this.lastDir.t < 8) S.sink("klunk", at(sink));
     else if (/^Flupp!|ooze gushes up from the drain!$/.test(s)) S.sink("gush", at(sink));
@@ -4994,6 +5284,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   knock(e, fx, fy, amt, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1; e.kick = { x: dx / L * amt, z: dz / L * amt, t0: at + IMPACT }; e.flinch = { x: dx / L, z: dz / L, k: (e === this.P ? .16 : .24) / Math.sqrt(e.baseScale || 1), t0: at + IMPACT }; }
   dodge(e, fx, fy, at) { const dx = e.x - fx, dz = e.y - fy, L = Math.hypot(dx, dz) || 1, sd = Math.random() < .5 ? -1 : 1; e.kick = { x: -dz / L * .1 * sd, z: dx / L * .1 * sd, t0: at + IMPACT * .6 }; e.flinch = { x: -dz / L * sd, z: dx / L * sd, k: .2 / Math.sqrt(e.baseScale || 1), duck: true, t0: at + IMPACT * .6 }; }
   stopAt(at, d) { (this.stops ||= []).push({ at, d }); }
+  clock() { return now(); }
+  slowmo(k = 1) { setRate(k); }   // (looking at a motion frame by frame: sdnethack.world.slowmo(.2))
+  propAt(x, y) { return inb(x, y) ? this.props.get(idx(x, y)) || null : null; }
   later(at, fn) { (this.timed ||= []).push({ at, fn }); }
   /* a blow that landed, and was seen to land: drops thrown off the one hit, the way the blow went (from the square
      (fx, fy) it came from) and in the pattern of what did it (blood.js launches), flying as fight bits; each
@@ -5782,11 +6075,40 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const c = crownAt(B.p);
     e.outOf = { t0: now() + B.n++ * .09, x: c.x, y: c.y, z: c.z };
   }
+  /* the hero sat down to a meal off the floor just now: the answer to "There is a newt corpse here; eat it?" */
+  floorMealNow() {
+    const used = this.mealUsed ||= new WeakSet();
+    const m = (this.port?.messages || []).slice(-12).findLast((q) => / here; eat (?:it|one)\? \[ynq\] \(n\) y$/.test(q.text || ""));
+    if (!m || used.has(m)) return false;
+    used.add(m); return true;
+  }
+  /* a meal: the eat command answered, and a turn has gone by (the meal itself, NetHack eats all at once) */
+  actsTick(t) {
+    const q = this.eatQ, b = this.actsBump, P = this.P;
+    if (q && t - q.t > 30) this.eatQ = null;
+    if (q && b && b.t >= q.t - 1e-6 && P && !this.trans) {
+      this.eatQ = null;
+      const p = P.parts, hand = p.hangs?.[1] ? 1 : p.hangs?.[0] ? 0 : 1;
+      const dur = q.stopped ? .95 : Math.min(3.6, Math.max(1.5, 1.05 + .3 * b.n));
+      const A = startAct(this, P, "eat", t, { floor: q.floor, dur, turns: b.n, taste: q.taste, stopped: q.stopped, startle: q.stopped, hand, lead: .05, n: Math.min(3, 1 + Math.floor((b.n - 1) / 4)) });   // (a gulp for every few turns of it, three at most)
+      if (q.floor) { const h = this.mealHold; if (h) { A.held = h.it; this.mealHold = null; } }
+      // (no food in the hand: the arm raising it read static; the head alone does the eating)
+    }
+    if (this.mealHold && now() - this.mealHold.t > 2) { this.dropItem(this.mealHold.it); this.mealHold = null; }
+  }
   readNews(t) {
     const port = this.port; if (!port || !this.P) return;
     const seen = this.msgSeen ||= new WeakSet();
     for (const m of port.messages) {
       if (seen.has(m)) continue; seen.add(m);
+      { // a meal (acts.js): what's eaten, how it tasted, and being interrupted
+        const ea = /^What do you want to eat\? .* ([a-zA-Z])$/.exec(m.text), ef = / here; eat (?:it|one)\? \[ynq\] \(n\) y$/.test(m.text);
+        const A = this.P.act?.kind === "eat" && this.P.act.end === undefined ? this.P.act : null;
+        if (ea || ef) this.eatQ = { t, floor: ef, letter: ea?.[1], taste: null };
+        else if (this.eatQ) { tasted(this.eatQ, m.text); if (/^You stop eating/.test(m.text)) this.eatQ.stopped = true; }
+        else if (A) { tasted(A, m.text); if (/^You stop eating/.test(m.text)) { A.stopped = true; A.startle = true; A.end ??= t; } }
+        if (/^You stop (?:waiting|searching)/.test(m.text) && this.P.act?.kind === "rest" && this.P.act.end === undefined) { this.P.act.startle = true; this.P.act.end = t; }
+      }
       this.learnWho(m.text, t);
       const dq = /^In what direction[^?]*\?.*?(\S)$/.exec(m.text); if (dq) this.lastDir = { k: dq[1], t };
       this.sfxNews(m.text);
@@ -6491,6 +6813,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           this.bitList?.push({ x: e.dx + (Math.random() - .5) * .05, y: .3, z: e.dz - .1, vx: .04, vy: .16, vz: 0, g: 0, drag: .4, life: 1.8, age: 0, c: [.8, .85, .95], add: true, sz: 2 });
         }
         if (e.pose) { poseHero(e, e.pose, e.lunge.side); e.posed = true; } else if (e.posed) { unposeHero(e); e.posed = false; }
+        if (e.act) heroAct(this, e, t, dt);   // a kick's aftermath, a meal, a rest (acts.js)
+        else lampWithHand(e, !!e.pose?.bal);
+        overlap(e, dt, !!(e.act || e.pose));   // the hood's point and a cloak trail the body (acts.js)
         if (e.parts.lash) {   // a whip's lash: it trails on the floor, and on a blow it unrolls and cracks at the tip
           const lu = e.lunge && e.lunge.motion ? (t - e.lunge.t0) / (e.lunge.ts || 1) : -1, ll = e.lunge ? Math.hypot(e.lunge.dx, e.lunge.dz) || 1 : 1;
           const S = e.lunge ? whipAt(e.lunge.motion, lu, (this.lashV ||= new THREE.Vector3()).set(e.lunge.dx / ll, 0, e.lunge.dz / ll)) : null;
@@ -6825,14 +7150,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* the map's edges never come inward past the screen's edges (soft clamp, see memory: camera-map-edges) */
-  groundHit(nx, ny) { const fp = this.fpCam, v = this.fpV; v.set(nx, ny, .5).unproject(fp).sub(fp.position).normalize(); const k = -fp.position.y / Math.min(-1e-4, v.y); return [fp.position.x + v.x * k, fp.position.z + v.z * k]; }
+  groundHit(nx, ny, y0 = 0) { const fp = this.fpCam, v = this.fpV; v.set(nx, ny, .5).unproject(fp).sub(fp.position).normalize(); const k = (y0 - fp.position.y) / Math.min(-1e-4, v.y); return [fp.position.x + v.x * k, fp.position.z + v.z * k]; }
   clampView(tx, tz, yaw, tilt, dist, pad) {
     const cam = this.cam, fp = this.fpCam;
     fp.fov = cam.fov; fp.aspect = cam.aspect; fp.near = cam.near; fp.far = cam.far; fp.updateProjectionMatrix();
     const hd = dist * Math.cos(tilt); fp.position.set(Math.sin(yaw) * hd, dist * Math.sin(tilt), Math.cos(yaw) * hd); fp.lookAt(0, .25, 0); fp.updateMatrixWorld();
     const ax = Math.cos(yaw), az = -Math.sin(yaw), fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const A = (p) => p[0] * ax + p[1] * az, F = (p) => p[0] * fx + p[1] * fz;
-    const L = A(this.groundHit(-1, 0)), Rr = A(this.groundHit(1, 0)), U = F(this.groundHit(0, 1)), D = F(this.groundHit(0, -1));
+    /* the far side: the walls of the top row stand up past the floor's edge, so it's their tops the screen keeps, and
+       the screen's top is where the film's bars leave it when things are tense (not the arrival's, which pass) */
+    const top = 1 - 2 * Math.min(.075, (this.breathPx || 0) / (this.frameH || 1)), wallTop = (this.wallFull || 1.15) + .1;
+    const L = A(this.groundHit(-1, 0)), Rr = A(this.groundHit(1, 0)), U = F(this.groundHit(0, top, wallTop)), D = F(this.groundHit(0, -1));
     const cs = [[-pad, -pad], [W + pad, -pad], [-pad, H + pad], [W + pad, H + pad]];
     const mA0 = Math.min(...cs.map(A)), mA1 = Math.max(...cs.map(A)), mF0 = Math.min(...cs.map(F)), mF1 = Math.max(...cs.map(F));
     const ta = softClamp(tx * ax + tz * az, mA0 - L, mA1 - Rr, 1.6), tf = softClamp(tx * fx + tz * fz, mF0 - D, mF1 - U, 1.6);
@@ -6859,6 +7187,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.fin) this.sceneStep(t);
     this.tape?.begin(t);
     try { this.poll(t); } catch (e) { console.error("[world3d] poll", e); }
+    this.frameN = (this.frameN || 0) + 1;   // (settle: a frame has drained the turn's events)
     if (!this.tape?.play) this.tape?.end(this.livePort);
     if (this.pointer && t - this.tipT > .2) { this.tipT = t; this.updateTip(); }
     else if (this.dirRing && this.dirRing.visible !== this.dirMode()) { this.dirRing.visible = this.dirMode(); if (this.dirRing.visible) this.dirRing.position.set(this.P.x, .02, this.P.y); }
@@ -6896,6 +7225,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           if (p.k < 0) { if (heard && p.v < -.7) this.sfx.door("slam", { ...this.sfxSq(p.i), v: Math.min(1, -p.v / 2) }); p.k = 0; p.v = Math.abs(p.v) * .3; }
           p.pivot.rotation.y = p.k * p.ang;
         }
+        if (p.rattle !== undefined) {   // kicked and held: it jumps in its frame (acts.js kickFx)
+          const u = t - p.rattle;
+          if (u > .6) p.rattle = undefined; else if (u > 0 && !reduceMotion) { const a = Math.exp(-u * 7); p.pivot.rotation.y += p.ang * .07 * Math.sin(u * 55) * a; p.pivot.position.y = .02 * Math.abs(Math.sin(u * 41)) * a; }
+          else p.pivot.position.y = 0;
+        }
       }
       if (p.tick && p.uSelf.value > .01) p.tick(t);
       if (p.water) p.water.emissiveIntensity = .3 + .12 * Math.sin(t * 2.7) + .06 * Math.sin(t * 7.3);
@@ -6914,9 +7248,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const e of this.ents) if (e.gone) { this.dropEnt(e); e.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     this.ents = this.ents.filter((e) => !e.gone);
     this.updateFlights(t); this.updateSpills(t); this.updateSwallow(dt, t);
+    updateDebris(this, t, dt);
     this.updateEnt(P, dt, t); this.ghostHero(t, dt); this.updateMinds(t, dt); this.updateWarns(t, dt);
     this.updateShards(dt, t);
-    this.updateBits(dt); this.updateFlashes(t); this.updateShields(t); this.updateShieldJuice(t); this.updateHits(t); this.updateDaze(t, dt); this.readNews(t); this.updateBeams(t);
+    this.updateBits(dt); this.updateFlashes(t); this.updateShields(t); this.updateShieldJuice(t); this.updateHits(t); this.updateDaze(t, dt); this.readNews(t); this.actsTick(t); this.updateBeams(t);
 
     // the lamp: warm, unsteady, the only warm thing here. It is there only if the hero carries a lit one.
     const hpF = Math.max(0, Math.min(1, this.hp / Math.max(1, this.hpmax)));
@@ -6980,6 +7315,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       rl.L.intensity = (1 - fk + .2 * fk * (this.look.fill ?? 1)) * (this.look.cineL ? 9 : 4.4) * (1 - (this.look.mark === "letter" ? .5 : 0) * (this.overview || 0)) * rl.level * (1 - .75 * (this.dipK || 0));
     }
     if (freed && this.zones) this.assignRoomLights();   // a light gone out: a zone waiting for one gets it
+    if (this.surf) this.surfMoon(t, dt);   // the way in: the moon, not the rooms' light
 
     // objects: how much light actually falls on them decides when they glint
     const occ = this.occ || (this.occ = new Set()); occ.clear(); occ.add(idx(P.x, P.y)); for (const e of this.ents) if (!e.dead && !e.gone) occ.add(idx(e.x, e.y));
@@ -7146,7 +7482,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.zoom > this.zoomMax) this.zoom = this.zoomMax;
     // a fight brings the camera down out of the overview too (see FIGHT_ZOOM below)
     const kc = this.kc;   // the killcam: a little lower, closer and to one side
-    const ov = kc ? 0 : sm(Math.min(1, Math.max(0, (this.zoom - 1.5) / (this.zoomMax - 1.5)))) * (1 - fkH);
+    const ov = kc || this.surf ? 0 : sm(Math.min(1, Math.max(0, (this.zoom - 1.5) / (this.zoomMax - 1.5)))) * (1 - fkH);
     // you've just taken the camera: how much is left of the view it had
     const cm = this.camFrom, cmK = cm ? Math.exp(-6 * Math.max(0, t - cm.t)) : 0; if (cm && cmK < .01) this.camFrom = null;
     const ovS = cm ? ov + (cm.ov - ov) * cmK : ov;
@@ -7159,7 +7495,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     /* far out, the pixels get finer so the whole map stays readable (in two steps; not all the way in a big
        window). Coarser looked blurry; what made it dear was the fog, now marched at the game's own grain (draw) */
     const px2 = Math.max(1, Math.round(look.px / 2));
-    let pxEff = ovS > .2 ? (innerWidth * this.frameH < 1.8e6 ? 1 : px2) : ovS > .06 ? px2 : look.px;
+    /* (with a margin either side of each step, so a zoom near one isn't re-pixelated back and forth as danger brings
+       the camera in a little and lets it out: 2026-12-11, Sokoban zoomed out "jerks a few pixels a lot") */
+    const T_ = [.06, .2]; let tier = this.pxTier ?? (ovS > .2 ? 2 : ovS > .06 ? 1 : 0);
+    while (tier < 2 && ovS > T_[tier] + .025) tier++;
+    while (tier > 0 && ovS < T_[tier - 1] - .025) tier--;
+    this.pxTier = tier;
+    let pxEff = tier === 2 ? (innerWidth * this.frameH < 1.8e6 ? 1 : px2) : tier === 1 ? px2 : look.px;
     if (this.rec && pxEff !== look.px && !this.recFits(pxEff)) pxEff = look.px;   // recording: only whole screen pixels
     if (pxEff !== (this.pxEff || look.px) && this.rt && this.upMat) { this.pxEff = pxEff; this.resize(); }
     let tilt = ((look.tilt - (nudge * 7 + fk * 4) * (1 - ov) - (kc ? 5 * (1 - .8 * kc.high) : 0)) * (1 - ov) + 86 * ov) * Math.PI / 180;
@@ -7184,7 +7526,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // leaving by the stairs, the camera goes a little way with you: in after you going down, up going up
     const tro = this.trans?.mode === "out" ? this.trans : null, lv = tro ? sm(Math.min(1, (t - tro.t0) / tro.dur)) : 0;
     const dPull = dOwn + (Math.min(dOwn, base * FIGHT_ZOOM) - dOwn) * fkH;
-    const dist = dPull * (1 - .05 * punch * (1 - ov)) * (1 + (this.cameDown ? .55 : -.3) * arrK * arrK) * (1 + (tro && tro.key.endsWith(":up") ? .14 : -.16) * lv);
+    /* the way in: the whole of the surface on the screen, from the game's own angle (and down the stairs, in after the hero) */
+    const sv = this.surf ? (() => { const b = this.surf.S.box, sw = b[2] - b[0] + 1, sh = b[3] - b[1] + 1.5;
+      return { d: Math.max(sw / (2 * tanh * asp), sh * Math.sin(tilt) / (2 * tanh)), x: (b[0] + b[2]) / 2, z: (b[1] + b[3]) / 2 + .4 }; })() : null;
+    this.surfView = sv;
+    const dist = sv ? sv.d * (1 + .3 * arrK * arrK) * (1 - .3 * lv) : dPull * (1 - .05 * punch * (1 - ov)) * (1 + (this.cameDown ? .55 : -.3) * arrK * arrK) * (1 + (tro && tro.key.endsWith(":up") ? .14 : -.16) * lv);
     this.sfx?.view(Math.max(0, Math.min(1, Math.log(dist / (base * FIGHT_ZOOM)) / Math.log(4))), Math.max(0, Math.min(1, (1 - this.zoom) / (1 - ZOOM_IN))));   // the camera is the microphone; pull = how far you've leaned in yourself
     this.camDist = dist; this.camAuto = fkH > .001 || nudge > .02 || fin > .001 || arrK > .001 || punch > .001;   // (is it doing anything by itself?)
     // the danger is over (the angle and aim have all but come back): out again, but no further than the default
@@ -7194,7 +7540,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.camTilt = tilt;
     const flt = this.camFloat(t, dt, ov), sway = reduceMotion || this.floatK > .001 ? 0 : .08, hd = dist * Math.cos(tilt);   // (the old slow sway stands in when the float is off)
     cam.far = dist * 2 + 30; cam.updateProjectionMatrix();
-    if (look.edge) { const c2 = this.clampView(this.camTarget.x, this.camTarget.z, this.camYaw, tilt, dist, .5), ik = sm(this.inK = (this.inK || 0) + ((this.swal && !this.swal.out ? 1 : 0) - (this.inK || 0)) * Math.min(1, dt * 1.8));   // (swallowed, there's no map to keep in view)
+    if (sv) this.camLook.set(sv.x + (this.camTarget.x - sv.x) * lv * .6, 0, sv.z + (this.camTarget.z - sv.z) * lv * .6);
+    else if (look.edge) { const c2 = this.clampView(this.camTarget.x, this.camTarget.z, this.camYaw, tilt, dist, .5), ik = sm(this.inK = (this.inK || 0) + ((this.swal && !this.swal.out ? 1 : 0) - (this.inK || 0)) * Math.min(1, dt * 1.8));   // (swallowed, there's no map to keep in view)
       this.camLook.set(c2[0] + (this.camTarget.x - c2[0]) * ik, 0, c2[1] + (this.camTarget.z - c2[1]) * ik); } else this.camLook.copy(this.camTarget);
     if (ov > 0) { this.camLook.x += (W / 2 + .5 - this.camLook.x) * ov; this.camLook.z += (H / 2 - this.camLook.z) * ov; }
     if (punch > 0 && this.punch.x != null) { const lk = .12 * punch * (1 - ov); this.camLook.x += (this.punch.x - this.camLook.x) * lk; this.camLook.z += (this.punch.z - this.camLook.z) * lk; }   // a kill: the camera leans toward it
@@ -7266,22 +7613,72 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      A lit room's whitewash came out flat white; this brings the exposure down until it keeps its tone, by up to
      METER_MIN stops, and never up: the dark is never made brighter than the game draws it. The dark's own light
      (ambient, the hero's faint glow) is raised by as much as the exposure drops, so what only it lights stays as it
-     was. Read back without stalling (readRenderTargetPixelsAsync), four times a second; the frame loop eases toward it */
+     was. Measured four times a second; the frame loop eases toward it.
+     Measured without the game ever waiting on the GPU: right after a frame is drawn, a snapshot of the canvas
+     (createImageBitmap: a copy on the GPU, nothing read back here) goes to a worker, which shrinks it to 64×36 and
+     reads it back on its own thread, then hands the pixels over. (2026-12-10: reading back on the page, three.js's
+     readRenderTargetPixelsAsync and a fenced pixel buffer alike, stalled the page 50-110 ms whenever the GPU was
+     busy, several times a second: the stutter in play, worst in the desktop app.) */
   meterTick(t, fade) {
-    if (this.meterBusy || t < (this.meterAt || 0) || fade > .6 || this.trans) return;
-    this.meterAt = t + .25; this.meterBusy = true;
-    const r = this.renderer, buf = this.meterBuf ||= new Uint8Array(64 * 36 * 4), E0 = this.expoE || 0, k = 1 / Math.max(.4, 1 - fade);
-    r.setRenderTarget(this.meterRT); r.render(this.meterScene, this.postCam);
-    r.readRenderTargetPixelsAsync(this.meterRT, 0, 0, 64, 36, buf).then(() => {
-      this.meterBusy = false;
-      const lit = [];
-      for (let i = 0; i < buf.length; i += 4) { const l = Math.max(.299 * buf[i] + .587 * buf[i + 1] + .114 * buf[i + 2], .78 * Math.max(buf[i], buf[i + 1], buf[i + 2])) * k; if (l > 14) lit.push(l); }   // (lamplight is bright though little of it is green)
-      if (lit.length < 40) { this.expoGoal = 0; return; }
-      lit.sort((a, b) => a - b);
-      const hi = Math.max(.05, Math.min(1, lit[Math.floor(lit.length * .93)] / 255)), e = 2.2 * Math.log2(METER_TO / hi) * .8;   // (the picture is gamma-encoded: 2.2 to stops)
-      const g = Math.min(0, Math.max(METER_MIN, E0 + Math.max(-1, Math.min(1, e))));
-      if (Math.abs(g - (this.expoGoal || 0)) > .08) this.expoGoal = g;
-    }, () => { this.meterBusy = false; });
+    if (this.meterBusy || t < (this.meterAt || 0) || fade > .6 || this.trans || typeof createImageBitmap !== "function") return;
+    if (!this.meterWorker) {
+      try {
+        const src = `onmessage = (e) => { const b = e.data, c = (self.c ||= new OffscreenCanvas(64, 36).getContext("2d", { willReadFrequently: true }));
+          c.drawImage(b, 0, 0, 64, 36); b.close(); const d = c.getImageData(0, 0, 64, 36).data; postMessage(d, [d.buffer]); };`;
+        this.meterWorker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+        this.meterWorker.onmessage = (e) => { this.meterBusy = false; this.meterRead(e.data, this.meterE0, this.meterK); };
+        this.meterWorker.onerror = () => { this.meterBusy = false; this.meterOff = true; };
+      } catch (e) { this.meterOff = true; }
+    }
+    if (this.meterOff) return;
+    this.meterAt = t + .25; this.meterE0 = this.expoE || 0; this.meterK = 1 / Math.max(.4, 1 - fade); this.meterBusy = true;
+    createImageBitmap(this.renderer.domElement).then((b) => this.meterWorker.postMessage(b, [b]), () => { this.meterBusy = false; });
+  }
+  meterRead(buf, E0, k) {
+    const lit = [];
+    for (let i = 0; i < buf.length; i += 4) { const l = Math.max(.299 * buf[i] + .587 * buf[i + 1] + .114 * buf[i + 2], .78 * Math.max(buf[i], buf[i + 1], buf[i + 2])) * k; if (l > 14) lit.push(l); }   // (lamplight is bright though little of it is green)
+    if (lit.length < 40) { this.expoGoal = 0; return; }
+    lit.sort((a, b) => a - b);
+    const hi = Math.max(.05, Math.min(1, lit[Math.floor(lit.length * .93)] / 255)), e = 2.2 * Math.log2(METER_TO / hi) * .8;   // (the picture is gamma-encoded: 2.2 to stops)
+    const g = Math.min(0, Math.max(METER_MIN, E0 + Math.max(-1, Math.min(1, e))));
+    if (Math.abs(g - (this.expoGoal || 0)) > .08) this.expoGoal = g;
+  }
+
+  /* Halation (Look, Tuning; off by default since 2026-12-10): a warm glow round the bright warm parts of the picture.
+     It used to be twelve single taps in two rings round each pixel, so a small bright highlight (a glint on water, a
+     shiny head) came out as a ring of separate red dots round it. Now the bright warm parts are taken out at a
+     quarter of the picture's size (every pixel counted: 4×4 taps for each), blurred both ways, and looked up. */
+  haloPass(renderer) {
+    const H = this.halo ||= (() => {
+      const half = renderer.extensions.has("EXT_color_buffer_float"), vs = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`;
+      const mk = () => new THREE.WebGLRenderTarget(4, 4, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false });
+      const pre = new THREE.ShaderMaterial({ uniforms: { tIn: { value: null }, uSrc: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
+        fragmentShader: `uniform sampler2D tIn; uniform vec2 uSrc,uOut; varying vec2 vUv;
+          void main(){ vec2 s=uSrc/uOut, o=floor(vUv*uOut)*s; float h=0.0;
+            for(int i=0;i<4;i++) for(int j=0;j<4;j++){ vec3 t=texture2D(tIn,(o+(vec2(float(i),float(j))+0.5)*s*0.25)/uSrc).rgb;
+              float warm=clamp((t.r-t.b)*2.2/max(t.r,1e-3),0.0,1.0); h+=max(dot(t,vec3(0.3,0.59,0.11))-0.3,0.0)*warm; }
+            gl_FragColor=vec4(h/16.0,0.0,0.0,1.0); }` });
+      const blur = new THREE.ShaderMaterial({ uniforms: { tIn: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
+        fragmentShader: `uniform sampler2D tIn; uniform vec2 uDir; varying vec2 vUv;
+          void main(){ float h=texture2D(tIn,vUv).r;   // a gaussian, nine taps half a sigma apart
+            h+=(texture2D(tIn,vUv+uDir).r+texture2D(tIn,vUv-uDir).r)*0.8825;
+            h+=(texture2D(tIn,vUv+uDir*2.0).r+texture2D(tIn,vUv-uDir*2.0).r)*0.6065;
+            h+=(texture2D(tIn,vUv+uDir*3.0).r+texture2D(tIn,vUv-uDir*3.0).r)*0.3247;
+            h+=(texture2D(tIn,vUv+uDir*4.0).r+texture2D(tIn,vUv-uDir*4.0).r)*0.1353;
+            gl_FragColor=vec4(h/4.898,0.0,0.0,1.0); }` });
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pre), scene = new THREE.Scene(); quad.frustumCulled = false; scene.add(quad);
+      return { a: mk(), b: mk(), pre, blur, quad, scene };
+    })();
+    const qW = Math.max(4, Math.ceil(this.rtW / 4)), qH = Math.max(4, Math.ceil(this.rtH / 4));
+    if (H.a.width !== qW || H.a.height !== qH) { H.a.setSize(qW, qH); H.b.setSize(qW, qH); }
+    const sig = Math.max(1, this.rtH / 260);   // the old rings' reach (3 and 7 pixels in a picture 260 tall), in quarter pixels
+    H.quad.material = H.pre; H.pre.uniforms.tIn.value = this.rt.texture; H.pre.uniforms.uSrc.value.set(this.rt.width, this.rt.height); H.pre.uniforms.uOut.value.set(qW, qH);
+    renderer.setRenderTarget(H.a); renderer.render(H.scene, this.postCam);
+    H.quad.material = H.blur; H.blur.uniforms.tIn.value = H.a.texture; H.blur.uniforms.uDir.value.set(sig * .5 / qW, 0);
+    renderer.setRenderTarget(H.b); renderer.render(H.scene, this.postCam);
+    H.blur.uniforms.tIn.value = H.b.texture; H.blur.uniforms.uDir.value.set(0, sig * .5 / qH);
+    renderer.setRenderTarget(H.a); renderer.render(H.scene, this.postCam);
+    return H.a.texture;
   }
 
   /* the picture, from the world as it stands */
@@ -7307,6 +7704,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     /* far out the pixels are finer than the game's own (look.px), and the fog's march, done for every one of them,
        was most of the frame. So it's marched once per pixel of the game's own size, into a small picture of its
        own, and the post pass looks it up there (smoothly: fog is soft). Close in it's marched where it's used */
+    if (pm.uHal.value > .001) pm.tHal.value = this.haloPass(renderer);
     const pxNow = this.pxEff || this.look.px;
     if (pm.uFog.value > .5 && pxNow < this.look.px && !this.fogFull) {
       const k = pxNow / this.look.px, fw = Math.max(16, Math.ceil(this.rtW * k)), fh = Math.max(12, Math.ceil(this.rtH * k));
@@ -7317,9 +7715,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       pm.uFogPass.value = 0; pm.uRes.value.set(this.rtW, this.rtH); pm.tFogLo.value = this.fogLoRT.texture; pm.uFogLo.value = 1;
     }
     renderer.setRenderTarget(this.postRT); renderer.render(this.postScene, this.postCam);
-    if (this.look.expo !== false) this.meterTick(t, pm.uFade.value);
     renderer.setRenderTarget(null); renderer.render(this.upScene, this.postCam);
     renderer.autoClear = false; renderer.render(this.dustScene, cam); renderer.autoClear = true;
+    if (this.look.expo !== false) this.meterTick(t, pm.uFade.value);   // (the finished frame: the canvas is snapshotted)
     if (this.grabNow && this.stillCb) { this.grabNow = false; try { this.stillCb(renderer.domElement.toDataURL("image/jpeg", .9)); } catch (e) { console.warn("still", e); } }
   }
 
@@ -7401,6 +7799,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     canvas.addEventListener("pointerup", (e) => {
       if (!downAt) return; const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]), btn = downAt[2]; downAt = null;
       if (moved > 10 || !this.port || !this.active) return;
+      if (this.entry?.on) { if (this.entry.busy) this.entrySkip(); else if (this.port.textOpen) this.port.pushKey(27); else this.entryHurry(); return; }   // the way in: no map under the click yet
       const c = this.cellAt(e.clientX, e.clientY); if (!c) return;
       /* a click on the map while a text box waits for a key (the first farlook's tip): it closes the box, and
          if NetHack then asks for a position, the click answers that too */
@@ -7595,13 +7994,25 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* ---------------- look controls (remembered per viewer) ---------------- */
+  // (LOOK_PLAYER, at the top: the ones players see)
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: Math.max(2, Math.min(6, Math.round(innerHeight / 270))), grain: .6, tilt: 54, yaw: 0, mem: true, memo: "letters", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 50, hal: .6, edge: true, ss: false, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 2 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
+    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 50, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 40, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 6 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
       if (s && s.long !== undefined) { if (s.long && s.longWas) [s.lens, s.tilt] = s.longWas; delete s.long; delete s.longWas; }   // the Long lens switch (2026-12-09, removed): back to the lens and tilt from before it
-      if (s && s.v === 2) { Object.assign(look, s); if (s.mem === false && !s.memo) look.memo = "none"; }
+      // players keep only what Look shows them; the tuning (localhost only, index.html) stays at the defaults above
+      if (s && !document.body.classList.contains("dev")) for (const k of Object.keys(s)) if (!LOOK_PLAYER.has(k)) delete s[k];
+      // 2026-12-10, before the first Steam build: built memory, smooth edges and 2px pixels became the defaults; a saved
+      // pixel size, smoothing and memory from before go back to them, once
+      if (s && s.v === 2) { delete s.px; delete s.ss; delete s.memo; delete s.mem; s.v = 3; }
+      // then tilt 50° and a 40mm lens (were 54° and 50mm): kept only where someone had set their own
+      if (s && s.v === 3) { if (s.tilt === 54) delete s.tilt; if (s.lens === 50) delete s.lens; s.v = 4; }
+      // then halation off (its ring of taps made red dots round small highlights; now a smooth glow when it's on)
+      if (s && s.v === 4) { if (s.hal === .6) delete s.hal; s.v = 5; }
+      // then halation at 10% (the user's choice, the same day)
+      if (s && s.v === 5) { if (s.hal === 0) delete s.hal; s.v = 6; }
+      if (s && s.v === 6) Object.assign(look, s);
     } catch (e) { /* no storage */ }
     const save = () => { try { localStorage.setItem("sdnethack-game-look", JSON.stringify(look)); } catch (e) { /* no storage */ } };
     const bindRange = (id, key, fmt, apply) => {
@@ -7635,6 +8046,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cExpo", "expo", () => {});
     bindCheck("cFloat", "float", () => {});
     bindCheck("cGlint", "glint", () => {});
+    bindCheck("cEntrance", "surface", () => {});   // (the way in above ground: parked, 2026-12-14)
     bindCheck("cBlood", "blood", (v) => { this.stainU.value.x = v ? 1 : 0; });
     bindCheck("cActs", "acts", () => this.hideActs?.());
     { const el = $("#cFig"); if (el) { el.value = String(look.fig); el.addEventListener("change", () => { look.fig = +el.value || 1; save(); }); } }

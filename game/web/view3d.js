@@ -185,7 +185,7 @@ export class View3D extends TextView {
     this.overlayEl.className = "overlay side" + (how === 0 ? " ro" : "");
     this.wireOverlay();
   }
-  showText(lines, title, { pre = false } = {}) {
+  showText(lines, title, { pre = false, legacy = false } = {}) {
     // NetHack lists a pile underfoot in a window, not a message: the standing-on hint says how many
     const tl = (lines || []).map((l) => (l.text || "").trim()).filter(Boolean);
     const th = tl.findIndex((t) => /^Things that are here/.test(t)), pile = th < 0 ? [] : tl.slice(th + 1);
@@ -199,7 +199,7 @@ export class View3D extends TextView {
     html += `<div class="foot"><span class="info"></span><span class="where"></span><button data-key="27"><kbd>Esc</kbd>close</button></div>`;
     this.footerExtra = "";
     this.openOverlay(html);
-    this.overlayEl.className = pre ? "overlay text scores" : "overlay side text";
+    this.overlayEl.className = pre ? "overlay text scores" : "overlay side text" + (legacy ? " legacy" : "");
     this.wireOverlay();
   }
   /* "What do you want to eat? [fg or ?*]": the items it suggests, on the right, like a menu.

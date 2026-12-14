@@ -268,6 +268,12 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
   const g = world.growth; if (!g || (g.life <= 0 && g.dead <= 0)) return;
   setFresh(g.fresh || 0);
   const A = new Acc(), total = g.life + g.dead * .5, pAlive = g.life / Math.max(1e-6, g.life + g.dead);
+  if (world.surf) {   // the way in: outdoors, under the sky (surfaceFlora)
+    surfaceFlora(world, c, A, cellRng, K, pAlive);
+    const m = A.mesh(world.floraMat || (world.floraMat = floraMaterial(world)));
+    if (m) group.add(m);
+    c.floraMesh = m || null; return;
+  }
   for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
     const k = world.kAt(x, y); if (k !== K.ROOM && k !== K.CORR) continue;
     if (world.floraBlock[y * COLNO + x]) continue;   // something lies here: keep it in plain sight
@@ -329,4 +335,72 @@ export function buildFloraChunk(world, c, group, cellRng, K) {
   const m = A.mesh(world.floraMat || (world.floraMat = floraMaterial(world)));
   if (m) group.add(m);
   c.floraMesh = m || null;   // (world3d regrowFlora swaps it alone when something is put down or picked up)
+}
+
+/* The way in (surface.js): the ground outside. Grass everywhere it's ground, thick, with ferns and bushes in it and
+   flowers here and there, longer the further from the path; low along the path's edges; growing up round the trees'
+   feet; in the ruin, in the joints of its paving and at the feet of its walls, and down its walls from their tops,
+   more on the walls that face the camera. The same plants as below, in the same light, only many more of them */
+function surfaceFlora(world, c, A, cellRng, K, pAlive) {
+  const S = world.surf.S, W = COLNO;
+  for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
+    const i = y * W + x, k = world.kAt(x, y), gnd = S.ground[i], rnd = cellRng(x, y, 31);
+    const nearPath = DIRS.some(([dx, dy]) => world.kAt(x + dx, y + dy) === K.CORR);
+    const at = (m) => [x + m + rnd() * (1 - 2 * m), y + m + rnd() * (1 - 2 * m)];
+    const dead = () => rnd() > pAlive;
+    if (gnd) {
+      const lush = gnd === 2 ? 1 : .55, big = nearPath ? .75 : 1;
+      for (let q = Math.round((12 + rnd() * 6) * lush); q > 0; q--) { const [ax, az] = at(.03); tuft(A, rnd, ax, az, rnd() * 6.28, (.15 + rnd() * .14) * big, dead()); }
+      for (let q = Math.round((2 + rnd() * 2) * lush); q > 0; q--) { const [ax, az] = at(.1); fern(A, rnd, ax, az, rnd() * 6.28, (.24 + rnd() * .16) * big, dead()); }
+      if (!nearPath && rnd() < .45 * lush) { const [ax, az] = at(.2); shrub(A, rnd, ax, az, rnd() * 6.28, .26 + rnd() * .14, dead()); }
+      for (let q = rnd() < .5 ? 1 + (rnd() * 2 | 0) : 0; q > 0; q--) { const [ax, az] = at(.1); flower(A, rnd, ax, az, .11 + rnd() * .05); }
+    } else if (k === K.CORR) {
+      // the path's edges: the grass comes up to it, low, where there's ground beside
+      for (const [dx, dy] of DIRS) {
+        const nk = world.kAt(x + dx, y + dy); if (!(nk === K.ROOM && S.ground[(y + dy) * W + x + dx]) && nk !== K.TREE) continue;
+        for (let q = 2 + (rnd() * 2 | 0); q > 0; q--) {
+          const along = (rnd() - .5) * .9, inset = .4 + rnd() * .08;
+          tuft(A, rnd, x + .5 + (dx ? dx * inset : along), y + .5 + (dy ? dy * inset : along), Math.atan2(-dy, -dx), .08 + rnd() * .05, dead());
+        }
+      }
+    } else if (k === K.TREE) {
+      // round a tree's foot
+      for (let q = 3 + (rnd() * 3 | 0); q > 0; q--) { const a = rnd() * 6.28, r = .22 + rnd() * .26; tuft(A, rnd, x + .5 + Math.cos(a) * r, y + .5 + Math.sin(a) * r, a, .13 + rnd() * .08, dead()); }
+      for (let q = 1 + (rnd() * 2 | 0); q > 0; q--) { const a = rnd() * 6.28, r = .25 + rnd() * .2; fern(A, rnd, x + .5 + Math.cos(a) * r, y + .5 + Math.sin(a) * r, a, .22 + rnd() * .12, dead()); }
+      if (rnd() < .5) { const a = rnd() * 6.28, r = .3 + rnd() * .15; shrub(A, rnd, x + .5 + Math.cos(a) * r, y + .5 + Math.sin(a) * r, a, .24 + rnd() * .1, dead()); }
+    } else if (k === K.ROOM || k === K.DOOR || k === K.FEAT) {
+      // the ruin's paving: grass in its joints, ferns at the walls' feet
+      if (k !== K.FEAT && rnd() < .55) for (let q = 1 + (rnd() * 3 | 0); q > 0; q--) { const [ax, az] = at(.06); tuft(A, rnd, ax, az, rnd() * 6.28, .08 + rnd() * .07, dead()); }
+      for (const [dx, dy] of DIRS) {
+        if (!world.isWallAt(x + dx, y + dy) || rnd() > (dy > 0 ? .35 : .75)) continue;
+        const along = (rnd() - .5) * .8;
+        let ax = x + .5 + (dx ? dx * .36 : along), az = y + .5 + (dy ? dy * .36 : along);
+        if (world.wallIns?.()) { const ins = world.insetAt(x + dx, y + dy, dx ? (dx > 0 ? 0 : 1) : ax - x, dy ? (dy > 0 ? 0 : 1) : az - y); ax += ins[0]; az += ins[1]; }
+        const away = Math.atan2(-dy, -dx);
+        if (rnd() < .6) fern(A, rnd, ax, az, away, .22 + rnd() * .1, dead()); else tuft(A, rnd, ax, az, away, .15, dead());
+      }
+    }
+  }
+  // from the vault's broken edge: roots and ivy hanging into the way in (surface.js vaultEdge)
+  for (const [ex, ey, ez] of S.vaultEdge || []) {
+    if (ex < c.x0 || ex >= c.x1 || ez < c.y0 || ez >= c.y1) continue;
+    const rnd = cellRng(Math.floor(ex * 7), Math.floor(ez * 7), 41);
+    for (let q = 1 + (rnd() * 2 | 0); q > 0; q--) strand(A, rnd, ex + (rnd() - .5) * .12, ey, ez + .01, 0, 1, .02, ey * (.35 + rnd() * .5), rnd() > pAlive);
+  }
+  // down the ruin's walls from their tops: ivy, thick on the faces the camera sees
+  for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
+    if (!world.isWallAt(x, y)) continue;
+    const rnd = cellRng(x, y, 37);
+    for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+      const fk = world.kAt(x + dx, y + dy); if (fk === K.WALL || fk === K.STONE) continue;
+      const n = Math.floor(rnd() * (dy > 0 ? 6 : dy < 0 ? 2 : 4));
+      for (let q = 0; q < n; q++) {
+        const u = .08 + rnd() * .84;
+        const ins = world.insetAt ? world.insetAt(x, y, dx ? (dx > 0 ? 1 : 0) : u, dy ? (dy > 0 ? 1 : 0) : u) : [0, 0];
+        const fx = (dx ? x + (dx > 0 ? 1 : 0) : x + u) + ins[0], fz = (dy ? y + (dy > 0 ? 1 : 0) : y + u) + ins[1];
+        const top = world.wallTop(fx - dx * .001, fz - dy * .001, world.lowWall(x, y)) - .03, d = rnd() > pAlive;
+        strand(A, rnd, fx, top, fz, dx, dy, world.lean ?? .075, top * (.35 + rnd() * .6), d);
+      }
+    }
+  }
 }

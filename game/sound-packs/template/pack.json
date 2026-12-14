@@ -1,0 +1,1042 @@
+{
+  "format": 1,
+  "name": "My sound pack",
+  "author": "",
+  "license": "",
+  "_help": "Fill in files (paths inside this folder; several = picked in turn) for the sounds you cover, delete the rest. gain_db raises or lowers one. Every sound used needs its source and licence in credits. See ../README.md and ../EVENTS.md.",
+  "credits": [
+    {
+      "file": "",
+      "title": "",
+      "author": "",
+      "source": "",
+      "license": ""
+    }
+  ],
+  "sounds": {
+    "air.dungeon": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "Always: the air of the dungeon, under everything. Long, even, no events in it (it's woven: played in stretches from anywhere in the file, crossfaded). Not on Dlvl 1-2 (the kept top levels have none); light on 3-4, darker deeper."
+    },
+    "air.gehennom": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "Always, in Gehennom instead of air.dungeon. Played whole, as a loop."
+    },
+    "tap.stone": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero steps onto a square of dressed stone (a room's floor). One per square walked. The most frequent sound in the game: make it tiny."
+    },
+    "tap.dirt": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step in a corridor (packed earth)."
+    },
+    "tap.wood": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step in a doorway (the sill)."
+    },
+    "tap.cobble": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step on Minetown's cobbles."
+    },
+    "tap.rubble": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step in the Gnomish Mines."
+    },
+    "tap.gravel": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step in Sokoban."
+    },
+    "tap.ice": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "A step on ice."
+    },
+    "tap.act": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "Any other command that takes time and has no sound of its own (search, pick up, eat, quaff, wield, wait...). One per command, even when it lasts several turns."
+    },
+    "tap.lev": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The same while levitating or flying: nothing underfoot."
+    },
+    "strike": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero's attack: every melee blow, hit or miss, at the moment it lands."
+    },
+    "notes.flute": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: wooden flute, magic flute.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "notes.french_horn": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: tooled horn, frost horn, fire horn.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "notes.trumpet": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: bugle.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "notes.orchestral_harp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: wooden harp, magic harp.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "notes.tinkle_bell": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: bell, Bell of Opening.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "notes.taiko_drum": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "The hero plays notes on: leather drum, drum of earthquake.",
+      "notes": {
+        "A": [],
+        "B": [],
+        "C": [],
+        "D": [],
+        "E": [],
+        "F": [],
+        "G": []
+      }
+    },
+    "air_crackles": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The air crackles around ….\""
+    },
+    "alarm": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"An alarm sounds!\""
+    },
+    "angry_drone": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear an angry drone.\""
+    },
+    "angry_snakes": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The iron bars are dissolved!\""
+    },
+    "angry_voice": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear an angry voice:\""
+    },
+    "applause": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the studio audience applaud!\""
+    },
+    "avian_screak": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "bang_weapon_side": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Bang!  You hit with the broad side of …!\""
+    },
+    "bars_clink": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (mthrowu.c)"
+    },
+    "bars_clonk": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (mthrowu.c)"
+    },
+    "bars_flapp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (mthrowu.c)"
+    },
+    "bars_whang": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (mthrowu.c)"
+    },
+    "bars_whap": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (mthrowu.c)"
+    },
+    "bees": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear bees in your …bonnet!\""
+    },
+    "blast": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a blast.\""
+    },
+    "boing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Boing!\""
+    },
+    "bolt_of_lightning": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"A bolt of lightning strikes down at you from above!\""
+    },
+    "bone_rattle": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… rattles noisily.\""
+    },
+    "boomerang_klonk": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Klonk!\""
+    },
+    "boulder_drop": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a boulder ….\""
+    },
+    "bovine_bellow": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "bovine_moo": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "bubble_rising": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"A large bubble rises to the surface and pops.\""
+    },
+    "bugle_playing_reveille": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a bugle playing reveille!\""
+    },
+    "buzz": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "canine_howl": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… throws back … head and lets out a blood curdling …!\""
+    },
+    "canine_whine": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "canine_yelp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "chain_shatters": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The chain shatters!\""
+    },
+    "chains_rattling_gears_turning": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear chains rattling and gears turning.\""
+    },
+    "chirp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "clank": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… can no longer hold … shield!\""
+    },
+    "clanking_pipe": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear clanking from the pipes...\""
+    },
+    "clash": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Clash!\""
+    },
+    "cockatrice_hiss": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear hissing.\""
+    },
+    "cough": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a cough.\""
+    },
+    "courtly_conversation": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "cracking_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… breaks out of … armor!\""
+    },
+    "crackling_of_hellfire": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the crackling of hellfire.\""
+    },
+    "crash_door": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Crash!  … a secret door!\""
+    },
+    "crash_throne_destroyed": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"CRASH!  You destroy it.\""
+    },
+    "crash_through_floor": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear … crash through the ….\""
+    },
+    "crashing_boulder": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a CRASH! beneath you.\""
+    },
+    "crashing_rock": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Crash!  The ceiling collapses around you!\""
+    },
+    "crashing_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a crashing sound.\""
+    },
+    "croc_bellow": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "crumbling_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The boulder falls apart.\""
+    },
+    "crunching_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a crunching sound.\""
+    },
+    "crushing_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a crushing sound.\""
+    },
+    "deafening_roar_atmospheric": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a deafening roar!\""
+    },
+    "destroy_web": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The web is destroyed!\""
+    },
+    "distant_thunder": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the rumble of distant thunder...\""
+    },
+    "divine_music": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a divine music...\""
+    },
+    "door_crash_open": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… smashes down a door.\""
+    },
+    "door_open": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… opens a door.\""
+    },
+    "door_unlock_and_open": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… unlocks and opens a door.\""
+    },
+    "drain_noises": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear loud noises coming from the drain.\""
+    },
+    "dry_throat_rattle": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a dry rattle nearby.\""
+    },
+    "egg_cracking": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a muffled ….\""
+    },
+    "egg_splatting": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a muffled ….\""
+    },
+    "elephant_trumpet": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "equine_neigh": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "equine_whicker": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "equine_whinny": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "explosion": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a … explosion.\""
+    },
+    "faint_chime": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a faint chime...\""
+    },
+    "faint_sloshing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a faint sloshing sound.\""
+    },
+    "faint_splashing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear faint splashing.\""
+    },
+    "feline_meow": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "feline_mew": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "feline_purr": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "feline_yelp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "feline_yowl": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "furious_bubbling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The fountain bubbles furiously for a moment, then calms.\""
+    },
+    "gear_turn": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear N tumbler… click and N gear… turn.\""
+    },
+    "gears_turning_chains_rattling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear gears turning and chains rattling.\""
+    },
+    "glass_crashing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a muffled ….\""
+    },
+    "glass_shattering": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a muffled ….\""
+    },
+    "groan": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "groans_and_moans": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear groans and moans everywhere.\""
+    },
+    "growl": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "grunt": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "guards_footsteps": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the footsteps of a guard on patrol.\""
+    },
+    "gurgle": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "gushing_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a gushing sound.\""
+    },
+    "heart_beat": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear your heart beat.\""
+    },
+    "hiss": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "hollow_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear door\""
+    },
+    "horn_being_played": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a horn being played ….\""
+    },
+    "iron_ball_hits_you": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The iron ball smacks into you!\""
+    },
+    "item_tumble_downwards": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear … tumble downwards.\""
+    },
+    "jabberwock_burble": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "kaablamm_of_mine": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"KAABLAMM!!!  … …… off!\""
+    },
+    "kaboom": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"KABOOM!!  … was booby-trapped!\""
+    },
+    "kaboom_boom_boom": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Kaboom!!!  Boom!!  Boom!!\""
+    },
+    "kaboom_door_explodes": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"KABOOM!!  You see a door explode.\""
+    },
+    "kadoom_boulder_falls_in": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"KADOOM!  The boulder falls in!\""
+    },
+    "kerplunk_boulder_gone": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Kerplunk!  You no longer feel ….\""
+    },
+    "kick_door_it_crashes_open": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"As you kick the door, it crashes open!\""
+    },
+    "kick_door_it_shatters": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"As you kick the door, it shatters to pieces!\""
+    },
+    "klick": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Klick!\""
+    },
+    "klunk": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Klunk!\""
+    },
+    "klunk_pipe": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Klunk!  The pipes vibrate noisily.\""
+    },
+    "laughter": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear laughter.\""
+    },
+    "loud_click": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a loud click!\""
+    },
+    "loud_crash": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The drawbridge disintegrates!\""
+    },
+    "loud_pop": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"A large bubble rises to the surface and pops.\""
+    },
+    "loud_splash": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The portcullis of the drawbridge falls into the …!\""
+    },
+    "low_buzzing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a low buzzing.\""
+    },
+    "low_hum": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a low hum.\""
+    },
+    "maniacal_laughter": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear … ….\""
+    },
+    "masticating_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a masticating sound.\""
+    },
+    "mon_chugging_potion": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a chugging sound.\""
+    },
+    "monster_behind_boulder": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a monster behind ….\""
+    },
+    "mutter_imprecations": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… mutters imprecations against shoplifters.\""
+    },
+    "mutter_incantation": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear someone muttering an incantation.\""
+    },
+    "orc_grunt": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "potion_crash_and_break": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Crash!\""
+    },
+    "ring_in_drain": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the ring bouncing down the drainpipe.\""
+    },
+    "ripping_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… … tears apart!\""
+    },
+    "snarl": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c, sounds.c)"
+    },
+    "roar": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the roaring of an angry bear!\""
+    },
+    "rumbling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear rumbling ….\""
+    },
+    "rushing_wind_noise": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a … nearby.\""
+    },
+    "rustling_paper": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear the pages make an unpleasant … sound.\""
+    },
+    "sad_wailing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear … ….\""
+    },
+    "sceptor_pounding": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "scratching": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear scratching noises.\""
+    },
+    "scream": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a scream!\""
+    },
+    "sewer_song": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear snatches of song from among the sewers...\""
+    },
+    "shriek": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "shrill_whistle": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You feel rushing air tickle your ….\""
+    },
+    "sinister_laughter": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear sinister laughter as you fall asleep...\""
+    },
+    "sizzling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a… splash.\""
+    },
+    "slurping_sound": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a slurping sound.\""
+    },
+    "smashing_and_crushing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear smashing and crushing.\""
+    },
+    "snakes_hissing": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear … hissing!\""
+    },
+    "soft_click": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a soft click.\""
+    },
+    "soft_crackling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"The … freezes for a moment.\""
+    },
+    "someone_bowling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear someone bowling.\""
+    },
+    "someone_searching": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear someone searching.\""
+    },
+    "someone_summoning": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear someone summoning something, and … ….\""
+    },
+    "someone_yells": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear someone yell:\""
+    },
+    "splash": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a splash.\""
+    },
+    "splat_egg": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Splat!  … is hit with … egg!\""
+    },
+    "squawk": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "squeak": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "squeak_A": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_B": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_B_flat": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_C": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_D": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_D_flat": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_E": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_E_flat": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_F": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_F_sharp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_G": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeak_G_sharp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (trap.c)"
+    },
+    "squeal": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c, sounds.c)"
+    },
+    "squelch": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Squelch!\""
+    },
+    "stone_breaking": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear stone breaking.\""
+    },
+    "stone_crumbling": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear stone crumbling.\""
+    },
+    "swoosh": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a swoosh.\""
+    },
+    "sword_blade_rings": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"Shkinng!\""
+    },
+    "thud": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"… armor falls around …!\""
+    },
+    "thump": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a thump.\""
+    },
+    "thunderclap": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a nearby thunderclap.\""
+    },
+    "tumbler_click": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear N tumbler… click and N gear… turn.\""
+    },
+    "typing_noise": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a faint typing noise.\""
+    },
+    "wail": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "wailing_of_the_banshee": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"the wailing of the Banshee...\""
+    },
+    "wall_of_force": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"A wall of force smashes down around you!\""
+    },
+    "yelp": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "see EVENTS.md (sounds.c)"
+    },
+    "zap": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a … zap.\""
+    },
+    "zap_then_explosion": {
+      "files": [],
+      "gain_db": 0,
+      "_when": "e.g. \"You hear a zap and an explosion ….\""
+    }
+  }
+}

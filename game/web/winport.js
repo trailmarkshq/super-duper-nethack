@@ -107,6 +107,7 @@ export class WinPort {
   // ------------------------------------------------------------------ input
   pushKey(code) {
     this.lastKey = code;   // (the way a blow went, swallowed: world3d innerDir)
+    this.keySeq = (this.keySeq || 0) + 1;   // each input the player gives (world3d: one tap per command)
     if (this.keyWaiter && !this.held) { const w = this.keyWaiter; this.keyWaiter = null; w(code); }
     else this.keys.push(code);
   }
@@ -115,7 +116,7 @@ export class WinPort {
   // anywhere else (menus, prompts) it's dropped, as tty has no mouse there.
   pushClick(x, y, mod) {
     if (this.held || !this.wantClick || !this.keyWaiter || this.keys.length) return false;
-    const w = this.keyWaiter; this.keyWaiter = null; w({ x, y, mod });
+    const w = this.keyWaiter; this.keyWaiter = null; this.keySeq = (this.keySeq || 0) + 1; w({ x, y, mod });
     return true;
   }
   nextKey() {
@@ -295,7 +296,7 @@ export class WinPort {
   shim_exit_nhwindows(str) {
     if (str) this.addMessage(str);
     this.ended = true;
-    this.addMessage("— The game is over. Reload the page to play again. —", ATR.DIM);
+    this.addMessage("— Press any key to return to the title. —", ATR.DIM);
     this.onEnded?.();
   }
 
@@ -340,7 +341,14 @@ export class WinPort {
       if (win.lines.some((l) => /^\s*No\s+Points\s+Name/.test(l.text || ""))) {
         const lines = win.lines.slice(win.lines.findIndex((l) => (l.text || "").trim()));
         await this.showText(lines, "High scores", { pre: true });
-      } else if (win.lines.length) await this.showText(win.lines);
+      } else if (win.lines.length) {
+        /* a new game's story (flags.legacy): above ground, it comes up once the hero has walked past the left of the
+           screen; closed, they go down, the game waiting for it as for a stair walk (world3d entranceBegin, surface.js) */
+        const cue = /^It is written in the Book of\b/.test((win.lines.find((l) => (l.text || "").trim())?.text || "").trim()) ? this.view.world?.entranceBegin?.() : null;
+        if (cue) await cue;
+        await this.showText(win.lines, "", cue ? { legacy: true } : {});
+        if (cue) await this.view.world.entranceGo();
+      }
     }
   }
 
@@ -398,8 +406,12 @@ export class WinPort {
     // a click that closed a text box just before (the farlook tip) picks the square NetHack now asks for
     const pc = this.pendingClick; this.pendingClick = null;
     let k;
-    if (pc && !this.keys.length && performance.now() - pc.t < 2000 && this.M?._sdnethack_getpos?.()) { this.wantClick = false; k = pc; }
+    const mark = this.settleMark?.(), getpos = !!this.M?._sdnethack_getpos?.();
+    if (pc && !this.keys.length && performance.now() - pc.t < 2000 && getpos) { this.wantClick = false; k = pc; }
     else try { k = await this.nextKey(); } finally { this.wantClick = false; }
+    /* a command, not a square picked: it waits till the picture has caught up with the turn it answers (world3d
+       settle), however fast it was typed. Asked here, after the key, so a click is still taken meanwhile */
+    if (!getpos && this.settle && !this.hungUp) await this.settle(mark);
     this.retireMessages();
     if (typeof k === "object") {
       this.M.setValue(xp, k.x, "i16");   // coordxy is int16_t

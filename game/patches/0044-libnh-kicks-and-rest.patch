@@ -1,0 +1,258 @@
+diff --git a/include/extern.h b/include/extern.h
+index e4c07b822..75976e0d9 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4057,6 +4057,16 @@ extern void free_nhuuid(void);
+ #define RH_EV_BREAK 13    /* a potion's bottle breaks (patch 0028) */
+ #define RH_EV_TELE 14     /* someone teleports, on the level or off it (patch 0037) */
+ #define RH_EV_SHIELD 15   /* NetHack's shield effect: someone resists (patch 0039) */
++#define RH_EV_KICK 16     /* the hero kicks at x,y, no monster there (patch 0044); outcome last */
++#define RH_KICK_THING 0   /* something there took it: an object, a feature, a tree */
++#define RH_KICK_AIR 1     /* "You kick at empty space." */
++#define RH_KICK_STRAIN 2  /* "Dumb move!  You strain a muscle." */
++#define RH_KICK_OUCH 3    /* "Ouch!  That hurts!" */
++#define RH_KICK_HOLDS 4   /* the door holds: WHAMM!! */
++#define RH_KICK_BROKEN 5  /* the door crashes open (broken) */
++#define RH_KICK_SHATTER 6 /* the door shatters to pieces (no door) */
++#define RH_KICK_BOOM 7    /* the door was booby-trapped */
++#define RH_KICK_SPLASH 8  /* water or lava splashed */
+ #define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
+ #define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
+ #define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+@@ -4092,6 +4102,12 @@ extern void sdnethack_shield(coordxy, coordxy, int);
+ #define SDNETHACK_SHIELD_KIND(k) (sdnethack_shield_kind = (k))
+ #define SDNETHACK_SHIELD(x, y, k) sdnethack_shield((x), (y), (k))
+ #define SDNETHACK_STEP(m, x, y) sdnethack_step((m), (x), (y))
++extern void sdnethack_kick(coordxy, coordxy);
++extern void sdnethack_kick_is(int);
++extern void sdnethack_kick_blow(int, struct monst *, coordxy, coordxy);
++#define SDNETHACK_KICK(x, y) sdnethack_kick((x), (y))
++#define SDNETHACK_KICK_IS(o) sdnethack_kick_is(o)
++#define SDNETHACK_KICK_BLOW(t, m, x, y) sdnethack_kick_blow((t), (m), (x), (y))
+ extern int sdnethack_worm_links(int *, int);
+ extern int sdnethack_level_known(void);
+ extern int sdnethack_death_how;
+@@ -4105,6 +4121,9 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_TELE_SEEN(m) 0
+ #define SDNETHACK_TELE(m, x, y, s, g) do { } while (0)
+ #define SDNETHACK_STEP(m, x, y) do { } while (0)
++#define SDNETHACK_KICK(x, y) do { } while (0)
++#define SDNETHACK_KICK_IS(o) do { } while (0)
++#define SDNETHACK_KICK_BLOW(t, m, x, y) do { } while (0)
+ #define SDNETHACK_SHIELD_KIND(k) ((void) 0)
+ #define SDNETHACK_SHIELD(x, y, k) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+diff --git a/src/dokick.c b/src/dokick.c
+index a399aca03..0b870dd8a 100644
+--- a/src/dokick.c
++++ b/src/dokick.c
+@@ -153,6 +153,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+ 
+     if (Levitation && !rn2(3) && verysmall(mon->data)
+         && !is_flyer(mon->data)) {
++        SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+         pline("Floating in the air, you miss wildly!");
+         exercise(A_DEX, FALSE);
+         (void) passive(mon, uarmf, FALSE, 1, AT_KICK, FALSE);
+@@ -205,9 +206,11 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+             if (mon->data == &mons[PM_SHADE] && !specialdmg) {
+                 /* doesn't matter whether it would have hit or missed,
+                    and shades have no passive counterattack */
++                SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+                 Your("%s %s.", kick_passes_thru, mon_nam(mon));
+                 break; /* skip any additional kicks */
+             } else if (tmp > kickdieroll) {
++                SDNETHACK_KICK_BLOW(RH_EV_HIT, mon, x, y);
+                 You("kick %s.", mon_nam(mon));
+                 sum = damageum(mon, uattk, specialdmg);
+                 (void) passive(mon, uarmf, (sum != M_ATTK_MISS),
+@@ -215,6 +218,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+                 if ((sum & M_ATTK_DEF_DIED))
+                     break; /* Defender died */
+             } else {
++                SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+                 missum(mon, uattk, (tmp + armorpenalty > kickdieroll));
+                 (void) passive(mon, uarmf, FALSE, 1, AT_KICK, FALSE);
+             }
+@@ -237,6 +241,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+         if (!rn2((i < j / 10) ? 2 : (i < j / 5) ? 3 : 4)) {
+             if (martial())
+                 goto doit;
++            SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+             Your("clumsy kick does no damage.");
+             (void) passive(mon, uarmf, FALSE, 1, AT_KICK, FALSE);
+             return;
+@@ -260,6 +265,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+         && !mon->mstun && !mon->mconf && !mon->msleeping
+         && mon->data->mmove >= 12) {
+         if (!nohands(mon->data) && !rn2(martial() ? 5 : 3)) {
++            SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+             pline("%s blocks your %skick.", Monnam(mon),
+                   clumsy ? "clumsy " : "");
+             (void) passive(mon, uarmf, FALSE, 1, AT_KICK, FALSE);
+@@ -267,6 +273,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+         } else {
+             maybe_mnexto(mon);
+             if (mon->mx != x || mon->my != y) {
++                SDNETHACK_KICK_BLOW(RH_EV_MISS, mon, x, y);
+                 (void) unmap_invisible(x, y);
+                 pline("%s %s, %s evading your %skick.", Monnam(mon),
+                       (can_teleport(mon->data) && !noteleport_level(mon))
+@@ -284,6 +291,7 @@ kick_monster(struct monst *mon, coordxy x, coordxy y)
+             }
+         }
+     }
++    SDNETHACK_KICK_BLOW(RH_EV_HIT, mon, x, y);
+     kickdmg(mon, clumsy);
+ }
+ 
+@@ -865,10 +873,12 @@ kick_dumb(coordxy x, coordxy y)
+ {
+     exercise(A_DEX, FALSE);
+     if (martial() || ACURR(A_DEX) >= 16 || rn2(3)) {
++        SDNETHACK_KICK_IS(RH_KICK_AIR);
+         You("kick at empty space.");
+         if (Blind)
+             feel_location(x, y);
+     } else {
++        SDNETHACK_KICK_IS(RH_KICK_STRAIN);
+         pline("Dumb move!  You strain a muscle.");
+         exercise(A_STR, FALSE);
+         set_wounded_legs(RIGHT_SIDE, 5 + rnd(5));
+@@ -883,6 +893,7 @@ kick_ouch(coordxy x, coordxy y, const char *kickobjnam)
+     int dmg;
+     char buf[BUFSZ];
+ 
++    SDNETHACK_KICK_IS(RH_KICK_OUCH);
+     pline("Ouch!  That hurts!");
+     exercise(A_DEX, FALSE);
+     exercise(A_STR, FALSE);
+@@ -936,13 +947,16 @@ kick_door(coordxy x, coordxy y, int avrg_attrib)
+                 You("kick the door.");
+             exercise(A_STR, FALSE);
+             gm.maploc->doormask = D_NODOOR;
++            SDNETHACK_KICK_IS(RH_KICK_BOOM);
+             b_trapped("door", FOOT);
+         } else if (ACURR(A_STR) > 18 && !rn2(5) && !shopdoor) {
++            SDNETHACK_KICK_IS(RH_KICK_SHATTER);
+             Soundeffect(se_kick_door_it_shatters, 50);
+             pline("As you kick the door, it shatters to pieces!");
+             exercise(A_STR, TRUE);
+             gm.maploc->doormask = D_NODOOR;
+         } else {
++            SDNETHACK_KICK_IS(RH_KICK_BROKEN);
+             Soundeffect(se_kick_door_it_crashes_open, 50);
+             pline("As you kick the door, it crashes open!");
+             exercise(A_STR, TRUE);
+@@ -960,6 +974,7 @@ kick_door(coordxy x, coordxy y, int avrg_attrib)
+         if (Blind)
+             feel_location(x, y); /* we know we hit it */
+         exercise(A_STR, TRUE);
++        SDNETHACK_KICK_IS(RH_KICK_HOLDS);
+         /* note: this used to be unconditional "WHAMMM!!!" but that has a
+            fairly strong connotation of noise that a deaf hero shouldn't
+            hear; we've kept the extra 'm's and one of the extra '!'s */
+@@ -1383,6 +1398,8 @@ dokick(void)
+     wake_nearby(FALSE);
+     u_wipe_engr(2);
+ 
++    if (!mtmp)
++        SDNETHACK_KICK(x, y); /* the view: the hero kicks at x,y (patch 0044) */
+     if (!isok(x, y)) {
+         gm.maploc = &gn.nowhere;
+         kick_ouch(x, y, "");
+@@ -1443,6 +1460,7 @@ dokick(void)
+     (void) unmap_invisible(x, y);
+     if ((is_pool(x, y) || gm.maploc->typ == LAVAWALL) ^ !!u.uinwater) {
+         /* objects normally can't be removed from water by kicking */
++        SDNETHACK_KICK_IS(RH_KICK_SPLASH);
+         You("splash some %s around.",
+             hliquid(is_pool(x, y) ? "water" : "lava"));
+         /* pretend the kick is fast enough for lava not to burn */
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index b1eb3074a..dd3e31be8 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1062,6 +1062,49 @@ sdnethack_wand(struct monst *zapper, struct monst *target, int x, int y, int wha
+     rh_ev[n][7] = what;
+ }
+ 
++/* A kick (patch 0044).  At a monster, it's a blow like any other: a hit or
++   a miss with AT_KICK, from the square the hero kicked at (the monster may
++   have jumped aside by now).  At anything else, an RH_EV_KICK at that
++   square, and how it went in the last int (RH_KICK_*), set by dokick.c as
++   it says so.  Only ever the hero's own kick, which they just made. */
++static int rh_kick_n = -1;
++static const struct attack rh_kick_attk = { AT_KICK, AD_PHYS, 1, 4 };
++
++void
++sdnethack_kick(coordxy x, coordxy y)
++{
++    int n = rh_ev_n;
++
++    rh_kick_n = -1;
++    sdnethack_event(RH_EV_KICK, &gy.youmonst, &gy.youmonst);
++    if (rh_ev_n == n)
++        return;
++    rh_ev[n][4] = x;
++    rh_ev[n][5] = y;
++    rh_ev[n][6] = -2; /* nobody: a square */
++    rh_ev[n][7] = RH_KICK_THING;
++    rh_kick_n = n;
++}
++
++void
++sdnethack_kick_is(int outcome)
++{
++    if (rh_kick_n >= 0 && rh_kick_n < rh_ev_n && rh_ev[rh_kick_n][0] == RH_EV_KICK)
++        rh_ev[rh_kick_n][7] = outcome;
++}
++
++void
++sdnethack_kick_blow(int type, struct monst *mon, coordxy x, coordxy y)
++{
++    int n = rh_ev_n;
++
++    sdnethack_attack(type, &gy.youmonst, mon, &rh_kick_attk, (struct obj *) 0);
++    if (rh_ev_n == n)
++        return;
++    rh_ev[n][4] = x;
++    rh_ev[n][5] = y;
++}
++
+ /* A potion's bottle breaks (patch 0028): on someone's head, or on the floor
+    (mtmp is null).  Recorded just before NetHack says so, and only where it
+    does: the hero's own head, or a square the hero can see.  Nothing about
+@@ -1296,6 +1339,32 @@ sdnethack_where(int *buf)
+     return 1;
+ }
+ 
++/* what the hero is doing over several turns (patch 0044): 1 resting, 2
++   searching (a counted '.' or 's', between its turns), else 0.  The player
++   typed the count; the view only shows them settling down to it. */
++EMSCRIPTEN_KEEPALIVE int sdnethack_doing(void);
++
++int
++sdnethack_doing(void)
++{
++    const struct ext_func_tab *f = 0;
++    struct Cmd_bind *b;
++
++    if (!program_state.in_moveloop || gm.multi <= 0 || svc.context.mv
++        || svc.context.run || svc.context.travel || !gc.cmd_key)
++        return 0;
++    for (b = gc.Cmd.cmdbinds; b; b = b->next)
++        if ((uchar) b->key == (uchar) gc.cmd_key) {
++            f = b->cmd;
++            break;
++        }
++    if (f && f->ef_funct == donull)
++        return 1;
++    if (f && f->ef_funct == dosearch)
++        return 2;
++    return 0;
++}
++
+ const char *
+ sdnethack_dname(void)
+ {

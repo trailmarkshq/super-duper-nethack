@@ -61,8 +61,10 @@ fi
 #                 default would bake the builder's home path into the binary).
 #   EMCC_CFLAGS   the hints' list minus -Werror: emscripten 7 flags warnings
 #                 that 5.0.0 doesn't expect (e.g. -Wunused-but-set-global).
+#                 SND_LIB_WEBPORT: the web port's sound library (patch 0043),
+#                 so NetHack's sound calls are compiled in and reach the page.
 make CROSS_TO_WASM=1 NO_NHUUID=1 HACKDIR=/ \
-    EMCC_CFLAGS="-Wall -DNO_SIGNAL -O3"
+    EMCC_CFLAGS="-Wall -DNO_SIGNAL -DSND_LIB_WEBPORT -O3"
 
 cp targets/wasm/nethack.js targets/wasm/nethack.wasm "$ROOT/web/"
 echo "built: $(ls -la "$ROOT/web/nethack.wasm" | awk '{print $5}') bytes -> game/web/"

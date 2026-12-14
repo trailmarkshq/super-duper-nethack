@@ -36,6 +36,10 @@ const DRY_FROM = 12, DRY_BY = 320;   // turns: red to brown; after DRY_BY it's b
 const PAL = [
   [[66, 11, 9], [34, 16, 12]],      // blood
   [[100, 94, 38], [54, 50, 24]],    // ichor
+  [[16, 18, 22], [24, 26, 30]],     // water dampness
+  [[16, 12, 10], [28, 24, 21]],     // scorch / lightning char
+  [[178, 206, 236], [135, 165, 198]], // frost / rime
+  [[58, 66, 26], [38, 42, 24]],     // acid etch
 ];
 
 const FAMILY = {
@@ -104,7 +108,8 @@ export class Stains {
     t.colorSpace = THREE.SRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
     this.levels = new Map();   // ledger -> every stain made there
     this.list = []; this.live = []; this.turn = 0; this.game = null; this.ledger = null;
-    this.dirty = null;   // [row0, row1) of stain pixels to redraw and send up
+    this.dirty = null;   // [row0, row1) fallback or per-tile-row mask
+    this.dirtyBand = new Uint8Array(Math.ceil(h / S)); this.dirtyAny = false;
   }
 
   /* a new game (another hero, or the turn went back): the stains of the last one go */
@@ -112,6 +117,7 @@ export class Stains {
     const old = (this.game != null && key !== this.game) || turn < this.turn - 1;
     this.game = key;
     if (old) { this.levels.clear(); this.turn = turn; if (this.ledger != null) this.level(this.ledger); }
+    return old;
   }
   /* arriving on a level: its own stains, as dry as they've got since */
   level(ledger) {
@@ -119,10 +125,14 @@ export class Stains {
     let L = this.levels.get(ledger); if (!L) this.levels.set(ledger, (L = []));
     this.list = L; this.live = [];
     this.dry.clearRect(0, 0, this.w, this.h);
-    for (const s of L) { if (this.turn - s.t >= DRY_BY) this.draw(this.dry, s, 1, 0); else this.live.push(s); }
+    for (const s of L) {
+      if (s.fade > 0 && this.turn - s.t >= s.fade) continue;
+      if (!s.fade && this.turn - s.t >= DRY_BY) this.draw(this.dry, s, 1, 0);
+      else this.live.push(s);
+    }
     this.redrawAll();
   }
-  redrawAll() { this.dirty = [0, this.h]; this.flush(true); }
+  redrawAll() { this.dirtyBand.fill(1); this.dirtyAny = true; this.flush(true); }
 
   /* the turn moved: the live stains dry a step (redrawn only when it shows: a few steps of wet and of colour) */
   tick(turn) {
@@ -133,57 +143,92 @@ export class Stains {
     for (const s of this.live) {
       const st = this.stage(s);
       if (st !== s.st) { s.st = st; this.mark(s); }
-      if (turn - s.t >= DRY_BY) this.draw(this.dry, s, 1, 0); else keep.push(s);
+      if (s.fade > 0) {
+        if (turn - s.t >= s.fade) { const j = this.list.indexOf(s); if (j >= 0) this.list.splice(j, 1); continue; }
+        keep.push(s);
+      } else if (turn - s.t >= DRY_BY) this.draw(this.dry, s, 1, 0);
+      else keep.push(s);
     }
     this.live = keep;
     this.flush();
   }
   ages(s) {
     const a = Math.max(0, this.turn - s.t);
-    return [sm((a - DRY_FROM) / (DRY_BY - DRY_FROM)), 1 - sm((a - WET_HOLD) / (WET_GONE - WET_HOLD))];
+    const wh = s.wetHold ?? WET_HOLD, wg = s.wetGone ?? WET_GONE;
+    const w = wg <= wh ? 0 : 1 - sm((a - wh) / (wg - wh));
+    const al = s.fade > 0 ? 1 - sm((a - (s.hold ?? 0)) / Math.max(1, s.fade - (s.hold ?? 0))) : 1;
+    return [sm((a - DRY_FROM) / (DRY_BY - DRY_FROM)), w, al];
   }
-  stage(s) { const [d, w] = this.ages(s); return Math.round(d * 14) * 8 + (this.hasWet ? Math.round(w * 6) : 0); }
+  stage(s) {
+    const [d, w, al] = this.ages(s);
+    if (s.fade > 0) return Math.round(al * 3);
+    return Math.round(d * 14) * 8 + (this.hasWet ? Math.round(w * 6) : 0);
+  }
   mark(s) {
-    const S = this.S, r0 = Math.max(0, Math.floor(s.bb[1] * S) - 2), r1 = Math.min(this.h, Math.ceil(s.bb[3] * S) + 2);
-    if (!this.dirty) this.dirty = [r0, r1]; else { this.dirty[0] = Math.min(this.dirty[0], r0); this.dirty[1] = Math.max(this.dirty[1], r1); }
+    const S = this.S, b0 = Math.max(0, Math.floor((s.bb[1] * S - 2) / S)), b1 = Math.min(this.dirtyBand.length, Math.ceil((s.bb[3] * S + 2) / S));
+    for (let b = b0; b < b1; b++) this.dirtyBand[b] = 1;
+    if (b1 > b0) this.dirtyAny = true;
   }
 
-  /* the rows marked: the baked dry stains, the live ones over them, into the texture's rows */
+  /* the rows marked: the baked dry stains, the live ones over them, into the texture's rows (one upload per contiguous band) */
   flush(all) {
-    if (!this.dirty) return;
-    const [r0, r1] = this.dirty, w = this.w, h = r1 - r0, S = this.S; this.dirty = null;
-    if (h <= 0) return;
-    const C = this.col, Wt = this.wet;
-    C.clearRect(0, r0, w, h); C.drawImage(this.dryC, 0, r0, w, h, 0, r0, w, h);
-    C.save(); C.beginPath(); C.rect(0, r0, w, h); C.clip();
-    if (Wt) { Wt.clearRect(0, r0, w, h); Wt.save(); Wt.beginPath(); Wt.rect(0, r0, w, h); Wt.clip(); }
-    for (const s of this.live) {
-      if (s.bb[3] * S < r0 - 2 || s.bb[1] * S > r1 + 2) continue;
-      const [d, wt] = this.ages(s);
-      this.draw(C, s, d, 0);
-      if (Wt && wt > 0) this.draw(Wt, s, 0, wt);
+    if (!this.dirtyAny) return;
+    this.dirtyAny = false;
+    const S = this.S, w = this.w, C = this.col, Wt = this.wet, D = this.data, rw = this.tw * 4, hw = w * 4;
+    const bands = [];
+    if (all) {
+      this.dirtyBand.fill(0);
+      bands.push([0, this.h]);
+    } else {
+      const db = this.dirtyBand;
+      let b = 0;
+      while (b < db.length) {
+        if (!db[b]) { b++; continue; }
+        const start = b;
+        while (b < db.length && db[b]) { db[b] = 0; b++; }
+        bands.push([Math.max(0, start * S - 2), Math.min(this.h, b * S + 2)]);
+      }
     }
-    C.restore(); if (Wt) Wt.restore();
-    const ci = C.getImageData(0, r0, w, h).data, wi = Wt ? Wt.getImageData(0, r0, w, h).data : null, D = this.data, rw = this.tw * 4, hw = w * 4;
-    for (let y = 0; y < h; y++) {
-      const o = (r0 + y) * rw;
-      D.set(ci.subarray(y * hw, (y + 1) * hw), o);
-      if (wi) for (let x = 0; x < w; x++) { const q = wi[y * hw + x * 4 + 3]; const p = o + hw + x * 4; D[p] = q; D[p + 1] = q; D[p + 2] = q; D[p + 3] = 255; }
-      if (!all) this.tex.addUpdateRange(o, rw);
+    if (!bands.length) return;
+    for (const [r0, r1] of bands) {
+      const h = r1 - r0; if (h <= 0) continue;
+      C.clearRect(0, r0, w, h); C.drawImage(this.dryC, 0, r0, w, h, 0, r0, w, h);
+      C.save(); C.beginPath(); C.rect(0, r0, w, h); C.clip();
+      if (Wt) { Wt.clearRect(0, r0, w, h); Wt.save(); Wt.beginPath(); Wt.rect(0, r0, w, h); Wt.clip(); }
+      for (const s of this.live) {
+        if (s.bb[3] * S < r0 - 2 || s.bb[1] * S > r1 + 2) continue;
+        const [d, wt, al] = this.ages(s);
+        if (al <= .01) continue;
+        this.draw(C, s, d, 0, al);
+        if (Wt && wt > 0 && al > .05) this.draw(Wt, s, 0, wt * al, 1);
+      }
+      C.restore(); if (Wt) Wt.restore();
+      const ci = C.getImageData(0, r0, w, h).data, wi = Wt ? Wt.getImageData(0, r0, w, h).data : null;
+      for (let y = 0; y < h; y++) {
+        const o = (r0 + y) * rw;
+        D.set(ci.subarray(y * hw, (y + 1) * hw), o);
+        if (wi) for (let x = 0; x < w; x++) { const q = wi[y * hw + x * 4 + 3]; const p = o + hw + x * 4; D[p] = q; D[p + 1] = q; D[p + 2] = q; D[p + 3] = 255; }
+      }
+      if (!all) for (let y = r0; y < r1; y++) this.tex.addUpdateRange(y * rw, rw);   // (one a row: three sends each range up as a single row)
     }
     if (all) this.tex.clearUpdateRanges();
     this.tex.needsUpdate = true;
   }
 
   /* one stain onto a canvas: in its colour d (0 fresh, 1 dried), or (wet > 0) in white at that strength */
-  draw(ctx, s, d, wet) {
+  draw(ctx, s, d, wet, fadeA = 1) {
     const P = s.pal || PAL[s.k] || PAL[0], sh = s.sh, S = this.S;
-    if (wet > 0) ctx.fillStyle = `rgba(255,255,255,${wet})`;
-    else { const c = (i) => Math.round((P[0][i] + (P[1][i] - P[0][i]) * d) * sh); ctx.fillStyle = `rgb(${c(0)},${c(1)},${c(2)})`; }
+    if (wet > 0) ctx.fillStyle = ctx.strokeStyle = `rgba(255,255,255,${wet})`;
+    else { const c = (i) => Math.round((P[0][i] + (P[1][i] - P[0][i]) * d) * sh); ctx.fillStyle = ctx.strokeStyle = `rgb(${c(0)},${c(1)},${c(2)})`; }
     if (s.clip) { ctx.save(); ctx.beginPath(); ctx.rect(s.clip[0] * S, s.clip[1] * S, s.clip[2] * S, s.clip[3] * S); ctx.clip(); }
-    const ka = s.pal ? .6 : 1;   // (a jelly's goo: see-through)
+    const ka = (s.pal && s.goo ? .6 : 1) * fadeA;   // (a jelly's goo: see-through)
     for (const op of s.ops) {
       ctx.globalAlpha = op[1] * ka;
+      if (op[0] === 2) {
+        ctx.beginPath(); ctx.lineCap = "round"; ctx.lineWidth = Math.max(.8, op[6] * S);
+        ctx.moveTo(op[2] * S, op[3] * S); ctx.lineTo(op[4] * S, op[5] * S); ctx.stroke();
+        continue;
+      }
       ctx.beginPath();
       if (op[0] === 0) ctx.ellipse(op[2] * S, op[3] * S, Math.max(.5, op[4] * S), Math.max(.5, op[5] * S), op[6], 0, Math.PI * 2);
       else {   // a stroke: a centre line with a width at each point, as one shape with round ends
@@ -206,7 +251,9 @@ export class Stains {
 
   /* one blow's stain: a record its drops add to as they come down (splat). Kept from its first drop. pal: its own
      colours (a jelly's), [[fresh], [dried]] in sRGB */
-  begin(k, pal = null) { return { t: this.turn, k, pal, sh: .9 + .2 * Math.random(), ops: [], bb: [Infinity, Infinity, -Infinity, -Infinity], st: -1, kept: false }; }
+  begin(k, pal = null, opts = null) {
+    return Object.assign({ t: this.turn, k, pal, goo: k === 2 && !!pal, sh: .9 + .2 * Math.random(), ops: [], bb: [Infinity, Infinity, -Infinity, -Infinity], st: -1, kept: false }, opts || {});
+  }
   /* the record took ops from n0 on: its bounds grow, it's kept (from its first), and its rows go up this frame */
   took(rec, n0) {
     const ops = rec.ops; if (ops.length === n0) return;
@@ -214,13 +261,58 @@ export class Stains {
     for (let i = n0; i < ops.length; i++) {
       const op = ops[i];
       if (op[0] === 0) { const q = Math.max(op[4], op[5]); bb[0] = Math.min(bb[0], op[2] - q); bb[1] = Math.min(bb[1], op[3] - q); bb[2] = Math.max(bb[2], op[2] + q); bb[3] = Math.max(bb[3], op[3] + q); }
+      else if (op[0] === 2) { const q = op[6]; bb[0] = Math.min(bb[0], op[2] - q, op[4] - q); bb[1] = Math.min(bb[1], op[3] - q, op[5] - q); bb[2] = Math.max(bb[2], op[2] + q, op[4] + q); bb[3] = Math.max(bb[3], op[3] + q, op[5] + q); }
       else for (let k = 2; k < op.length; k += 3) { const q = op[k + 2]; bb[0] = Math.min(bb[0], op[k] - q); bb[1] = Math.min(bb[1], op[k + 1] - q); bb[2] = Math.max(bb[2], op[k] + q); bb[3] = Math.max(bb[3], op[k + 1] + q); }
     }
     if (!rec.kept) {
-      rec.kept = true; rec.st = this.stage(rec); this.list.push(rec); this.live.push(rec);
-      if (this.list.length > 900) this.list.splice(0, this.list.length - 900);   // (the oldest go from the record only; the baked picture keeps them till the level is left)
+      rec.kept = true; rec.st = this.stage(rec);
+      this.list.push(rec); if (this.list.length > 900) this.list.splice(0, this.list.length - 900);   // (the oldest go from the record only; the baked picture keeps them till the level is left)
+      this.live.push(rec);
     }
     this.mark(rec);   // (sent up once a frame, flush)
+  }
+
+  /* does a fresh wet blood/ichor/goo stain cover (x, z)? Returns { k, pal } for tracking footprints */
+  hasFreshStain(x, z) {
+    for (let i = this.live.length - 1; i >= 0; i--) {
+      const s = this.live[i];
+      if (s.fade > 0 || s.k > 2) continue;
+      if (x < s.bb[0] || z < s.bb[1] || x > s.bb[2] || z > s.bb[3]) continue;
+      if (this.ages(s)[1] > .28) return { k: s.k, pal: s.pal };
+    }
+    return null;
+  }
+
+  /* damp or bloody footprints left behind a step */
+  addFootprint(x, z, ang, side, k, pal = null, alpha = .55) {
+    const opts = k === 2 && !pal ? { wetHold: 0, wetGone: 0, hold: 6, fade: 24, sh: 1 } : { wetHold: 0, wetGone: 0, hold: 18, fade: 90 };
+    const rec = this.begin(k, pal, opts);
+    const sx = -Math.sin(ang) * side * .065, sz = Math.cos(ang) * side * .065;
+    const fx = Math.cos(ang), fz = Math.sin(ang);
+    rec.ops.push([0, alpha, x + sx + fx * .03, z + sz + fz * .03, .042, .024, ang]);
+    rec.ops.push([0, alpha * .85, x + sx - fx * .045, z + sz - fz * .045, .024, .022, ang]);
+    this.took(rec, 0);
+  }
+
+  /* scorch, frost or acid marks stamped onto the floor from elemental hits/beams */
+  addFloorEffect(kind, x, z, r = .42, R = Math.random) {
+    const cfg = kind === 2 || kind === 6 ? { k: 3, wetHold: 0, wetGone: 0, hold: 40, fade: 260, al: .55 }
+      : kind === 3 ? { k: 4, wetHold: 4, wetGone: 20, hold: 6, fade: 22, al: .52 }
+      : kind === 8 ? { k: 5, wetHold: 3, wetGone: 16, hold: 20, fade: 120, al: .48 } : null;
+    if (!cfg) return;
+    const rec = this.begin(cfg.k, null, cfg);
+    const n = kind === 6 ? 7 : 5;
+    rec.ops.push([0, cfg.al, x, z, r * (.42 + .18 * R()), r * (.35 + .18 * R()), R() * 6.28]);
+    for (let i = 0; i < n; i++) {
+      const a = R() * 6.283, d = r * (.2 + .5 * R()), rr = r * (.1 + .18 * R());
+      if (kind === 6 || kind === 3) {
+        const l = r * (.35 + .45 * R());
+        rec.ops.push([2, cfg.al * .8, x + Math.cos(a) * d * .4, z + Math.sin(a) * d * .4, x + Math.cos(a) * l, z + Math.sin(a) * l, .025 + .02 * R()]);
+      } else {
+        rec.ops.push([0, cfg.al * .75, x + Math.cos(a) * d, z + Math.sin(a) * d, rr * 1.4, rr, a]);
+      }
+    }
+    this.took(rec, 0);
   }
 
   /* a drop came down at (x, z) (squares) going (vx, vy, vz) (squares a second), r its size (half its width on the

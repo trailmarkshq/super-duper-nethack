@@ -66,6 +66,7 @@ const TOP_THING = .66, TOP_MON = .76, TOP_FIG = .8;   // the overview's letters:
 const stepDur = (spd) => Math.min(.7, Math.max(.11, .24 * Math.pow(12 / Math.max(1, spd), .75)));
 const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the eye, so they don't shift on screen): over walls and trees, with their letters between
 import { thinPatch } from "./skin.js";
+import { engravingTexture } from "./engravings.js";
 import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt, flinchAt } from "./motions.js";
 
 import * as THREE from "./three.js";
@@ -425,7 +426,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       #ifdef USE_TRANSMISSION
         mb_=attenuationColor*0.22;
       #endif
-      vec3 mc_=mb_*(0.16+0.34*nd_)*vec3(0.72,0.82,1.0)*uMemL;`;
+      float edge_=smoothstep(0.24,0.85,length(fwidth(nonPerturbedNormal)));
+      float rim_=pow(1.0-clamp(abs(dot(nonPerturbedNormal,normalize(vViewPosition))),0.0,1.0),3.0);
+      vec3 mc_=(mb_*(0.14+0.30*nd_)*vec3(0.68,0.80,1.0)+vec3(0.022,0.030,0.044)*(edge_*0.75+rim_*0.35))*uMemL;`;
     const MEMLOOK = (std) => std
       ? `if(mk_>0.001){ ${MEMC} gl_FragColor.rgb=mix(gl_FragColor.rgb,mc_,mk_); }`
       : `{ float mk_=memK(); if(mk_>0.001){ float l_=dot(gl_FragColor.rgb,vec3(0.3,0.59,0.11)); gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(l_)*vec3(0.5,0.57,0.7)*0.5,mk_); } }`;
@@ -442,9 +445,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         float lk_=uEnvLampK*pow(clamp(1.0-length(vWPos-uEnvLamp)/uEnvReach,0.0,1.0),1.5);
         float nk_=uEnvNightK*pow(clamp(1.0-length(vWPos-uEnvNight)/3.2,0.0,1.0),1.5);
         float el_=clamp(lk_*1.3+ev_.a*ev_.r*0.8+nk_*0.6,0.0,1.2);
-        radiance*=el_; iblIrradiance=vec3(0.0);
+        vec3 envTint_=vec3(1.0);
+        #if NUM_LIGHT_PROBE_GRIDS > 0
+          float irrM_=max(irradiance.r,max(irradiance.g,irradiance.b));
+          if(irrM_>0.002) envTint_=mix(vec3(1.0),clamp(irradiance/irrM_,0.18,1.35),clamp(irrM_*2.2,0.0,0.75));
+        #endif
+        vec3 lampTint_=mix(vec3(0.84,0.9,1.0),vec3(1.12,0.88,0.68),clamp(lk_*1.6/(lk_*1.6+ev_.a*ev_.r*0.8+0.05),0.0,1.0));
+        envTint_=mix(envTint_,lampTint_,clamp(lk_*0.65,0.0,0.65));
+        radiance*=el_*envTint_; iblIrradiance=vec3(0.0);
         #ifdef CLEARCOAT
-          clearcoatRadiance*=el_;
+          clearcoatRadiance*=el_*envTint_;
         #endif
       }`;
     const sinkU = this.sinkU = { value: 0 };
@@ -491,7 +501,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         sh.vertexShader = sh.vertexShader
           .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
           .replace("#include <project_vertex>", "#include <project_vertex>\nvWPos=(modelMatrix*vec4(transformed,1.0)).xyz;");
-        const pre = mode === "world" ? "vec2 cc_=floor(vWPos.xz); vec4 vv_=texture2D(tVis,(cc_+0.5)/uGrid); if(uCut.x>0.0&&vv_.g<0.2&&-(viewMatrix*vec4(vWPos,1.0)).z<uCut.x-uCut.y*bay8(gl_FragCoord.xy)) discard; bool lo_=vWPos.y<-0.03; if(lo_){ if(vv_.g<0.796||vv_.g>0.845||!pitIn_(vWPos.xz,cc_,vv_.g)) discard; } else if(vv_.g>0.5&&(vv_.g>0.94||pitIn_(vWPos.xz,cc_,vv_.g))) discard; float vis_=softVis(vWPos.xz,0.8,0.1,0.55);"
+        const pre = mode === "world" ? "vec2 cc_=floor(vWPos.xz); vec4 vv_=texture2D(tVis,(cc_+0.5)/uGrid); if(uCut.x>0.0&&vv_.g<0.03&&-(viewMatrix*vec4(vWPos,1.0)).z<uCut.x-uCut.y*bay8(gl_FragCoord.xy)) discard; bool lo_=vWPos.y<-0.03; if(lo_){ if(vv_.g<0.796||vv_.g>0.845||!pitIn_(vWPos.xz,cc_,vv_.g)) discard; } else if(vv_.g>0.5&&(vv_.g>0.94||pitIn_(vWPos.xz,cc_,vv_.g))) discard; float vis_=softVis(vWPos.xz,0.8,0.1,0.55);"
           : mode === "rock" ? "float vis_=softVis(vWPos.xz,0.6,0.14,0.4)*mix(cutK(),1.0,uSink);"   // (sunk instead, in a photograph)
           : mode === "attr" ? "float vis_=softVis(vWPos.xz,0.34,0.08-0.07*clamp(vWPos.y,0.0,1.4),0.16)*cutK();" + (sinkWith ? " if(uSink>0.0){ float sv_=1.0; for(int k_=0;k_<5;k_++){ vec2 o_=k_==0?vec2(0.0):vec2(k_<3?-0.55:0.55,(k_&1)==1?-0.55:0.55); vec4 st_=texture2D(tVis,(vWPos.xz+o_)/uGrid); sv_=min(sv_,max(st_.r,uMem3*st_.b)); } vis_*=smoothstep(0.8,0.95,sv_); }" : "")   // (set in the rock: gone where the rock comes down, sinkU)
           : mode === "body" ? "float vis_=softVis(vWPos.xz,0.34,0.1,0.16)*uSelf;"
@@ -509,7 +519,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           vec2 su_=vec2(vWPos.x/uGrid.x*0.5,vWPos.z/uGrid.y); vec4 bl_=texture2D(tStain,su_); float bw_=texture2D(tStain,su_+vec2(0.5,0.0)).r*uStain.x;
           if(uStain.y>0.5){ float h_=fract(dot(floor(vWPos.xz*2.0),vec2(0.137,0.311))+uStain.z); bl_.rgb=0.04+0.22*(0.5+0.5*cos(6.2832*(h_+vec3(0.0,0.33,0.67)))); }
           if(!lo_) diffuseColor.rgb=mix(diffuseColor.rgb,bl_.rgb,bl_.a*uStain.x); else bw_=0.0;`)
-          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.5,bw_*0.8);");
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.10,bw_*0.92);");
       };
       mat.customProgramCacheKey = () => "dis_" + mode + (mat.userData.sinkWith ? "_sink" : "") + (rim ? "_rim" : "") + (well ? "_well" : "") + (mat.envMap ? "_env" : "");
       return mat;
@@ -530,13 +540,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             float rg=wn_(vec3(p.x*0.31,0.0,p.z*0.31)+7.1)+(n-0.5)*0.05;
             float hl=0.45+0.5*wn_(vec3(p.x*0.9,0.0,p.z*0.9)+2.3)+(wn_(p*vec3(23.0,7.0,23.0))-0.5)*0.06;
             return smoothstep(0.47,0.49,rg)*(1.0-smoothstep(hl-0.012,hl+0.012,p.y)); }`;
-    this.washU = { value: C("#9c9a94") }; this.renderU = { value: new THREE.Vector4(0, 0, 0, 0) }; this.rockWashU = { value: new THREE.Vector4(0, 0, 0, 0) };
-    { const ob = this.wallMat.onBeforeCompile, wu = this.washU, ru = this.renderU;
-      this.wallMat.onBeforeCompile = (sh, r) => { ob(sh, r); sh.uniforms.uWashC = wu; sh.uniforms.uRender = ru;
+    this.washU = { value: C("#9c9a94") }; this.renderU = { value: new THREE.Vector4(0, 0, 0, 0) }; this.rockWashU = { value: new THREE.Vector4(0, 0, 0, 0) }; this.strataU = { value: new THREE.Vector4(0, 0, 0, 0) };
+    { const ob = this.wallMat.onBeforeCompile, wu = this.washU, ru = this.renderU, su = this.strataU;
+      this.wallMat.onBeforeCompile = (sh, r) => { ob(sh, r); sh.uniforms.uWashC = wu; sh.uniforms.uRender = ru; sh.uniforms.uStrata = su;
         sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float aWash; varying float vWash;")
           .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWash=aWash;");
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
-          uniform vec3 uWashC; uniform vec4 uRender; varying float vWash;
+          uniform vec3 uWashC; uniform vec4 uRender, uStrata; varying float vWash;
           float wh_(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
           float wn_(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
             return mix(mix(mix(wh_(i),wh_(i+vec3(1,0,0)),f.x),mix(wh_(i+vec3(0,1,0)),wh_(i+vec3(1,1,0)),f.x),f.y),
@@ -566,8 +576,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             diffuseColor.rgb=mix(diffuseColor.rgb,wc_*mix(vec3(1.0),vColor.rgb/max(vl_,0.05),0.35*(1.0-uRender.x)),cov_);
             diffuseColor.rgb*=1.0-0.16*rim_;   // the broken edge dirty
             diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.42,1.1,0.86),off_);   // the brick behind: older, warmer brick than the dungeon's grey stone
+          }
+          if(cov_<0.95 && (uStrata.x>0.01 || uStrata.y>0.01)){
+            float bare_=1.0-cov_;
+            if(uStrata.x>0.01 && uStrata.w>0.05){   // deep damp masonry: pale mineral efflorescence seeping from courses
+              float jn_=abs(fract(vWPos.y*4.0)-0.5);
+              float eff_=smoothstep(0.58,0.82,wn_(vWPos*vec3(2.4,1.2,2.4)+8.3))*(1.0-smoothstep(0.0,0.22,jn_));
+              diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*1.45+vec3(0.04,0.042,0.045),eff_*uStrata.x*uStrata.w*0.55*bare_);
+            }
+            if(uStrata.y>0.01){   // Gehennom / Vlad: dark blistered volcanic basalt and crevice soot
+              float ash_=smoothstep(0.42,0.75,wn_(vWPos*vec3(4.5,3.2,4.5)+1.9))*(1.0-smoothstep(0.0,0.55,vWPos.y));
+              vec3 bas_=diffuseColor.rgb*vec3(0.48,0.38,0.36)*(1.0-0.25*ash_);
+              diffuseColor.rgb=mix(diffuseColor.rgb,bas_,uStrata.y*0.75*bare_);
+            }
           }`)
-          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.9,cov_*uRender.x);")
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.9,cov_*uRender.x);\nroughnessFactor=mix(roughnessFactor,0.96,uStrata.y*0.4*(1.0-cov_));")
           .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           if(cov_*uRender.x>0.001){   // the render hides the stones' relief; its own is soft and broad
             float h_=wn_(vWPos*vec3(3.1,4.2,3.1))*0.7+wn_(vWPos*11.0)*0.3-off_*0.9;   // (and a lip where it broke off)
@@ -1109,13 +1132,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        (the chunk was rebuilt for rock or a wall a square or two off): the floor it made is reused, as it was */
     let key = "";
     if (anyFloor) {
-      const kk = [], gw = this.growth;
+      const kk = [], gw = this.growth, sp = [];
       for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) {
         const edge = y < y0 - 1 || y > y1 || x < x0 - 1 || x > x1;
+        if (inb(x, y)) { const ty = this.typ[idx(x, y)]; if (ty === TYP.ALTAR || ty === TYP.THRONE) sp.push(x + ":" + y + ":" + ty); }
         if (edge) { kk.push(this.kAt(x, y) === K.FOUNT ? 1 : 0); continue; }
         kk.push(this.kAt(x, y), this.isSolid(x, y) ? 1 : 0, this.town && inb(x, y) ? this.town[idx(x, y)] || 0 : 0);
       }
-      key = kk.join(",") + (this.surf ? "|S" : "") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
+      key = kk.join(",") + (this.surf ? "|S" : "") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.strataU?.value.x.toFixed(2) || 0) + "/" + (this.strataU?.value.y.toFixed(2) || 0) + "|" + sp.join(";") + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
     }
     if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; this.footSet(); return; }
     /* only the plants' habitat changed (light found nearby): that only tints the moss, so retint those pixels of the
@@ -1168,11 +1192,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const mIdx = [], mRgb = [], mL_ = [];   // the moss pixels, untinted, for a retint (above)
     /* the fountains near enough to wet this chunk's floor: what they spill gathers in the floor's own hollows,
        as more of the puddles found everywhere (below), mostly out of a spring's worn notch */
-    const founts = [], care = this.care || 0;
-    for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) if (this.kAt(x, y) === K.FOUNT) {
-      const kind = this.fountKind(idx(x, y)), [amt, rSpill, rElse] = FOUNT_WET[kind], spills = rSpill !== rElse;
-      const a = spills ? springNotch(this, x, y, cellRng(x, y, 67)) : 0;
-      founts.push([x + .5, y + .5, amt, rSpill, rElse, Math.cos(a), Math.sin(a), spills]);
+    const founts = [], specials = [], care = this.care || 0, deep = this.strataU?.value.x || 0, hell = this.strataU?.value.y || 0;
+    for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) {
+      if (this.kAt(x, y) === K.FOUNT) {
+        const kind = this.fountKind(idx(x, y)), [amt, rSpill, rElse] = FOUNT_WET[kind], spills = rSpill !== rElse;
+        const a = spills ? springNotch(this, x, y, cellRng(x, y, 67)) : 0;
+        founts.push([x + .5, y + .5, amt, rSpill, rElse, Math.cos(a), Math.sin(a), spills]);
+      }
+      if (inb(x, y)) {
+        const ty = this.typ[idx(x, y)];
+        if (ty === TYP.ALTAR || ty === TYP.THRONE) specials.push([x + .5, y + .5, ty === TYP.ALTAR ? 1 : 2]);
+      }
     }
     // open or not, per square: looked up once for the chunk and its border (the shading below asks for every pixel)
     const SB = 2, sw = x1 - x0 + 2 * SB, open = new Uint8Array(sw * (y1 - y0 + 2 * SB));
@@ -1289,7 +1319,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           rough = Math.round(255 * (.84 - .26 * dip));
         } else {
           const qx = wx + (fbm2(wx * 1.7 + 5, wz * 1.7, 2) - .5) * .35, qz = wz + (fbm2(wx * 1.7, wz * 1.7 + 9, 2) - .5) * .35;
-          const rowH = .74, row = Math.floor(qz / rowH), off = h3(row, 3, 1) * .9, slabW = .9 + h3(row, 5, 2) * .55;
+          const sc_ = 1 + .32 * deep;
+          const rowH = .74 * sc_, row = Math.floor(qz / rowH), off = h3(row, 3, 1) * .9 * sc_, slabW = (.9 + h3(row, 5, 2) * .55) * sc_;
           const col = Math.floor((qx + off) / slabW), fu = (qx + off) / slabW - col, fv = qz / rowH - row;
           const e = Math.min(Math.min(fu, 1 - fu) * slabW, Math.min(fv, 1 - fv) * rowH);
           // (kept levels, depth.js care: island paving, the joints pointed with lime, wider and white; no chips, no cracks)
@@ -1332,6 +1363,24 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             const gr = vn2(wx * 38, wz * 38), gr2 = vn2(wx * 85 + 7, wz * 85 + 3);
             const v = .39 + (gr - .5) * .07 + (gr2 - .5) * .07 + (n - .5) * .05;
             r = v; gg = v * .985; b = v * .95; hh = .5 + (gr - .5) * .22 + (gr2 - .5) * .2; rough = 246; seamK = 1;
+          } else {
+            if (hell > 0) { r *= 1 - .38 * hell; gg *= 1 - .45 * hell; b *= 1 - .46 * hell; }
+            for (const [sx, sz, sk] of specials) {
+              const dx_ = wx - sx, dz_ = wz - sz;
+              if (sk === 1) {   // around a seen altar: subtle ceremonial border and worn polish underfoot
+                const rd = Math.hypot(dx_, dz_);
+                if (rd < 1.85) {
+                  const ring = Math.exp(-(((rd - 1.48) / .14) ** 2)), pad = 1 - sm(Math.min(1, Math.max(0, (rd - .7) / .55)));
+                  const f_ = 1 - .14 * ring + .06 * pad; r *= f_; gg *= f_; b *= f_;
+                  rough = Math.round(rough * (1 - .22 * pad));
+                }
+              } else if (dz_ > -.6 && dz_ < 2.4 && Math.abs(dx_) < .9) {   // before a seen throne: a worn stone runner
+                const ed = Math.abs(Math.abs(dx_) - .68), br = Math.exp(-((ed / .08) ** 2)) * (1 - sm(Math.min(1, Math.max(0, (dz_ - 1.7) / .6))));
+                const cen = (1 - sm(Math.min(1, Math.max(0, (Math.abs(dx_) - .42) / .24)))) * (1 - sm(Math.min(1, Math.max(0, (dz_ - 1.7) / .6))));
+                r *= 1 - .16 * br - .06 * cen; gg *= 1 - .16 * br - .06 * cen; b *= 1 - .16 * br - .06 * cen;
+                rough = Math.round(rough * (1 - .18 * cen));
+              }
+            }
           }
         }
         let cobK = 0;
@@ -1952,6 +2001,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
   propKey(i) {
     const k = this.cls[i], x = i % W, y = (i / W) | 0, fs = this.featSym[i];
+    // an engraving seen (its glyph, kept as the square's feature): scratches, by what it's made with once that's been said
+    if ((fs === 21 || fs === 24) && (k === K.ROOM || k === K.CORR || k === K.ICE) && !this.surf) return "engr:" + (this.engrKnown?.get(this.ledger + ":" + x + "," + y) || "dust");
     { // a found trap with a shape of its own (traps.js). One a boulder just filled stays open while it falls in
       const tk = TRAP_KIND[fs] || this.pitHold?.get(i)?.kind || (this.garden && this.gHoles.has(i) ? (this.gHoles.get(i) === 1 ? "hole" : "pit") : null);
       if (tk && (k === K.ROOM || k === K.CORR || k === K.ICE || SUNK[tk] && k === K.DOOR && !this.doorState[i] || tk === "web" && (k === K.DOOR && !this.doorState[i] || k === K.FEAT))) return "trap:" + tk;
@@ -2006,7 +2057,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (key && key.startsWith("tree")) fruit = cur.tree.fruit;   // a neighbour came into view: regrown, joined to it
         else if (this.treeGoes(cur, i)) { this.props.delete(i); cur = null; }
       }
-      if (cur) { this.scene.remove(cur.group); cur.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.props.delete(i); }
+      if (cur) { this.scene.remove(cur.group); cur.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.userData.ownMap) o.material.map.dispose(); o.material.dispose(); } }); this.props.delete(i); }
       if (!key) continue;
       this.props.set(i, this.makeProp(key, i, fruit));
     }
@@ -2063,6 +2114,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         this.buildSink(g, p, pm, x, y);
       } else if (kind === "grave") {
         this.buildGrave(g, pm, i);
+      } else if (kind === "engr") {   // engravings.js: cut out hard, a hair above the floor
+        const mat = pm("#ffffff", { map: engravingTexture(x, y, sub), alphaTest: .4, roughness: .92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        mat.userData.ownMap = true;
+        const m = new THREE.Mesh(this.engrGeo ||= new THREE.PlaneGeometry(.92, .92).rotateX(-Math.PI / 2), mat);
+        m.position.y = .004; m.receiveShadow = true; g.add(m);
       } else if (kind === "tree") {
         buildTree(this, g, p, pm, x, y, +sub, cellRng(x, y, 61), fruit);   // trees.js
         p.pm = pm; p.tick = (t) => tickTree(this, p, t, this.treeOcc(x, y), reduceMotion);
@@ -2105,6 +2161,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (L.bubs.length < L.MAXB && R() < w * .45) { const [x, z] = pick(); L.bubs.push({ x, z, age: 0, life: .8 + R() * 1.2, r: .035 + R() * .05 }); }
       if (R() < w * .55) { const [x, z] = pick(); puffSmoke(x, z, false); }
       if (R() < w * .12) { const [x, z] = pick(); emb(x, z, 1); }
+    }
+    if (!reduceMotion && (this.strataU?.value.z || 0) > .5 && R() < dt * .9 && this.P) {
+      const gx = this.ux + ((R() * 11) | 0) - 5, gz = this.uy + ((R() * 9) | 0) - 4;
+      if (inb(gx, gz) && this.visNow[idx(gx, gz)] && this.cls[idx(gx, gz)] >= 2) emb(gx + R(), gz + R(), 1);
     }
     // bubbles swell, then burst
     let m = 0;
@@ -2453,7 +2513,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         const s = c.sym;
         if (c.flags & (MG.INVIS | MG.STATUE)) mode = 255;
         else if (isObjSym(s)) mode = (c.flags & MG.CORPSE) ? 240 : 255;
-        else if (s >= 0 && s < SYM_O && SEEN_GLYPH_CMAP.has(s)) mode = TRAP_KIND[s] && !SUNK[TRAP_KIND[s]] ? 240 : 255;   // quieter over a trap with a model
+        else if (s >= 0 && s < SYM_O && SEEN_GLYPH_CMAP.has(s)) mode = (s === 21 || s === 24) && !this.surf ? 128 : TRAP_KIND[s] && !SUNK[TRAP_KIND[s]] ? 240 : 255;   // an engraving is drawn as scratches (engravings.js): no letter in sight; quieter over a trap model
         else mode = 128;
       }
       if (c && c.sym >= 0 && c.sym < SYM_O) {
@@ -2672,7 +2732,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const rt = this.rt, aoRT = this.aoRT;
     this.postMat = new THREE.ShaderMaterial({
       uniforms: { tDepth: { value: rt.depthTexture }, tVis: { value: this.visTex }, uGrid: { value: this.gridV }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCamPos: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uLampK: { value: 0 }, uReach: { value: 4 }, uNight: { value: new THREE.Vector3() }, uNightK: { value: 0 }, tFog: { value: this.fogTex }, uAir: { value: new THREE.Vector4(.5, .9, 1, 0) }, uAirTint: { value: new THREE.Vector3(1, 1, 1) }, uAirSrc: { value: 1 }, uLitKeep: { value: 1 }, tAir: { value: this.airTex }, uDrift: { value: new THREE.Vector3() }, uIn: { value: new THREE.Vector4(0, 0, 0, 0) }, uInB: { value: new THREE.Vector4(0, 0, 0, 0) }, uInD: { value: new THREE.Vector3(0, 1, 0) }, uInCol: { value: new THREE.Color() }, uInA: { value: 0 }, uInFog: { value: 1 }, uFog: { value: 1 }, uFogDark: { value: 1 }, uCand: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaft: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uShaftB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uHatch: { value: new THREE.Vector4(0, 0, 0, 0) }, uHatchY: { value: 2.3 },
-        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: 0 }, tHal: { value: null }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null }, uVal: { value: 0 }, uHero: { value: new THREE.Vector2(.5, .5) }, uExpo: { value: 1 }, uSatK: { value: 0 } },
+        tScene: { value: rt.texture }, tAO: { value: aoRT.texture }, uAO: { value: 1 }, uRes: { value: new THREE.Vector2(4, 4) }, uTime: { value: 0 }, uGrain: { value: .6 }, uOvw: { value: 0 }, uPost: { value: 0 }, uSeed: { value: new THREE.Vector2() }, uDrain: { value: 0 }, uVig: { value: 0 }, uPulse: { value: 0 }, uFlash: { value: new THREE.Vector3() }, uHal: { value: 0 }, tHal: { value: null }, uSS: { value: 0 }, uGrade: { value: 0 }, uFade: { value: 0 }, uHallu: { value: 0 }, tPre: { value: null }, uStage: { value: 0 }, uHaze: { value: 0 }, uPh: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhSub: { value: new THREE.Vector4(0, 0, 0, 0) }, uPhC: { value: new THREE.Color(0, 0, 0) }, uPhR: { value: 4 }, uPhZ: { value: 0 }, uFar: { value: 1e4 }, uSteps: { value: 24 }, uFogPass: { value: 0 }, uFogLo: { value: 0 }, tFogLo: { value: null }, uVal: { value: 0 }, uHero: { value: new THREE.Vector2(.5, .5) }, uExpo: { value: 1 }, uSatK: { value: 0 }, uHeat: { value: 1 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
         uniform sampler2D tDepth,tVis; uniform vec2 uGrid; uniform mat4 uInvProj,uCamWorld; uniform vec3 uCamPos,uLamp,uNight; uniform float uLampK,uReach,uFog,uFogDark,uNightK,uLitKeep; uniform vec4 uCand[3],uShaft[4],uShaftB[4],uHatch; uniform float uHatchY; uniform sampler2D tAir; uniform vec3 uDrift; uniform sampler2D tFog; uniform vec4 uAir; uniform vec3 uAirTint; uniform float uAirSrc;
@@ -2683,7 +2743,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         float segD_(vec3 p1,vec3 q1,vec3 p2,vec3 q2){ vec3 d1=q1-p1,d2=q2-p2,r=p1-p2; float a=dot(d1,d1),e=dot(d2,d2),f=dot(d2,r),c=dot(d1,r),b=dot(d1,d2),dn=a*e-b*b;
           float s=dn>1e-6?clamp((b*f-c*e)/dn,0.0,1.0):0.0, t=(b*s+f)/e; if(t<0.0){t=0.0;s=clamp(-c/a,0.0,1.0);} else if(t>1.0){t=1.0;s=clamp((b-c)/a,0.0,1.0);} return length(p1+d1*s-p2-d2*t); }
         float phSub_(vec3 p){ if(uPhSub.w<=0.0) return 1.0; return smoothstep(uPhSub.w*0.5,uPhSub.w*1.6,segD_(p,uPh.xyz,vec3(uPhSub.x,0.0,uPhSub.y),vec3(uPhSub.x,uPhSub.z,uPhSub.y))); }
-        uniform sampler2D tScene,tAO,tHal; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu,uVal,uExpo,uSatK; uniform vec2 uHero; uniform vec3 uFlash; varying vec2 vUv;
+        uniform sampler2D tScene,tAO,tHal; uniform vec2 uRes,uSeed; uniform float uOvw,uTime,uGrain,uPost,uAO,uDrain,uVig,uPulse,uHal,uSS,uGrade,uFade,uHallu,uVal,uExpo,uSatK,uHeat; uniform vec2 uHero; uniform vec3 uFlash; varying vec2 vUv;
         float hh(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
         float b4(vec2 a){return b2(0.5*a)*0.25+b2(a);}
@@ -2751,6 +2811,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           float n=vn3(p*vec3(1.7,1.3,1.7)+vec3(0.0,-uTime*0.3,uTime*0.1));
           return ar.b*4.2*exp(-max(p.y,0.0)/(0.2+1.0*ar.b))*(0.35+1.3*n)*(1.0-0.88*f.r);
         }
+        float fogSight(vec2 a,vec2 b){
+          vec2 d=b-a; if(dot(d,d)<0.45) return 1.0;
+          float s=smoothstep(0.08,0.28,texture2D(tVis,(a+d*0.25)/uGrid).g);
+          s*=smoothstep(0.08,0.28,texture2D(tVis,(a+d*0.50)/uGrid).g);
+          s*=smoothstep(0.08,0.28,texture2D(tVis,(a+d*0.75)/uGrid).g);
+          return s;
+        }
         /* the fog for one pixel at px (of uRes): what it adds (rgb) and how much of what's behind still shows (a) */
         vec4 fogAt(vec2 px){
             /* fog as a volume: the ray from the eye to what this pixel shows is marched through a low layer
@@ -2770,6 +2837,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
               float s0=clamp((uCamPos.y-FOG_TOP)/max(uCamPos.y-P.y,1e-3),0.0,1.0), len=RL*(1.0-s0);
               float ds=len/float(uSteps), T=1.0; vec3 acc=vec3(0.0);
               vec3 p=uCamPos+rd*s0+dn*ds*hh(px+fract(uTime*3.7)*97.0);
+              vec2 midXZ=mix(p.xz,P.xz,0.5);
+              float lampSight=uLampK>0.01 && dot(midXZ-uLamp.xz,midXZ-uLamp.xz)<(uReach+1.0)*(uReach+1.0)?fogSight(midXZ,uLamp.xz):1.0;
+              float candSight[3];
+              for(int q=0;q<3;q++){ candSight[q]=uCand[q].w>0.01 && dot(midXZ-uCand[q].xz,midXZ-uCand[q].xz)<9.0?fogSight(midXZ,uCand[q].xz):1.0; }
               for(int k=0;k<FOG_STEPS;k++){
                 if(k>=uSteps) break;
                 vec4 vv=texture2D(tVis,p.xz/uGrid), fg=texture2D(tFog,p.xz/uGrid);
@@ -2801,9 +2872,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 if(uHatch.w>0.003){ float hs_=hatchAt(p)*kn_; if(hs_>0.0) shd_+=hs_*0.9*(0.45+1.1*vn3(p*vec3(5.0,3.0,5.0)+vec3(0.0,-uTime*0.05,uTime*0.03))); }
                 float tot=sg+pd+cd+ins+shd_;
                 if(tot>0.002){
-                  float dl=length(p-uLamp), lk=uLampK*pow(clamp(1.0-dl/uReach,0.0,1.0),2.0);
+                  float dl=length(p-uLamp), lk=uLampK*pow(clamp(1.0-dl/uReach,0.0,1.0),2.0)*lampSight;
                   float dn2=length(p-uNight), nk=uNightK*pow(clamp(1.0-dn2/3.2,0.0,1.0),2.0);   // the dark's own faint light around the hero
-                  float ck=0.0; for(int q=0;q<3;q++) ck+=uCand[q].w*pow(clamp(1.0-length(p-uCand[q].xyz)/2.3,0.0,1.0),2.0);   // someone else's candle: a small warm halo in the fog
+                  float ck=0.0; for(int q=0;q<3;q++){ if(uCand[q].w>0.01) ck+=uCand[q].w*pow(clamp(1.0-length(p-uCand[q].xyz)/2.3,0.0,1.0),2.0)*candSight[q]; }   // someone else's candle: a small warm halo in the fog
                   lk+=ck*0.8;
                   vec3 Lf=(vec3(1.0,0.55,0.22)*lk*0.75+vec3(0.32,0.36,0.46)*nk*0.35+vec3(0.40,0.46,0.56)*vv.a*vv.r*mix(0.55,0.3,uFogDark)+uPhC*uPh.w*phSub_(p)*pow(clamp(1.0-length(p-uPh.xyz)/uPhR,0.0,1.0),2.0)*mix(0.1,1.0,smoothstep(uPhZ-0.5,uPhZ+0.5,dot(p-uCamPos,-uCamWorld[2].xyz)))+vec3(0.40,0.46,0.56)*fg.g*0.9+vec3(0.006,0.006,0.008)*(1.0-uFogDark))*uAirTint*(1.0+1.6*fg.a);   // vapour catches the light
                   vec3 cc=cb_>0.75?vec3(0.22,0.72,0.16):vec3(0.39,0.38,0.34);
@@ -2825,10 +2896,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           vec2 px=floor(vUv*uRes);
           vec3 c;
           if(uStage>1.5) c=texture2D(tPre,(px+0.5)/uRes).rgb; else {
+          float dz=texture2D(tDepth,(px+0.5)/uRes).x;
+          vec3 P=vec3(0.0); vec2 shim_=vec2(0.0);
+          if(dz<0.99999){
+            vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,dz*2.0-1.0,1.0); v/=v.w;
+            P=(uCamWorld*vec4(v.xyz,1.0)).xyz;
+            if(uHeat>0.5 && uOvw<0.5 && P.y<1.4){
+              float lv0_=texture2D(tVis,(floor(P.xz)+0.5)/uGrid).g;
+              float lv1_=texture2D(tVis,(floor(P.xz+vec2(0.0,0.55))+0.5)/uGrid).g;
+              float isL_=max(step(0.45,lv0_)*step(lv0_,0.52), step(0.45,lv1_)*step(lv1_,0.52)*smoothstep(0.02,0.2,P.y));
+              float heat_=isL_*(1.0-smoothstep(0.0,1.4,max(P.y,0.0)));
+              if(heat_>0.002) shim_=vec2(sin(P.z*9.0-uTime*3.8+P.x*4.0),cos(P.x*8.0-uTime*3.1)*0.6)*heat_*0.45;
+            }
+          }
           if(uSS>0.5){ // the scene was drawn at 2x: each big pixel is the average of its four, so edges get an in-between shade
-            vec2 r2=uRes*2.0, b=px*2.0+0.5;
+            vec2 r2=uRes*2.0, b=px*2.0+0.5+shim_*2.0;
             c=0.25*(texture2D(tScene,b/r2).rgb+texture2D(tScene,(b+vec2(1.0,0.0))/r2).rgb+texture2D(tScene,(b+vec2(0.0,1.0))/r2).rgb+texture2D(tScene,(b+vec2(1.0,1.0))/r2).rgb);
-          } else c=texture2D(tScene,(px+0.5)/uRes).rgb;
+          } else c=texture2D(tScene,(px+0.5+shim_)/uRes).rgb;
           float fogA=0.0; vec3 fogL=vec3(0.0);
           if(uAO>0.5){
             float zc=texture2D(tAO,(px+0.5)/uRes).g, s=0.0, ws=0.0;
@@ -2839,14 +2923,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             c*=s/max(ws,1e-4);
           }
           float cauK=0.0, fogT=1.0; vec3 cauC=vec3(0.0);
-          {
-            /* caustics: where there's water (airTex A, from what the hero knows), the light off its ripples crawls
-               over the water, the floor and the walls round it. Only where light reaches it (the lamp, a lit room in
-               sight, the hero's own faint light), slow, and it brightens what's there rather than adding a colour. */
-            float dz=texture2D(tDepth,(px+0.5)/uRes).x;
-            if(dz<0.99999){
-              vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,dz*2.0-1.0,1.0); v/=v.w;
-              vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz;
+          if(dz<0.99999){
               float wet=texture2D(tAir,P.xz/uGrid).a;
               if(wet>0.01 && P.y<1.6){
                 vec4 vv=texture2D(tVis,P.xz/uGrid);
@@ -2860,11 +2937,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
               }
               if(uShaft[0].z+uShaft[1].z+uShaft[2].z+uShaft[3].z>0.003){ float sk_=shaftAt(P+vec3(0.0,0.015,0.0),1.0); if(sk_>0.001) c*=1.0+sk_*vec3(1.55,1.4,1.15); }   // where the daylight falls
               if(uHatch.w>0.003){ float hk_=hatchAt(P+vec3(0.0,0.015,0.0)); if(hk_>0.001) c=c*(1.0+hk_*vec3(1.9,1.75,1.45))+hk_*vec3(0.05,0.045,0.035); }
-            }
           }
           if(uIn.z>0.001){   // swallowed: what's outside goes dark, from the hero's feet outward
-            float dz=texture2D(tDepth,(px+0.5)/uRes).x; vec4 v=uInvProj*vec4(((px+0.5)/uRes)*2.0-1.0,min(dz,0.99999)*2.0-1.0,1.0); v/=v.w;
-            vec3 P=(uCamWorld*vec4(v.xyz,1.0)).xyz; c*=1.0-uIn.z*smoothstep(0.3,0.75,length(P.xz-uIn.xy));
+            c*=1.0-uIn.z*smoothstep(0.3,0.75,length(P.xz-uIn.xy));
           }
           if(uFog>0.5){
             /* far out, where the pixels are finer than the game's own, the fog was marched at the game's own grain
@@ -2945,10 +3020,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     });
     this.upScene = new THREE.Scene(); this.upScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.upMat));
     this.aoMat = new THREE.ShaderMaterial({
-      uniforms: { tDepth: { value: rt.depthTexture }, uRes: { value: new THREE.Vector2(4, 4) }, uInvProj: { value: new THREE.Matrix4() }, uProjScale: { value: 1 }, uRadius: { value: .5 }, uStrength: { value: 2.4 } },
+      uniforms: { tDepth: { value: rt.depthTexture }, uRes: { value: new THREE.Vector2(4, 4) }, uInvProj: { value: new THREE.Matrix4() }, uProj: { value: new THREE.Matrix4() }, uLightV: { value: new THREE.Vector3(0, 1, 0) }, uCShK: { value: 0 }, uProjScale: { value: 1 }, uRadius: { value: .5 }, uStrength: { value: 2.4 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
       fragmentShader: `
-        uniform sampler2D tDepth; uniform vec2 uRes; uniform mat4 uInvProj; uniform float uProjScale,uRadius,uStrength; varying vec2 vUv;
+        uniform sampler2D tDepth; uniform vec2 uRes; uniform mat4 uInvProj,uProj; uniform vec3 uLightV; uniform float uProjScale,uRadius,uStrength,uCShK; varying vec2 vUv;
         vec3 vpos(vec2 uv){ float d=texture2D(tDepth,uv).x; vec4 v=uInvProj*vec4(uv*2.0-1.0,d*2.0-1.0,1.0); return v.xyz/v.w; }
         float b2(vec2 a){a=floor(a);return fract(dot(a,vec2(0.5,a.y*0.75)));}
         float b4(vec2 a){return b2(0.5*a)*0.25+b2(a);}
@@ -2971,7 +3046,29 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             float f=max(0.0,1.0-vv/(uRadius*uRadius));
             occ+=f*max(0.0,dot(v,N)*inversesqrt(vv+1e-5)-0.12);
           }
-          gl_FragColor=vec4(clamp(1.0-uStrength*occ/12.0,0.0,1.0),-P.z,0.0,1.0);
+          float csh=0.0;
+          if(uCShK>0.01 && -P.z<20.0){
+            vec3 Ldir=normalize(uLightV-P);
+            if(dot(N,Ldir)>0.06){
+              vec3 Qe=P+Ldir*0.24;
+              vec4 qce=uProj*vec4(Qe,1.0);
+              vec2 uvE=qce.xy/qce.w*0.5+0.5;
+              float jit=b4(px+3.0)*0.22;
+              for(int i=0;i<3;i++){
+                float f=(float(i)+0.4)/3.0+jit;
+                vec2 quv=mix(uv,uvE,f);
+                if(quv.x<0.0||quv.y<0.0||quv.x>1.0||quv.y>1.0) break;
+                float qd=texture2D(tDepth,quv).x;
+                if(qd<0.99999){
+                  float qz=-uProj[3][2]/(qd*2.0-1.0+uProj[2][2]);
+                  float dz=qz-mix(P.z,Qe.z,f);
+                  csh=max(csh,smoothstep(0.012,0.032,dz)*(1.0-smoothstep(0.14,0.24,dz)));
+                }
+              }
+            }
+          }
+          float aoOut=clamp(1.0-uStrength*occ/12.0,0.0,1.0)*(1.0-0.44*uCShK*csh);
+          gl_FragColor=vec4(aoOut,-P.z,0.0,1.0);
         }`,
       depthTest: false, depthWrite: false,
     });
@@ -3069,7 +3166,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        doesn't (a well's shaft seen from inside, a bucket's band from both sides, a trap's in the dark of its well),
        and the first of each to come into view compiled its own shaders, in play and in the bounce probes' bakes */
     const keys = ["door:h", "door:v", "door:h:broken", "fountain:spring", "fountain:basement", "fountain:well", "fountain:castalia",
-      "stairs:up", "stairs:down", "ladder:up", "ladder:down", "throne", "sink", "grave", "tree:0", "tree:255", "bars:h",
+      "stairs:up", "stairs:down", "ladder:up", "ladder:down", "throne", "sink", "grave", "engr:dust", "tree:0", "tree:255", "bars:h",
       ...Object.keys(ALTAR_STONE).map((k) => "altar:" + k), ...[...new Set(Object.values(TRAP_KIND))].map((k) => "trap:" + k)];
     for (const k of keys) tryPut(() => this.makeProp(k, 0).group);
     return g;
@@ -3159,6 +3256,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       this.sfx.space(this.openAt(nx, ny));   // the room's size, for the reverb (the style frames' steps come from the feet: heroFeet)
       if (Math.max(Math.abs(nx - e.x), Math.abs(ny - e.y)) <= 1) {   // air and tap: a tap per square walked (not a teleport or a hurtle)
         const c = this.heroCond; this.sfx.tap({ surf: this.surfAt(nx, ny), cap: c?.cap, lev: !!(c && (c.lev || c.fly)), in: .06 }); this.heroStepped = true;
+      }
+    }
+    if (!this.surf && !this.heroCond?.blind && this.stains && (e.x !== nx || e.y !== ny) && cheb(e.x, e.y, nx, ny) === 1 && (isP || cheb(nx, ny, this.ux, this.uy) <= 5)) {
+      const fly = isP ? (this.heroCond?.lev || this.heroCond?.fly) : (!e.seen || e.leaving || e.wormTail || e.type === "orb" || e.type === "vortex" || e.type === "swimmer" || e.type === "serpent");
+      if (!fly) {
+        const ox = e.x, oy = e.y, ok = this.kAt(ox, oy);
+        if (ok === K.POOL || ok === K.FOUNT) e.wetFeet = { left: 4, k: 2, pal: null };
+        else if (this.stains.live.length) { const st = this.stains.hasFreshStain(ox + .5, oy + .5); if (st) e.wetFeet = { left: 4, k: st.k, pal: st.pal }; }
+        if (e.wetFeet && e.wetFeet.left > 0) {
+          const dk = this.kAt(nx, ny);
+          if ((dk === K.ROOM || dk === K.CORR || dk === K.DOOR || dk === K.FEAT) && (isP || this.visNow[idx(nx, ny)])) {
+            const ang = Math.atan2(ny - oy, nx - ox), wf = e.wetFeet, al = .28 + .07 * wf.left;
+            this.stains.addFootprint(ox + .5 + (nx - ox) * .35, oy + .5 + (ny - oy) * .35, ang, wf.left % 2 ? 1 : -1, wf.k, wf.pal, al);
+            this.stains.addFootprint(ox + .5 + (nx - ox) * .78, oy + .5 + (ny - oy) * .78, ang, wf.left % 2 ? -1 : 1, wf.k, wf.pal, al * .85);
+          }
+          if (--e.wetFeet.left <= 0) e.wetFeet = null;
+        }
       }
     }
     e.x = nx; e.y = ny; e.lastMoveT = now();
@@ -4445,7 +4559,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     { const bk = (this.heroCond.blind ? 1 : 0) | (this.heroCond.hallu ? 2 : 0) | (this.you & 4); if (bk !== this.sightWas) { this.sightWas = bk; this.entsDirty = true; } }   // blinded, or seeing again: who's there is redrawn
     if (this.wherePtr && M._sdnethack_where(this.wherePtr)) {   // the turn (patch 0041): the stains dry by it (blood.js)
       const mv = M.getValue(this.wherePtr + 12, "i32");
-      if (nm) { this.stains.setGame(nm, mv); this.wallStains.setGame(nm, mv); }
+      if (nm) { if (this.stains.setGame(nm, mv)) this.engrKnown?.clear(); this.wallStains.setGame(nm, mv); }
       this.stains.tick(mv); this.wallStains.tick(mv);
       this.stainU.value.y = this.heroCond.hallu ? 1 : 0; this.stainU.value.z = (mv * .618) % 1;   // (a new nonsense every turn)
       /* air and tap (sound.js): the hero's actions that took time (patch 0042). Steps tapped as they're drawn
@@ -4874,6 +4988,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const dl = depthLook(w.dname, w.depth, this.look?.flora || 0);
     this.depthReal = dl.depth; this.depthLook = dl.aged; this.care = dl.care; this.wallFull = wallFullFor(dl);
     const wa = washFor(dl); this.washAmt = wa.amt; this.washTop = wa.top; this.washFull = wa.full; this.rockWashU.value.set(wa.rock, wa.started, 0, 0); this.washU.value.copy(this.C(wa.col)); this.renderU.value.set(wa.render, wa.plinth, wa.started, wa.spall);
+    if (this.strataU) {
+      const deep = Math.min(1, Math.max(0, (dl.aged - 3) / 18));
+      const hell = /Gehennom/i.test(w.dname || "") ? 1 : /Vlad/i.test(w.dname || "") ? .55 : 0;
+      this.strataU.value.set(deep, hell, /Gehennom/i.test(w.dname || "") ? 1 : 0, Math.min(1, this.growth?.grim || 0));
+    }
   }
   /* a new level comes up out of black. The first time, a card says where you are: the depth the
      status line shows and the dungeon's name, which #overview already tells you. */
@@ -5745,6 +5864,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   /* a mark left on the floor (shieldJuice's): 2 a scorch, 3 frost, 6 a star of burns, 8 a stain, 5 a dark ring */
   floorMark(kind, cx, cz, size, at) {
     const MARK = { 2: ["#140d08", .62, 4.5], 3: ["#d6e6ff", .5, 3.5], 6: ["#0d0c0e", .55, 4], 8: ["#9fa83c", .42, 4], 5: ["#050507", .5, 2.5] }[kind]; if (!MARK) return;
+    if (this.look.blood !== false && !this.surf && (kind === 2 || kind === 3 || kind === 6 || kind === 8)) {
+      const k_ = this.kAt(Math.floor(cx), Math.floor(cz));
+      if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(kind, cx, cz, Math.min(.55, size * .85));
+    }
     const m = new THREE.Mesh(this.shMarkGeo ||= new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: this.C(MARK[0]), roughness: kind === 3 ? .35 : 1, metalness: 0, transparent: true, opacity: 0, alphaMap: this.markTex(kind), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6.3; m.scale.set(size, size, 1); m.position.set(cx, .012, cz); m.receiveShadow = true; this.entRoot.add(m);
     (this.shMarks ||= []).push({ m, t0: at, op: MARK[1], d: MARK[2] });
@@ -6125,6 +6248,18 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (/^You begin praying to /.test(m.text)) this.prayBeam(t, .55);
       else if (/You are surrounded by a shimmering light|You feel a hopeful feeling|reconciliation|You feel much better/.test(m.text) && this.beams?.length) this.prayBeam(t, 1);
       else if (/is displeased|Thou art arrogant|Thou hast angered me|Thou durst call upon me|You feel that .* is displeased|You feel guilty/.test(m.text)) for (const b of this.beams || []) b.snuff = b.snuff ?? t;   // an angry god: the light goes out
+      /* an engraving underfoot: what it's made with (engrave.c read_engr_at, said each time it's stepped on), so its
+         scratches look the part. What it says stays in the messages: the floor never shows words */
+      const ek = /is written here in the frost/.test(m.text) ? "frost" : /is written here in the dust/.test(m.text) ? "dust"
+        : /is engraved here on the/.test(m.text) ? "engrave" : /has been (?:burned|melted) into the .+ here/.test(m.text) ? "burn"
+        : /graffiti on the .+ here/.test(m.text) ? "mark" : /message scrawled in blood here/.test(m.text) ? "blood" : null;
+      if (ek && !this.surf) {
+        (this.engrKnown ||= new Map()).set(this.ledger + ":" + this.ux + "," + this.uy, ek);
+        this.propsDirty = true;
+      }
+      if (/^You wipe out the message|^The engraving on the .+ vanishes!/.test(m.text)) {
+        if (this.engrKnown?.delete(this.ledger + ":" + this.ux + "," + this.uy)) this.propsDirty = true;   // (the scratches go with the glyph)
+      }
     }
   }
   /* your pet is dead. Time holds; the colour goes out of the picture and the lamp sinks low for a few breaths;
@@ -6507,11 +6642,19 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       for (let q = 0; q < 4; q++) { const m = new THREE.Mesh(new THREE.BoxGeometry(.04, .04, len / 4 * 1.35), core.material); m.position.z = (q - 1.5) * len / 4; g.add(m); sg.zig.push(m); }
     }
     if (f.fx && f.fx <= 8) this.flash(x + .5, .5, y + .5, dark ? "#c8d0e0" : nhc(color), .6, .12, dark ? .6 : 1.1);   // its head flares as it goes
+    if (!this.surf && this.look.blood !== false && (f.fx === 2 || f.fx === 3 || f.fx === 6 || f.fx === 8) && this.visNow[idx(x, y)]) {
+      const m_ = f.marked ||= new Set(), ci = idx(x, y);
+      if (!m_.has(ci)) { m_.add(ci); const k_ = this.kAt(x, y); if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(f.fx, x + .5, y + .5, .36); }
+    }
     this.entRoot.add(g); f.segs.push(sg);
   }
   addGlow(f, x, y, color, size, t) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: this.C(nhc(color)).multiplyScalar(2.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.position.set(x + .5, .45, y + .5); sp.scale.setScalar(size); sp.renderOrder = 7;
+    if (!this.surf && this.look.blood !== false && (f.fx === 2 || f.fx === 3 || f.fx === 6 || f.fx === 8) && this.visNow[idx(x, y)]) {
+      const m_ = f.marked ||= new Set(), ci = idx(x, y);
+      if (!m_.has(ci)) { m_.add(ci); const k_ = this.kAt(x, y); if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(f.fx, x + .5, y + .5, .48); }
+    }
     this.entRoot.add(sp); f.segs.push({ g: sp, t0: t, mats: [sp.material], base: [1], pop: true });
   }
   /* the light a round bottle of liquid throws, as a lens does: a wash of its colour, a bright rim where the rays
@@ -7201,11 +7344,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.mem3U.value && !this.soko) for (const e of this.ents) if (e.seen && !e.leaving) {   // nor does a wall that's only remembered stand in front of a creature in sight
       for (const [dx, dy] of N8) { const x = e.x + dx, y = e.y + dy; if (inb(x, y) && dx * Math.sin(this.camYaw || 0) + dy * Math.cos(this.camYaw || 0) > .3 && this.isSolid(x, y)) thin[idx(x, y)] = 1; }
     }
+    let hasLava = false;
     for (let i = 0; i < N; i++) {
       const tg = visNow[i], c = visCur[i];
       if (tg > c) visCur[i] = Math.min(1, c + dt * 6); else if (tg < c) visCur[i] = Math.max(0, c - dt * 1.5);
       if (memTgt[i] && memCur[i] < 1) memCur[i] = Math.min(1, memCur[i] + dt * 2.5); else if (!memTgt[i]) memCur[i] = 0;
-      visData[i * 4] = visCur[i] * 255; visData[i * 4 + 1] = this.hole[i] ? [0, 255, 200, 225, 212, 206, 219][this.hole[i]] : this.cls[i] !== K.STONE && this.cls[i] !== K.WALL ? 100 : 0; visData[i * 4 + 2] = memCur[i] * (thin[i] ? .3 : glK && h3(i, glT, 5) > .8 ? 1 - .7 * glK : 1) * 255; visData[i * 4 + 3] = this.lit[i] ? 255 : 0;
+      const cl = this.cls[i]; if (cl === K.LAVA) hasLava = true;
+      visData[i * 4] = visCur[i] * 255; visData[i * 4 + 1] = this.hole[i] ? [0, 255, 200, 225, 212, 206, 219][this.hole[i]] : cl === K.DOOR && this.doorState[i] === 2 ? 15 : cl === K.LAVA ? 122 : cl !== K.STONE && cl !== K.WALL ? 100 : 0; visData[i * 4 + 2] = memCur[i] * (thin[i] ? .3 : glK && h3(i, glT, 5) > .8 ? 1 - .7 * glK : 1) * 255; visData[i * 4 + 3] = this.lit[i] ? 255 : 0;
     }
     this.visTex.needsUpdate = true;
     if (this.pitHold?.size) for (const [i, h] of this.pitHold) if (t > h.until) { this.pitHold.delete(i); this.propsDirty = true; }
@@ -7375,7 +7520,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const pm = this.postMat.uniforms;
     const pulse = (!reduceMotion && !dead && hpF < .3) ? (() => { const ph = (t * 1.15) % 1; return Math.exp(-ph * ph * 90) + .6 * Math.exp(-(ph - .22) * (ph - .22) * 110); })() * (1 - hpF / .3 * .6) : 0;
     const gk = this.griefK(t);
-    pm.uDrain.value = dead ? .85 : Math.max(hurt * .72, gk * .8); pm.uVig.value = hurt; pm.uPulse.value = pulse; pm.uTime.value = t;
+    pm.uDrain.value = dead ? .85 : Math.max(hurt * .72, gk * .8); pm.uVig.value = hurt; pm.uPulse.value = pulse; pm.uTime.value = t; pm.uHeat.value = !reduceMotion && hasLava ? 1 : 0;
     pm.uGrade.value = this.look.cineL ? 1 : 0;
     pm.uVal.value = this.look.value !== false ? 1 : 0;
     if (pm.uVal.value) { const hv = this.tmpHv || (this.tmpHv = new THREE.Vector3()); hv.set(this.P.dx, .4, this.P.dz).project(this.cam); pm.uHero.value.set(hv.x * .5 + .5, hv.y * .5 + .5); }
@@ -7692,8 +7837,22 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     renderer.setRenderTarget(this.rt); renderer.render(this.scene, cam);
     unhide?.(); unpiece?.();
     if (pm.uAO.value > .5) {
-      this.aoMat.uniforms.uInvProj.value.copy(cam.projectionMatrixInverse);
-      this.aoMat.uniforms.uProjScale.value = cam.projectionMatrix.elements[5] * this.rtH * .5;
+      const au = this.aoMat.uniforms;
+      au.uInvProj.value.copy(cam.projectionMatrixInverse);
+      au.uProj.value.copy(cam.projectionMatrix);
+      au.uProjScale.value = cam.projectionMatrix.elements[5] * this.rtH * .5;
+      const lv = this.tmpAoL || (this.tmpAoL = new THREE.Vector3());
+      if (ph?.lightAt) lv.copy(ph.lightAt);
+      else if (this.lampLevel * fl > .15) lv.copy(this.lampLight.position);
+      else {
+        let best = null, bd = 1e9;
+        for (const s of this.fixShadow || []) if (s.f && s.L.intensity > .2) { const d = s.L.position.distanceToSquared(this.P.group.position); if (d < bd) { bd = d; best = s.L.position; } }
+        for (const r of this.roomLights || []) if (!best && r.L.intensity > .3) best = r.L.position;
+        lv.copy(best || this.nightLight.position);
+      }
+      lv.applyMatrix4(cam.matrixWorldInverse);
+      au.uLightV.value.copy(lv);
+      au.uCShK.value = Math.max(0, 1 - (ov || 0) * 1.5);
       renderer.setRenderTarget(this.aoRT); renderer.render(this.aoScene, this.postCam);
     }
     pm.uInvProj.value.copy(cam.projectionMatrixInverse); pm.uCamWorld.value.copy(cam.matrixWorld); pm.uCamPos.value.copy(cam.position);
@@ -8073,5 +8232,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 }
 
 const hq = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
-function softMin(x, hi, k) { return hi - k * Math.log1p(Math.exp((hi - x) / k)); }
-function softClamp(x, lo, hi, k) { if (hi < lo) return (lo + hi) / 2; const m = (lo + hi) / 2; return x > m ? softMin(x, hi, k) : -softMin(-x, -lo, k); }
+/* soft clamp of x into [lo, hi] (~k of give at each end). Whole over every x and every room: the old one met its two
+   halves at the middle with a step between them, as much as two squares once the screen was nearly as wide (or tall)
+   as the map, so at some zooms the board jumped as you crossed the map's middle (2026-12-15). Each half is now scaled
+   to start from the middle and still end at its limit; with room to spare it's the same as before */
+function softClamp(x, lo, hi, k) {
+  const r = (hi - lo) / 2, m = (lo + hi) / 2; if (r <= 0) return m;
+  const D = k * Math.log1p(Math.exp(r / k)), u = Math.abs(x - m);
+  return m + Math.sign(x - m) * r * (D - k * Math.log1p(Math.exp((r - u) / k))) / D;
+}

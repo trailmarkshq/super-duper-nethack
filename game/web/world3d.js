@@ -8573,7 +8573,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   /* ---------------- look controls (remembered per viewer) ---------------- */
   // (LOOK_PLAYER, at the top: the ones players see)
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 50, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 40, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 6 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
+    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 40, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 45, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 7 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -8589,7 +8589,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (s && s.v === 4) { if (s.hal === .6) delete s.hal; s.v = 5; }
       // then halation at 10% (the user's choice, the same day)
       if (s && s.v === 5) { if (s.hal === 0) delete s.hal; s.v = 6; }
-      if (s && s.v === 6) Object.assign(look, s);
+      // then tilt 40° and a 45mm lens (were 50° and 40mm; the user, 2026-12-21): kept only where someone had set their own
+      if (s && s.v === 6) { if (s.tilt === 50) delete s.tilt; if (s.lens === 40) delete s.lens; s.v = 7; }
+      if (s && s.v === 7) Object.assign(look, s);
     } catch (e) { /* no storage */ }
     const save = () => { try { localStorage.setItem("sdnethack-game-look", JSON.stringify(look)); } catch (e) { /* no storage */ } };
     const bindRange = (id, key, fmt, apply) => {

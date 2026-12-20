@@ -19,6 +19,16 @@
 
 const PI = Math.PI;
 const bare = (g) => { g.deleteAttribute("uv"); return g; };   // the same vertex layout as the lofted pieces, so they merge with them (merge.js)
+const _ray = new THREE.Raycaster(), _rm = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+/* how far forward (+z) a head's surface is at (x, y), in its own space: null if the ray misses */
+function surfaceZ(m, x, y) {
+  if (!m) return null;
+  _rm.geometry = m.geometry; _rm.position.copy(m.position); _rm.quaternion.copy(m.quaternion); _rm.scale.copy(m.scale); _rm.updateMatrixWorld(true);
+  _ray.set(new THREE.Vector3(x, y, 10), new THREE.Vector3(0, 0, -1));
+  const h = _ray.intersectObject(_rm, false)[0];
+  return h ? h.point.z : null;
+}
+
 const bk0 = (o) => (o.belly === true ? 1 : o.belly || 0);
 
 import * as THREE from "./three.js";
@@ -64,6 +74,19 @@ export function dweller(k, o, help) {
   const sides = blocky ? 4 : 7, jit = blocky ? .04 : look ? .035 : .09;   // tailoring is smoother than hide
   const mesh = (geo, m, parent) => { const me = new THREE.Mesh(geo, m); me.castShadow = !m.userData.clear; me.receiveShadow = true; (parent || inner).add(me); return me; };
   const L = (parent, pts, m, sd) => mesh(lump(pts, sd || (blocky ? 4 : 5), rnd, jit), m, parent);
+  /* a jointed length (a snake of hair, a feeler): n groups, each a joint (a bone, skinned) carrying its piece, the
+     next hung off its end; radii[i] where piece i starts. It grows along +y; bend it with each joint's rotation.x */
+  const chain = (root, n, len, radii, m, sd) => {
+    const segs = [];
+    for (let i = 0, g = root; i < n; i++) {
+      if (i) { g = grp(g, 0, len, 0); }
+      const r0 = radii[i], r1 = radii[i + 1] ?? 0;
+      L(g, [[0, -len * .06, 0, r0], [0, len * .5, 0, (r0 + r1) / 2 * 1.04], [0, len * (r1 ? 1.06 : 1), 0, r1]], m, sd);
+      segs.push(g);
+    }
+    return segs;
+  };
+
 
   // ---- colour: the body sinks into the dark; the head's features carry the NetHack colour
   const darkOf = (c, amt) => k.tone(c, amt).multiplyScalar(.6);
@@ -108,8 +131,8 @@ export function dweller(k, o, help) {
   }
   mesh(loft(rings, sides, rnd, jit), robed ? cloth : o.cloth ? cloth : flesh, torso);
   if (o.tunic && !robed) {   // a hem that flares over the thighs: a knight's surcoat, a hakama, a hide wrap, a dress
-    const tm = o.tunicCol ? mat(darkOf(o.tunicCol, .1), { roughness: .95, sheen: 1, side: THREE.DoubleSide }) : cloth, long = o.tunic === "long";
-    mesh(loft([{ y: y0 + legH * (long ? .12 : .5), z: fwd * .1, rx: w * (long ? 1.4 : 1.28), rz: d * (long ? 1.45 : 1.32), jy: o.ragged ? .03 : .008 },
+    const tm = o.tunicCol ? mat(darkOf(o.tunicCol, .1), { roughness: .95, sheen: 1, side: THREE.DoubleSide }) : cloth, long = o.tunic === "long", top = o.tunic === "top";   // top: a shirt worn out over the trousers, to the hips
+    mesh(loft([{ y: y0 + legH * (long ? .12 : top ? .86 : .5), z: fwd * .1, rx: w * (long ? 1.4 : top ? 1.06 : 1.28), rz: d * (long ? 1.45 : top ? 1.1 : 1.32), jy: o.ragged ? .03 : .008 },
       { y: rel(.12), z: fwd * .25, rx: w * 1.06, rz: d * 1.06 }, { y: rel(.32), z: fwd * .4, rx: w * 1.0, rz: d * 1.0 }], sides + 1, rnd, o.ragged ? .14 : .05, [0, PI * 2]), tm, torso);
   }
   if (o.spines) {   // a ridge of spines down the back (barbed, ice and bone devils), and spurs at the shoulders
@@ -117,6 +140,10 @@ export function dweller(k, o, help) {
     for (let q = 0; q < 6; q++) { const y = rel(.18 + q * .14), z = -d * (.9 + .1 * Math.sin(q)) + fwd * q / 6, l = .035 + .02 * Math.sin(q * 1.3 + 1); L(torso, [[0, y, z + .01, .016], [0, y + l * .5, z - l, 0]], sm, 4); }
     for (const sd of [-1, 1]) L(torso, [[sd * w * .85, rel(.92), fwd * .6, .018], [sd * w * 1.25, rel(.92) + .05, fwd * .4 - .02, 0]], sm, 4);
     parts.spineMat = sm;
+  }
+  if (o.scrubs) {   // a nurse's scrub top: a V at the neck, and an ID card clipped on the chest
+    L(torso, [[0, rel(1) + H * .012, fwd * .9 + d * .5, w * .24], [0, rel(.9), fwd * .78 + d * .74, w * .13], [0, rel(.76), fwd * .62 + d * .9, 0]], face, 5);
+    const card = mesh(new THREE.BoxGeometry(w * .3, w * .4, .006), mat("#b4b0a4", { roughness: .45 }), torso); card.position.set(-w * .46, rel(.6), fwd * .45 + d * 1.04); card.rotation.x = -.12;
   }
   const cx = look && { k, o, look, rnd, torso, rel, w, d, fwd, rings, mesh, L, parts, y0, legH };
   if (look) dressBody(cx);
@@ -143,7 +170,7 @@ export function dweller(k, o, help) {
     const skull = shape === "skull", sq = shape === "flat" ? .78 : shape === "tentacles" ? 1.3 : 1, wk = shape === "flat" ? 1.2 : shape === "bull" ? 1.15 : 1;
     const hm = skull ? bone : face;
     const prof = [[-1, .5], [-.6, .88], [-.1, 1], [.35, .94], [.75, .66], [1, .18]];
-    mesh(loft(prof.map(([f, p]) => ({ y: f * r * sq + (shape === "tentacles" ? r * .25 : 0), z: shape === "tentacles" && f > 0 ? -f * r * .25 : 0, rx: r * p * wk, rz: r * p * .95 })), 6, rnd, .1), hm, hd);
+    hd.userData.skull = mesh(loft(prof.map(([f, p]) => ({ y: f * r * sq + (shape === "tentacles" ? r * .25 : 0), z: shape === "tentacles" && f > 0 ? -f * r * .25 : 0, rx: r * p * wk, rz: r * p * .95 })), 6, rnd, .1), hm, hd);
     let eyeX = r * .38, eyeY = r * .08, eyeZ = r * .93;
     if (shape === "snout" || shape === "bull") { L(hd, [[0, -r * .2, r * .55, r * (shape === "bull" ? .55 : .42)], [0, -r * .32, r * 1.2, r * (shape === "bull" ? .45 : .26)], [0, -r * .4, r * (shape === "bull" ? 1.35 : 1.55), r * (shape === "bull" ? .3 : .1)]], hm); }
     if (shape === "beak") L(hd, [[0, -r * .1, r * .6, r * .3], [0, -r * .3, r * 1.3, r * .14], [0, -r * .65, r * 1.6, 0]], feat("#5d5040", .35), 4);
@@ -158,9 +185,15 @@ export function dweller(k, o, help) {
       for (let q = -2; q <= 2; q++) mesh(loft([{ y: -r * .78, z: r * .74 + Math.abs(q) * -.0, x: q * r * .11, rx: r * .04, rz: r * .03 }, { y: -r * .62, x: q * r * .11, z: r * .76, rx: r * .035, rz: r * .025 }], 4, rnd, .1), bone, hd);   // teeth
       eyeY = r * .02; eyeZ = r * .7; eyeX = r * .38;
     }
-    if (shape === "tentacles") for (let q = 0; q < 4; q++) {
-      const x = (q - 1.5) * r * .3, cv = (q % 2 ? 1 : -1) * r * .15;
-      L(hd, [[x, -r * .35, r * .7, r * .15], [x * 1.2, -r * 1.1, r * .95, r * .12], [x * 1.4 + cv, -r * 1.75, r * .8, r * .08], [x * 1.5 + cv * 2, -r * 2.2, r * .55, 0]], feat(o.skin || "#4a3e4c", .5));
+    if (shape === "tentacles") {   // a mind flayer's four feelers: jointed, so they writhe and curl (writhe, below), hanging from where a mouth would be and curling forward at the tips
+      const tendril = feat("#594253", .24, { roughness: .3 });
+      for (const q of [-1.5, -.5, .5, 1.5]) {
+        const inside = Math.abs(q) < 1, n = 5, len = r * (inside ? 2.7 : 2.15) * (1 + (rnd() - .5) * .12) / n;
+        const root = grp(hd, q * r * .17, -r * .3, r * .6); root.rotation.set(2.72 + (rnd() - .5) * .1, 0, -q * .09);
+        const segs = chain(root, n, len, [.15, .125, .1, .072, .045, 0].map((v) => v * r), tendril, 5);
+        [0, .06, .12, -.4, -.7].forEach((b, i) => { if (i) segs[i].rotation.x = b + (rnd() - .5) * .15; });
+        (parts.coils ||= []).push({ kind: "tent", segs, ph: rnd() * 9 });
+      }
     }
     if (shape === "mandibles") for (const sd of [-1, 1]) L(hd, [[sd * r * .4, -r * .45, r * .7, r * .16], [sd * r * .55, -r * .8, r * 1.15, r * .12], [sd * r * .2, -r * .95, r * 1.45, 0]], feat("#2a241d", .3, { roughness: .4 }));
     // the features that say what it is
@@ -168,12 +201,38 @@ export function dweller(k, o, help) {
     else if (o.ears === "round") for (const sd of [-1, 1]) L(hd, [[sd * r * .7, r * .55, -r * .05, r * .26], [sd * r * .85, r * .8, -r * .05, r * .2], [sd * r * .88, r * .95, -r * .05, 0]], hm, 5);
     if (o.beard) L(hd, [[0, -r * .35, r * .55, r * .62], [0, -r * .95, r * .7, r * .55], [r * .05, -r * 1.55, r * .55, r * .3], [r * .1, -r * 1.95, r * .35, 0]], feat(o.beard === true ? "#3a3026" : o.beard, o.beardTint ?? .4, { roughness: .9 }), 6);
     if (o.tusks) for (const sd of [-1, 1]) L(hd, [[sd * r * .3, -r * .5, r * .78, r * .1], [sd * r * .4, -r * .2, r * 1.0, r * .07], [sd * r * .45, r * .05, r * 1.02, 0]], bone, 4);
-    if (o.horns) { const big = o.horns === "big", hm2 = feat("#2c2721", .35, { roughness: .45 }); for (const sd of [-1, 1]) L(hd, big ? [[sd * r * .6, r * .6, 0, r * .24], [sd * r * 1.25, r * .95, -r * .1, r * .15], [sd * r * 1.55, r * 1.55, -r * .3, 0]] : [[sd * r * .42, r * .7, 0, r * .15], [sd * r * .55, r * 1.1, -r * .15, r * .08], [sd * r * .62, r * 1.35, -r * .35, 0]], hm2); }
+    if (o.horns === "ox") {
+      const hide = feat("#211915", .08, { roughness: .95 }), nose = feat("#161311", .08, { roughness: .38 });
+      const snout = mesh(knob(r * .51, rnd, 8), nose, hd);
+      snout.position.set(0, -r * .39, r * 1.26); snout.scale.set(1.25, .78, .72);
+      for (const sd of [-1, 1]) {
+        L(hd, [[sd * r * .7, r * .4, 0, r * .36], [sd * r * 1.34, r * .43, -r * .21, r * .26],
+          [sd * r * 1.83, r * .72, -r * .25, r * .17], [sd * r * 2.04, r * 1.22, 0, r * .09],
+          [sd * r * 1.97, r * 1.56, r * .42, 0]], bone, 7);
+        L(hd, [[sd * r * .8, r * .19, 0, r * .21], [sd * r * 1.56, -r * .22, -.2 * r, 0]], hide);
+        L(hd, [[sd * r * .26, r * .69, 0, r * .5], [sd * r * .43, r * .86, r * .46, r * .29],
+          [sd * r * .6, r * .4, r * .93, 0]], hide);
+      }
+    } else if (o.horns) { const big = o.horns === "big", hm2 = feat("#2c2721", .35, { roughness: .45 }); for (const sd of [-1, 1]) L(hd, big ? [[sd * r * .6, r * .6, 0, r * .24], [sd * r * 1.25, r * .95, -r * .1, r * .15], [sd * r * 1.55, r * 1.55, -r * .3, 0]] : [[sd * r * .42, r * .7, 0, r * .15], [sd * r * .55, r * 1.1, -r * .15, r * .08], [sd * r * .62, r * 1.35, -r * .35, 0]], hm2); }
     const hairM = o.hair ? feat(o.hair === true ? "#2e2620" : o.hair, o.hairTint ?? .35, Object.assign({ roughness: .9 }, o.hairOpt || {})) : null;
-    if (o.hair) L(hd, [[0, r * .55, -r * .1, r * .98], [0, -r * .1, -r * .6, r * .82], [r * .05, -r * .9, -r * .75, r * .5], [0, -r * 1.6, -r * .7, 0]], hairM, 7);
+    if (o.hair && o.hat === "scrubcap") L(hd, [[0, r * .3, -r * .25, r * .94], [0, -r * .25, -r * .5, r * .66], [0, -r * .62, -r * .45, 0]], hairM, 7);   // put up under the cap (its knot: scrubcap)
+    else if (o.hair) L(hd, [[0, r * .55, -r * .1, r * .98], [0, -r * .1, -r * .6, r * .82], [r * .05, -r * .9, -r * .75, r * .5], [0, -r * 1.6, -r * .7, 0]], hairM, 7);
     if (o.hair && o.hairLong) for (const sd of [-1, 0, 1]) L(hd, [[sd * r * .55, -r * .2, -r * (sd ? .35 : .7), r * .42], [sd * r * .75, -r * 1.4, -r * (sd ? .45 : .85), r * .34], [sd * r * .7, -r * 2.6, -r * (sd ? .5 : .8), r * .2], [sd * r * .6, -r * 3.3, -r * .7, 0]], hairM, 6);   // down over the shoulders and back
     if (o.hair && o.hat === "topknot") { const tk = mesh(knob(r * .32, rnd, 6), hairM, hd); tk.position.set(0, r * 1.05, -r * .3); }
-    if (o.snakehair) for (let q = 0; q < 7; q++) { const a = q / 7 * PI * 2, cx = Math.sin(a), cz = Math.cos(a) * .8 - .15; L(hd, [[cx * r * .6, r * .6, cz * r, r * .12], [cx * r * 1.05, r * 1.0, cz * r * 1.3, r * .08], [cx * r * 1.35, r * 1.15, cz * r * 1.6, 0]], feat("#3a4a2a", .5), 4); }
+    if (o.snakehair) {   // Medusa's hair: live snakes, each rising off the scalp, arching out and rearing its head back up (writhe, below)
+      const sk = [feat("#41552a", .45, { roughness: .42 }), feat("#2d3d22", .45, { roughness: .42 })], sh = feat("#6f7d3c", .35, { roughness: .36 });
+      const rows = [[.3, [0, 2.1, -2.1]], [.85, [1.05, -1.05, 1.75, -1.75, PI]], [1.3, [1.45, -1.45, 2.2, -2.2, 2.75, -2.75]]];   // (none over the face: a snake hanging there hid her eyes)
+      let q = 0;
+      for (const [el, az] of rows) for (const a0 of az) {
+        const a = a0 + (rnd() - .5) * .25, e = el + (rnd() - .5) * .12, front = false, n = 4, len = r * (front ? .3 : .37) * (1 + (rnd() - .5) * .2);
+        const root = grp(hd, Math.sin(e) * Math.sin(a) * r * .86, Math.cos(e) * r * .86 + r * .05, Math.sin(e) * Math.cos(a) * r * .86 - r * .05);
+        root.rotation.order = "YXZ"; root.rotation.y = a; root.rotation.x = Math.min(1.5, e * 1.15 + .15);
+        const segs = chain(root, n, len, [.14, .125, .108, .088, .08].map((v) => v * r), sk[q++ % 2], 5);
+        [0, .4, .45, -1.15].forEach((b, i) => { if (i) segs[i].rotation.x = b * (front ? .7 : 1) + (rnd() - .5) * .2; });
+        const hm = mesh(knob(r * .1, rnd, 5), sh, segs[n - 1]); hm.position.set(0, len * 1.05, r * .015); hm.scale.set(1.25, 1.7, .85);   // its head: a blunt wedge
+        (parts.coils ||= []).push({ kind: "snake", segs, ph: rnd() * 9 });
+      }
+    }
     const hc = o.hatCol || null;
     switch (o.hat) {
       case "cone": L(hd, [[0, r * .5, -r * .05, r * 1.0], [r * .05, r * 1.25, -r * .2, r * .62], [r * .2, r * 1.95, -r * .5, r * .28], [r * .45, r * 2.45, -r * .85, 0]], feat(hc || "#4a3424", o.hatTint ?? .55), 7); break;
@@ -183,6 +242,17 @@ export function dweller(k, o, help) {
         // open only at the face: the opening narrows from the shoulders up to the brow
         mesh(loft([{ y: -r * 1.05, z: -r * .1, rx: r * 1.25, rz: r * 1.2, jy: .01 }, { y: -r * .3, z: -r * .02, rx: r * 1.2, rz: r * 1.18 }, { y: r * .45, z: r * .02, rx: r * 1.12, rz: r * 1.12 }], 8, rnd, .07, [PI * .22, PI * 1.78]), m, hd);
         mesh(loft([{ y: r * .45, z: r * .02, rx: r * 1.12, rz: r * 1.12 }, { y: r * .95, z: -r * .15, rx: r * .88, rz: r * .9 }, { y: r * 1.25, z: -r * .45, rx: r * .4, rz: r * .45 }, { y: r * 1.3, z: -r * 1.05, rx: 0, rz: 0 }], 8, rnd, .07), m, hd);   // the crown and its point, closed over the brow
+        break;
+      }
+      case "scrubcap": {   // a tied scrub cap, close over the skull, a red cross on a pale patch at the front; the hair in a knot under its back
+        const m = hc ? mat(darkOf(hc, .12), { roughness: .95, sheen: 1 }) : cloth;   // the scrubs' own washed cloth (not lit up with her NetHack colour, which made it a helmet)
+        mesh(loft([{ y: r * .22, z: -r * .06, rx: r * 1.04, rz: r * 1.07, jy: .01 }, { y: r * .66, z: -r * .05, rx: r * .95, rz: r * .97 }, { y: r * .98, z: -r * .1, rx: r * .55, rz: r * .56 }, { y: r * 1.06, z: -r * .12, rx: 0, rz: 0 }], 8, rnd, .05), m, hd);
+        for (const sd of [-1, 1]) L(hd, [[sd * r * .1, r * .38, -r * 1.06, r * .1], [sd * r * .2, r * .05, -r * 1.14, r * .07], [sd * r * .26, -r * .25, -r * 1.1, 0]], m, 4);   // the ties at the back
+        if (o.hair) { const bun = mesh(knob(r * .34, rnd, 6), hairM, hd); bun.position.set(0, -r * .12, -r * 1.0); }
+        const at = k.grp(hd, 0, r * .8, r * .74); at.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, .72, .7).normalize());   // up toward the crown, where the camera looks down on it
+        const patch = new THREE.Mesh(new THREE.BoxGeometry(r * .62, r * .62, r * .05), mat("#c4c0b6", { roughness: .7 })); patch.castShadow = false; patch.receiveShadow = true; at.add(patch);
+        const red = mat("#9e1f18", { roughness: .7 });
+        for (const [bw, bh] of [[r * .46, r * .14], [r * .14, r * .46]]) { const c = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, r * .03), red); c.position.z = r * .03; c.receiveShadow = true; at.add(c); }
         break;
       }
       case "cap": mesh(loft([{ y: r * .25, rx: r * 1.1, rz: r * 1.08 }, { y: r * .8, rx: r * .9, rz: r * .9 }, { y: r * 1.12, rx: 0, rz: 0 }], 7, rnd, .08), feat(hc || "#4a3a2a", .5), hd); break;
@@ -226,7 +296,10 @@ export function dweller(k, o, help) {
       // where the eye meets the head's surface, and which way the surface faces there
       const zs = r * .95 * Math.sqrt(Math.max(.05, 1 - (x / (r * wk)) ** 2 - (y / (r * sq)) ** 2));
       const n = new THREE.Vector3(x / (wk * wk), y / (sq * sq) * .6, zs / .9).normalize();
-      const at = k.grp(hd, x, y, Math.max(zs, ez * .9)); at.quaternion.setFromUnitVectors(Z, n);
+      /* (o.eyeFit: set into the head's own surface, found by a ray, instead of a round head's: a mind flayer's tall
+         swept-back skull is narrower there, and the eyes stood out in front of it; Medusa's a little) */
+      const fz = o.eyeFit != null ? surfaceZ(hd.userData.skull, x, y) : null;
+      const at = k.grp(hd, x, y, fz != null ? fz + o.eyeFit * r : Math.max(zs, ez * .9)); at.quaternion.setFromUnitVectors(Z, n);
       const rim = new THREE.Mesh(bare(new THREE.TorusGeometry(er * 1.28, er * .44, 4, 10)), hm); rim.position.z = er * .1; rim.castShadow = rim.receiveShadow = true; at.add(rim);   // flagged as the face is, so they draw as one
       const pit = new THREE.Mesh(bare(new THREE.CircleGeometry(er * 1.32, 10)), dark); pit.position.z = er * .02; at.add(pit);
       const eye = new THREE.Mesh(new THREE.SphereGeometry(er, 9, 7), em); eye.position.z = -er * .5; at.add(eye); parts.eyes.push(eye);
@@ -278,7 +351,7 @@ export function dweller(k, o, help) {
     L(fore, [[0, .006, 0, r0 * .76], [0, -fL * .5, .005, r0 * .72], [0, -fL, 0, r0 * .66]], o.rolled ? face : armM, blocky ? 4 : 6);
     const hand = grp(fore, 0, -fL, 0);
     L(hand, form && !heavy && !o.claws ? [[0, .01, 0, r0 * .64], [0, -r0 * .8, .01, r0 * .95], [0, -r0 * 1.7, .014, r0 * .55], [0, -r0 * 2.3, .01, 0]]   // a hand too long, tapering
-      : [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.claws || !o.sleeve ? (o.bareArms ? face : armM) : flesh, blocky ? 4 : 6);
+      : [[0, .01, 0, r0 * .64], [0, -r0 * .55, .006, r0 * (o.claws ? .8 : 1.02)], [0, -r0 * .55 - .03, .004, o.claws ? 0 : r0 * .45]], o.scrubs ? face : o.claws || !o.sleeve ? (o.bareArms ? face : armM) : flesh, blocky ? 4 : 6);
     if (o.claws) for (const cx of [-.4, .4]) L(hand, [[cx * r0, -r0 * .55, .01, r0 * .3], [cx * r0 * 1.3, -r0 * .55 - .065, .035, 0]], feat("#2a241e", .2, { roughness: .35 }), 4);
     const out = Array.isArray(pose.out) ? pose.out[q] : pose.out;
     am.rotation.z = sd * (rz ?? (o.armOut || out || .14));
@@ -337,4 +410,35 @@ export function dweller(k, o, help) {
   parts.crumble = !o.ghost;   // at death it falls apart into shards (world3d)
   parts.shop = !!look; parts.fem = !!look?.fem;
   parts.kind = "humanoid"; parts.float = !!o.float; parts.gait = o.gait || (o.armsFwd ? "shamble" : "walk"); parts.bobK = o.bob ?? 1; parts.swayK = o.sway ?? 1;
+}
+
+/* Medusa's snakes and a mind flayer's feelers, alive (bodies.js idleBody, every frame): a wave runs down each from
+   root to tip, wider toward the tip, each on its own beat. Closer to you (e.alert) they quicken.
+   Snakes: now and then one rears back and strikes; when she bites, they all draw back and lash out together.
+   Feelers: they lift toward you as it closes, and reach out at full length on its tentacle attack, the tips
+   uncurling. */
+export function writhe(e, t) {
+  const al = e.alert || 0, mo = e.lunge && e.pose ? e.lunge.motion : null, lk = mo ? e.pose.lk || 0 : 0;
+  const s = Math.max(0, lk), w = -Math.min(0, lk);
+  for (const c of e.parts.coils) {
+    const segs = c.segs, n = segs.length, snake = c.kind === "snake";
+    const f = (snake ? 2.1 : 1.15) * (1 + .7 * al), amp = (snake ? .24 : .15) * (1 + .5 * al);
+    const pulse = (d) => snake ? Math.max(0, Math.sin(t * .5 + c.ph * 3 + d) - .95) * 20 : 0;
+    const pre = pulse(.25), st = pulse(0);   // a strike, every dozen seconds or so: it draws back, then darts out
+    const bite = snake && mo === "bite" ? 1 : 0, reach = !snake && mo === "tent" ? 1 : 0;
+    for (let i = 0; i < n; i++) {
+      const g = segs[i], u = g.userData; u.rx0 ??= g.rotation.x; u.rz0 ??= g.rotation.z;
+      const k = (i + 1) / n;
+      let rx = u.rx0 + amp * k * Math.sin(t * f - i * .9 + c.ph), rz = u.rz0 + amp * .8 * k * Math.sin(t * f * .8 - i * .7 + c.ph * 1.7);
+      if (snake) {
+        const neck = i === n - 1, mid = i === n - 2;
+        if (neck) rx += 1.0 * st - .6 * pre + bite * (.9 * s - .6 * w);
+        if (mid) rx += .45 * st - .2 * pre + bite * (.4 * s - .3 * w);
+      } else {
+        if (i === 0) rx += -.35 * al + reach * (.3 * w - .95 * s);
+        if (i >= 3) rx += reach * .55 * s - .15 * al;
+      }
+      g.rotation.x = rx; g.rotation.z = rz;
+    }
+  }
 }

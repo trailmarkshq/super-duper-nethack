@@ -85,7 +85,8 @@ const SETUPS = [
   {
     id: "mini", name: "Miniature", n: 4, make(c, v) {   // tilt-shift: a level band, a slanted one, from higher up, and a narrow one far out
       const pitch = [40, 36, 62, 48][v] * D, lens = 135, yaw = v === 1 ? 25 * D : 0;
-      return { yaw, pitch, lens, ...c.plan(pitch, lens, [8, 7, 9, 13][v]), cut: false, f: [2, 2, 2, 1.4][v], ft: [34, 34, 20, 38][v] * 1, fs: v === 1 ? 34 : 0,
+      return { yaw, pitch, lens, ...c.plan(pitch, lens, [8, 7, 9, 13][v]), cut: false, f: [2, 2, 2, 1.4][v], ft: [-50, -50, -40, -55][v],   // (tilted away from the floor, so it's sharp only where the two cross: toward it, it would all come into focus)
+        fs: v === 1 ? 34 : 0,
         lamp: 1.1, room: 1.1, fill: 1.9, fog: .25, hal: .3, sat: .4, con: .12, vig: .25, grain: .2, meter: .64, around: "whole" };
     },
   },
@@ -98,7 +99,8 @@ const SETUPS = [
     },
   },
   {
-    id: "shoulder", name: "Over the shoulder", n: 2, why: (c) => c.foe, make(c, v) {   // focus on the other one
+    id: "shoulder", name: "Over the shoulder", n: 2, why: (c) => c.foe || c.sub.kind === "hero", make(c, v) {   // focus on the other one
+      if (!c.foe) c = { ...c, ...c.ahead(3) };   // nobody there: on what they're looking toward
       const a = c.sub, gap = Math.hypot(a.x - c.foe.x, a.z - c.foe.z), behind = 2.3, off = Math.asin(Math.min(.62, .7 / gap)), yaw = c.best([c.line + Math.PI + off, c.line + Math.PI - off], 8 * D, v, c.foe, gap + behind), sd = wrap(yaw - c.line - Math.PI) > 0 ? 1 : -1;
       return { yaw, pitch: 8 * D, lens: 55, dist: gap + behind, tgt: { x: c.foe.x, y: (c.foe.y || 0) + c.foe.h * .55, z: c.foe.z }, focusOn: c.foe, near: false, sx: sd * -.12, cutGap: gap + .5,
         f: 5.6, lamp: 1, room: .8, fill: .6, fog: .3, vig: .7, meter: .6 };
@@ -220,14 +222,18 @@ const LENS = `
   void main(){
     vec2 px=floor(vUv*uRes), uv=(px+0.5)/uRes; vec3 c=texture2D(tIn,uv).rgb;
     if(uAp>0.0){
-      float z0, c0=coc(uv,z0), a0=hh(px)*6.2831853; vec3 sum=c; float ws=1.0;
-      for(int i=0;i<72;i++){
-        float rr=sqrt((float(i)+0.5)/72.0)*uMaxR, a=a0+float(i)*2.3999632; vec2 suv=uv+vec2(cos(a),sin(a))*rr/uRes;
+      /* two layers: what's nearer than this pixel spreads over it, covering as much of it as its own disc does (ka); the
+         rest is averaged. In one average the black (infinitely far, so blurred the most) outvoted what stood before it,
+         and everything out of focus ended in a hard edge against the dark */
+      float z0, c0=coc(uv,z0), a0=hh(px)*6.2831853; vec3 sum=c, nr=vec3(0.0); float ws=1.0, ka=0.0;
+      for(int i=0;i<72;i++){   // (closer together toward the middle, each counting for the ring it stands for: a small blur is smooth too)
+        float ru=(float(i)+0.5)/72.0, rr=ru*uMaxR, a=a0+float(i)*2.3999632; vec2 suv=uv+vec2(cos(a),sin(a))*rr/uRes;
         if(suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0) continue;
-        suv=(floor(suv*uRes)+0.5)/uRes; float z, cs=abs(coc(suv,z)); if(z>z0+0.05) cs=min(cs,abs(c0));   // what's behind never spreads over what's sharp in front
-        float m=bok(vec2(-cos(a),-sin(a))*rr,cs,vec2((suv.x-0.5)*uRes.x/uRes.y,suv.y-0.5)); float w=smoothstep(m-0.8,m+0.8,cs); vec3 s=texture2D(tIn,suv).rgb; s=min(s,vec3(6.0)); sum+=s*w; ws+=w;
+        suv=(floor(suv*uRes)+0.5)/uRes; float z, cs=abs(coc(suv,z)); bool near_=z<z0-0.05; if(z>z0+0.05) cs=abs(c0);   // what's behind shows through by as much as what's in front is blurred: never over what's sharp
+        float m=bok(vec2(-cos(a),-sin(a))*rr,cs,vec2((suv.x-0.5)*uRes.x/uRes.y,suv.y-0.5)); float w=smoothstep(m-0.8,m+0.8,cs)*2.0*ru; vec3 s=texture2D(tIn,suv).rgb; s=min(s,vec3(6.0));
+        if(near_){ w*=smoothstep(0.7,1.8,cs)*uMaxR*uMaxR/(72.0*max(cs*cs,1.0)); nr+=s*w; ka+=w; } else { sum+=s*w; ws+=w; }
       }
-      c=sum/ws;
+      c=sum/ws; if(ka>0.0) c=mix(c,nr/ka,min(ka,1.0));
     }
     if(uShaft>0.0){
       vec2 d=(uLs.xy-uv)/28.0; float j=hh(px+3.7), acc=0.0, asp=uRes.x/uRes.y;
@@ -286,7 +292,13 @@ export class Photo {
     addEventListener("keydown", (e) => this.key(e), true);
     addEventListener("keyup", (e) => { if (this.on) { this.keys.delete(e.key); } }, true);
     addEventListener("blur", () => this.keys.clear());
-    document.querySelector("#photoBtn")?.addEventListener("click", (e) => { e.currentTarget.blur(); this.open(); });
+    document.querySelector("#photoBtn")?.addEventListener("click", (e) => { e.currentTarget.blur(); this.playing ? this.pause() : this.open(); });
+    this.playing = false;   // a setup being played in (play)
+    world.canvas.addEventListener("pointermove", (e) => {   // played in: the right button held turns the camera
+      if (!this.playing || !(e.buttons & 2)) return; const F = this.fol;
+      if (F.chase) F.side -= e.movementX * .005; else this.s.yaw = wrap(this.s.yaw - e.movementX * .005);
+      this.s.pitch = clamp(this.s.pitch + e.movementY * .005, 3 * D, 89 * D);
+    });
   }
   /* what's remembered stands in the picture */
   get stands() { const a = this.keep?.around || "mem"; return a === "mem" || a === "whole"; }
@@ -314,7 +326,7 @@ export class Photo {
   }
   close() {
     if (!this.on) return;
-    if (this.rock) { this.w.scene.remove(this.rock); this.rock.geometry.dispose(); this.rock = this.unk = null; }
+    this.dropRock(); this.playing = false;
     const w = this.w; this.on = false; this.live = false; this.thumbQ = null; this.run = null;
     for (const q of w.fixShadow || []) q.drawn = null;   // the torches' shadows as the game has them again (photo drew its own into their maps)
     this.shDone = this.shSig = this.lastKeySl = null;
@@ -323,7 +335,60 @@ export class Photo {
     w.cam.fov = this.old.fov; w.cam.near = this.old.near; w.cam.updateProjectionMatrix();
     this.sharpen(false); this.clock.go(); w.resize();
   }
-  toggle() { this.on ? this.close() : this.open(); }
+  toggle() { this.playing ? this.pause() : this.on ? this.close() : this.open(); }
+  dropRock() { if (this.rock) { this.w.scene.remove(this.rock); this.rock.geometry.dispose(); this.rock = this.unk = null; } }
+
+  // ---------------------------------------------------------------- playing in a photograph
+  /* t: the game goes on, seen as the setup on the table sees it (its lens, light and film, with whatever you changed),
+     the camera following the hero. What's shown is what play shows: the interface is back, memory is the game's own
+     (no "as seen"), and NetHack's marks and fades stay. F9 stops the moment again, in photo mode.
+     Over the shoulder the camera comes round behind the hero as they turn, the arrows
+     stay the compass, as in play. "The whole place" keeps all that's known in the frame; the rest keep their
+     side and distance. */
+  play() {
+    const w = this.w; if (!this.on || this.playing || this.run || w.fin || w.trans || w.port?.ended || !w.active) return;
+    if (this.setup === "played") { this.close(); return; }   // that's the game itself
+    this.subs = this.subjects();
+    if (this.sub.kind !== "hero") { this.subI = 0; if (!this.use(this.setup)) this.use("shoulder"); if (this.metering) this.meter(); }
+    const s = this.s, P = w.P.group.position, d = [this.tgt.x - P.x, this.tgt.z - P.z], keep = Math.hypot(...d) < 1.2 ? 1 : 0, chase = this.setup === "shoulder";
+    this.fol = { chase, whole: this.setup === "place", off: [d[0] * keep, this.tgt.y, d[1] * keep], dist: s.dist, k: 1, head: w.P.face || 0, side: 0, gx: w.P.x, gy: w.P.y, subT: 0, t: performance.now() };
+    s.turn = null; s.roll = chase ? 0 : s.roll; if (!this.fol.whole && !["mini", "above"].includes(this.setup)) s.cut = true;
+    if (chase) { s.pitch = Math.max(s.pitch, 16 * D); s.lens = 38; this.fol.dist = 4; s.sx = .14; s.sy = -.08; s.cutGap = 2.7; s.near = false; s.fst = Math.max(s.fst, 2 * Math.log2(11)); }
+    this.dropRock(); this.thumbQ = null; this.moves = null; this.keys.clear(); this.drag = null; this.metering = null; this.exposed = false;
+    this.playing = true; document.body.classList.remove("photo"); this.el.hidden = true;
+    for (const k of ["left", "top", "width", "height", "inset"]) w.canvas.style[k] = "";
+    this.sharpen(false); for (const q of w.fixShadow || []) q.drawn = null;
+    this.live = true; this.clock.go(); w.resize();
+  }
+  /* and out of it, to the same setup in photo mode, the moment stopped */
+  pause() {
+    const w = this.w; if (!this.playing || w.trans || w.fin) return;
+    this.playing = false; this.live = false; this.clock.hold(); this.keys.clear();
+    document.body.classList.add("photo"); this.el.hidden = false; if (w.pointer) { w.pointer = null; w.updateTip(); } w.hideActs?.();
+    try { const m = this.momentNow(); this.moment = m ? "\u201c" + m.said + "\u201d" + (m.how ? " " + m.how : "") : ""; } catch { this.moment = ""; }
+    this.sharpen(true); this.subs = this.subjects(); this.subI = 0;
+    this.home = { s: { ...this.s }, tgt: this.tgt.clone(), fp: this.fp.clone() };
+    this.px = 0; this.fitPx(true); this.sync(); this.mark(); this.startThumbs(); this.redraw(); this.note("Esc: back to the game's own view");
+  }
+  scroll(dy) { this.fol.k = clamp(this.fol.k * (1 + clamp(dy, -120, 120) * .0016), .35, 4); }
+  follow() {
+    const w = this.w, F = this.fol, s = this.s, P = w.P, p = P.group.position, t = performance.now(), dt = Math.min(.05, (t - F.t) / 1000), ease = (k) => 1 - Math.exp(-dt * k); F.t = t;
+    if (t - F.subT > 400) { F.subT = t; this.subs = this.subjects(); this.subI = 0; if (F.whole) F.lv = this.context().level(s.yaw, s.pitch, s.lens); }
+    for (const q of this.subs) if (q.e) { q.x = q.e.group.position.x; q.z = q.e.group.position.z; }
+    if (P.x !== F.gx || P.y !== F.gy) {   // a step: the camera comes round behind them
+      const dx = P.x - F.gx, dz = P.y - F.gy; F.gx = P.x; F.gy = P.y; if (Math.hypot(dx, dz) < 3) { F.head = Math.atan2(dx, dz); F.side = 0; }
+    }
+    let gx = p.x + F.off[0], gy = F.off[1], gz = p.z + F.off[2], dist = F.dist * F.k;
+    if (F.chase) {
+      s.yaw = wrap(s.yaw + wrap(F.head + Math.PI + F.side - s.yaw) * ease(5));
+      gx = p.x - Math.sin(s.yaw) * 1.5; gz = p.z - Math.cos(s.yaw) * 1.5; gy = .6;
+    } else if (F.lv) { gx = F.lv.tgt.x; gz = F.lv.tgt.z; dist = F.lv.dist * F.k; }
+    const e = Math.hypot(gx - this.tgt.x, gz - this.tgt.z) > 9 && !F.whole ? 1 : ease(F.chase ? 14 : F.whole ? 3 : 7);   // (another level, a teleport: there at once)
+    this.tgt.x += (gx - this.tgt.x) * e; this.tgt.y += (gy - this.tgt.y) * e; this.tgt.z += (gz - this.tgt.z) * e; s.dist += (dist - s.dist) * ease(8);
+    let f = { x: p.x, y: .5, z: p.z };
+    if (F.chase) { let b = 7; f = { x: p.x - Math.sin(s.yaw) * 1.5, y: .5, z: p.z - Math.cos(s.yaw) * 1.5 }; for (const q of this.subs) if (q.kind === "ent" && !q.e.pet) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < b && (q.x - p.x) * -Math.sin(s.yaw) + (q.z - p.z) * -Math.cos(s.yaw) > 0) { b = d; f = { x: q.x, y: .5, z: q.z }; } } }
+    const ef = e === 1 ? 1 : ease(6); this.fp.x += (f.x - this.fp.x) * ef; this.fp.y += (f.y - this.fp.y) * ef; this.fp.z += (f.z - this.fp.z) * ef;
+  }
   /* finer shadows while we're here */
   sharpen(on) {
     for (const L of [this.w.lampLight, ...this.w.roomLights.slice(0, 2).map((r) => r.L)]) {
@@ -392,7 +457,8 @@ export class Photo {
     const mid = foe ? { x: (sub.x + foe.x) / 2, y: (sub.y + foe.y) / 2 + .4 * Math.max(sub.h, foe.h), z: (sub.z + foe.z) / 2 } : null;
     const fig = Math.max(.5, sub.h);
     return {
-      sub, foe, line, mid, asp, game: this.game, front: 0, low: { x: sub.x, y: .12, z: sub.z }, doors: this.doorViews(sub),
+      sub, foe, line, mid, asp, game: this.game,
+      ahead: (k) => { const f = sub.e?.face || 0; return { line: f, foe: { x: sub.x + Math.sin(f) * k, y: 0, z: sub.z + Math.cos(f) * k, h: .9 } }; }, front: 0, low: { x: sub.x, y: .12, z: sub.z }, doors: this.doorViews(sub),
       fit: (frac, lens) => ({ dist: fig / (2 * Math.tan(fovOf(lens) / 2) * Math.min(frac, 1)) }),
       room: this.room(sub),
       /* the room the subject is in, whole if it isn't too big: how far off, and aimed between its middle and the subject */
@@ -527,7 +593,7 @@ export class Photo {
     const px = this.wantPx(force); if (px === this.px && this.s.ss === this.lastSS) return false;
     this.px = px; this.lastSS = this.s.ss; this.w.resize(); this.sync(); return true;
   }
-  aspect() { const a = this.s.aspect || this.keep?.aspect; return a === "film" || !a ? this.gameAsp || 2.39 : +a; }
+  aspect() { if (this.playing) return this.w.cam.aspect; const a = this.s.aspect || this.keep?.aspect; return a === "film" || !a ? this.gameAsp || 2.39 : +a; }
   layout() {
     const asp = this.aspect(), W = innerWidth, H = innerHeight, fit = (bw, bh) => (bw / bh > asp ? [Math.round(bh * asp), Math.round(bh)] : [Math.round(bw), Math.round(bw / asp)]);
     const [fw, fh] = fit(W, H);
@@ -584,9 +650,10 @@ export class Photo {
     cam.updateMatrixWorld(true); undo.push(() => cam.rotation.set(0, 0, 0, "XYZ"));
     { const v = this.fp.clone().applyMatrix4(cam.matrixWorldInverse); this.sd = Math.max(.3, -v.z); this.fd = Math.max(.3, this.sd + s.foc); }
     // ---- nothing that belongs to playing
-    for (const o of [w.hoverMark, w.posMark, w.dirRing, w.heroRing]) if (o) set(o, "visible", false);
-    set(w, "overview", 0); set(pm.uOvw, "value", clamp(1 - 2 * s.vig, 0, 1)); set(w.glyphMat.uniforms.uOv, "value", 0); set(w.glyphMat.uniforms.uYaw, "value", s.yaw); set(w.glyphMat.uniforms.uOn, "value", s.around === "letters" ? 1 : 0); set(w.glyphMat.uniforms.uTop, "value", 0);
-    set(pm.uFade, "value", 0); set(pm.uGrain, "value", s.film === "none" ? s.grain : s.grain * .4); set(pm.uHal, "value", s.hal); set(pm.uSteps, "value", this.thumbing ? 24 : 64); set(pm.uPost, "value", s.film === "none" ? pm.uPost.value : 0);
+    const pl = this.playing;   // (played in: the game's own marks, memory, letters and fades stay)
+    if (!pl) for (const o of [w.hoverMark, w.posMark, w.dirRing, w.heroRing]) if (o) set(o, "visible", false);
+    set(w, "overview", 0); set(pm.uOvw, "value", clamp(1 - 2 * s.vig, 0, 1)); set(w.glyphMat.uniforms.uOv, "value", 0); set(w.glyphMat.uniforms.uYaw, "value", s.yaw); if (!pl) { set(w.glyphMat.uniforms.uOn, "value", s.around === "letters" ? 1 : 0); set(pm.uFade, "value", 0); } set(w.glyphMat.uniforms.uTop, "value", 0);
+    set(pm.uGrain, "value", s.film === "none" ? s.grain : s.grain * .4); set(pm.uHal, "value", s.hal); set(pm.uSteps, "value", this.thumbing ? 24 : pl ? pm.uSteps.value : 64); set(pm.uPost, "value", s.film === "none" ? pm.uPost.value : 0);
     const air = pm.uAir.value; set(air, "x", w.air[0] * s.fog); set(pm.uHaze, "value", s.haze); set(pm.uFar, "value", dist + 7);
     set(w.dustMat.uniforms.uDust, "value", s.dust ? w.air[9] : 0); setV(w.dustMat.uniforms.uC.value, this.tgt.x, this.tgt.z);
     // ---- which way the subject faces
@@ -605,8 +672,8 @@ export class Photo {
     set(pm.uFogDark, "value", s.room < .5 ? 1 : pm.uFogDark.value);
     /* the torches' shadow maps are drawn by the game a few at a time (fixtures.js), and not at all while the clock is
        stopped: so the photograph's own changes (the subject turned, the scene let move) would show the old shadows */
-    this.keySl = null; this.shNow = [s.turn, this.sub?.name, this.live ? performance.now() : 0].join();
-    if (this.shNow !== this.shDone && w.fixShadow) { for (const q of w.fixShadow) if (q.f) { q.L.shadow.needsUpdate = true; q.drawn = null; } }
+    this.keySl = null; this.shNow = [s.turn, this.sub?.name, pl ? "play" : this.live ? performance.now() : 0].join();   // (played in, the game keeps its torches' shadows itself)
+    if (!pl && this.shNow !== this.shDone && w.fixShadow) { for (const q of w.fixShadow) if (q.f) { q.L.shadow.needsUpdate = true; q.drawn = null; } }
     // ---- and ours
     const col = this.lightColour(); this.lightAt = null;
     if (s.key > 0) {
@@ -616,7 +683,7 @@ export class Photo {
       const p = this.lightAt = s.flash ? this.lightPos(s.yaw / D, s.pitch / D, fr).add(new THREE.Vector3(0, .12, 0)) : this.lightPos(), rl = this.borrow(set, setV), L = rl.L;
       const fd2 = s.flash ? p.distanceTo(this.fp) : 0;
       setV(L.position, p); setV(L.color, col); set(L, "intensity", s.flash ? 5 * s.key * Math.max(1, fd2 * fd2 / 2.2) : 5 * s.key); set(L, "distance", s.flash ? fd2 + 10 : 9 + 2 * s.lr); set(L, "decay", s.flash ? 2 : 1.5);
-      if (this.keySl) { const sg = this.shNow + "|" + p.toArray().map((v) => v.toFixed(3)) + "|" + L.distance; if (sg !== this.shSig || this.keySl !== this.lastKeySl) L.shadow.needsUpdate = true; this.shSig = sg; }   // its map only when it moved, or the scene did
+      if (this.keySl) { const sg = this.shNow + "|" + p.toArray().map((v) => v.toFixed(3)) + "|" + L.distance; if (pl || sg !== this.shSig || this.keySl !== this.lastKeySl) L.shadow.needsUpdate = true; this.shSig = sg; }   // its map only when it moved, or the scene did
       setV(pm.uPh.value, p.x, p.y, p.z, s.key * .5); if (this.sub.e) setV(pm.uPhSub.value, this.sub.x, this.sub.z, (this.sub.y || 0) + this.sub.h, .2);   // the subject shades the lit air (world post: phSub_) setV(pm.uPhC.value, col); set(pm.uPhR, "value", 3.2); set(pm.uPhZ, "value", this.sd);
       for (const e of [w.P, ...w.ents]) if (e.uSelf?.rim) { const d = Math.hypot(e.dx - p.x, e.dz - p.z), k = .5 * Math.min(1.6, s.key) * Math.max(0, 1 - d / 8); setV(e.uSelf.rim.value, col.r * k, col.g * k, col.b * k); }
     } else for (const e of w.ents) if (e.uSelf?.rim) { const r = e.uSelf.rim.value; setV(r, r.clone().multiplyScalar(Math.max(s.lamp, s.fill * .5))); }
@@ -638,6 +705,7 @@ export class Photo {
      does in play; "as seen" says it's in sight, so the lamp, the lit rooms and the air fall on it. Reach: how far
      from the camera's target, before it comes apart. Creatures aren't remembered, so there are none out there. */
   memory(undo, set) {
+    if (this.playing) return;   // the game's own memory: what's in sight and what's only remembered must read apart
     const w = this.w, s = this.s, d = w.visData, mode = w.swal ? "none" : s.around, R = s.reach;
     set(w.mem3U, "value", mode === "mem" || mode === "whole" ? 1 : 0); set(w.memLU, "value", 6 * s.mk);
     const rocky = !w.swal && !/planes/i.test(w.where?.dname || ""), stone = s.stone && rocky;
@@ -724,7 +792,12 @@ export class Photo {
 
   // ---------------------------------------------------------------- drawing
   /* called by the world in place of its own draw; and by stillFrame */
-  draw() { if (this.live) { this.fly(); } if (!this.run) this.fitPx(); this.shot(); if (this.run) this.runStep(); }
+  draw() {
+    if (this.playing) {
+      const w = this.w; if (w.fin || w.grave || w.port?.ended || w.port?.endShown) { this.close(); w.draw(0, this.clock.now()); return; }   // the end is the game's own to show
+      this.follow(); this.shot(); if (w.look.expo !== false) w.meterTick(this.clock.now(), w.postMat.uniforms.uFade.value); return;
+    }
+    if (this.live) { this.fly(); } if (!this.run) this.fitPx(); this.shot(); if (this.run) this.runStep(); }
   shot(into) {
     const undo = this.apply();
     try { this.outTo = into; this.w.draw(0, this.clock.now()); } finally { undo(); }
@@ -733,9 +806,12 @@ export class Photo {
   develop() {
     const w = this.w, s = this.s, r = w.renderer, pm = w.postMat.uniforms, lu = this.lens.uniforms, cam = w.cam;
     pm.uStage.value = 1; r.setRenderTarget(this.hdrA); r.render(w.postScene, w.postCam);
-    lu.uInvProj.value.copy(cam.projectionMatrixInverse); lu.tDepth.value = w.rt.depthTexture; lu.uFd.value = this.fd; lu.uExp.value = 2 ** s.exp;
-    lu.uAp.value = this.blurK(this.fd) * w.rtH; lu.uBok.value = Math.max(0, BOKEH.findIndex((b) => b[0] === s.bokeh)); lu.uMaxR.value = Math.max(1, Math.min(lu.uAp.value, .05 * w.rtH));
-    { const a = s.ft * D, b = s.fs * D; lu.uN.value.set(Math.sin(b) * Math.cos(a), Math.sin(a), Math.cos(a) * Math.cos(b)); }
+    lu.uInvProj.value.copy(cam.projectionMatrixInverse); lu.tDepth.value = w.rt.depthTexture; lu.uExp.value = 2 ** s.exp;
+    /* the plane of focus goes through what's focused on, wherever in the frame that is: tilted, it would otherwise turn
+       about the middle of the picture, and leave a subject off the middle out of focus */
+    const ta = s.ft * D, tb = s.fs * D, N = lu.uN.value.set(Math.sin(tb) * Math.cos(ta), Math.sin(ta), Math.cos(ta) * Math.cos(tb)), F = this.fp.clone().applyMatrix4(cam.matrixWorldInverse);
+    const fd = lu.uFd.value = Math.max(.3, -N.dot(F) / N.z + s.foc);
+    lu.uAp.value = this.blurK(fd) * w.rtH; lu.uBok.value = Math.max(0, BOKEH.findIndex((b) => b[0] === s.bokeh)); lu.uMaxR.value = Math.max(1, Math.min(lu.uAp.value, .05 * w.rtH));
     lu.uShaft.value = 0;
     if (s.shaft > 0 && (this.lightAt || w.lampLevel > .1)) {
       const p = (this.lightAt || w.lampLight.position).clone().applyMatrix4(cam.matrixWorldInverse);
@@ -898,7 +974,7 @@ export class Photo {
   zoomLens(mm) { const s = this.s, a = s.dist * Math.tan(fovOf(s.lens) / 2); s.lens = clamp(mm, 14, 600); s.dist = a / Math.tan(fovOf(s.lens) / 2); }
   key(e) {
     if (e.key === "F9") { e.preventDefault(); e.stopImmediatePropagation(); this.toggle(); return; }
-    if (!this.on) return;
+    if (!this.on || this.playing) return;   // (played in, the keys are the game's)
     if (e.metaKey || e.ctrlKey || e.altKey) { if (!e.metaKey) e.stopImmediatePropagation(); return; }
     e.stopImmediatePropagation();
     const field = e.target.closest?.("#photo input[type=range], #photo select"), slide = field && /^(Arrow|Page|Home|End)/.test(e.key);
@@ -906,7 +982,7 @@ export class Photo {
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (/^(Arrow|PageUp|PageDown)/.test(k) || "zx-=".includes(k)) { e.preventDefault(); this.keys.add(k); return; }
     if ((k === "o" || k === "p") && !e.repeat) { e.preventDefault(); this.glide(k === "o" ? "orbit" : "push", e.shiftKey ? -1 : 1); return; }
-    const act = { Escape: () => (this.hidden ? this.hide(false) : this.close()), Tab: () => this.nextSubject(e.shiftKey ? -1 : 1), ",": () => this.step(-1), ".": () => this.step(1), v: () => this.variant(), " ": () => this.setLive(!this.live), n: () => this.stepTime(), g: () => { this.grid = !this.grid; this.w.resize(); }, h: () => this.hide(!this.hidden), r: () => this.reset(), s: () => this.take("save"), Enter: () => this.take("save"), c: () => this.take("copy") }[k];
+    const act = { Escape: () => (this.hidden ? this.hide(false) : this.close()), Tab: () => this.nextSubject(e.shiftKey ? -1 : 1), ",": () => this.step(-1), ".": () => this.step(1), v: () => this.variant(), " ": () => this.setLive(!this.live), n: () => this.stepTime(), g: () => { this.grid = !this.grid; this.w.resize(); }, h: () => this.hide(!this.hidden), r: () => this.reset(), t: () => this.play(), s: () => this.take("save"), Enter: () => this.take("save"), c: () => this.take("copy") }[k];
     if (act) { e.preventDefault(); if (!e.repeat || k === "n") act(); }
   }
   hide(on) { this.hidden = on; this.el.classList.toggle("bare", on); this.w.resize(); }
@@ -972,7 +1048,7 @@ export class Photo {
       }
       h += `</div></details>`;
     });
-    h += `<div class="acts"><button data-do="save"><kbd>s</kbd>save</button><button data-do="copy"><kbd>c</kbd>copy</button><button data-do="live"><kbd>Space</kbd><span class="lv">let it move</span></button><button data-do="tick"><kbd>n</kbd>a moment on</button><button data-do="reset"><kbd>r</kbd>undo changes</button><button data-do="hide"><kbd>h</kbd>hide</button><button data-do="close"><kbd>Esc</kbd>back</button></div>`
+    h += `<div class="acts"><button data-do="play"><kbd>t</kbd>play like this</button><span></span><button data-do="save"><kbd>s</kbd>save</button><button data-do="copy"><kbd>c</kbd>copy</button><button data-do="live"><kbd>Space</kbd><span class="lv">let it move</span></button><button data-do="tick"><kbd>n</kbd>a moment on</button><button data-do="reset"><kbd>r</kbd>undo changes</button><button data-do="hide"><kbd>h</kbd>hide</button><button data-do="close"><kbd>Esc</kbd>back</button></div>`
       + `<p class="help">drag: round &middot; Shift+drag: across &middot; Alt+drag: look about &middot; wheel: nearer &middot; Shift+wheel: lens &middot; arrows, PgUp PgDn: move &middot; click: focus &middot; <kbd>,</kbd> <kbd>.</kbd> setups &middot; <kbd>g</kbd> thirds &middot; <kbd>o</kbd> turn round it, <kbd>p</kbd> push in (Shift: the other way; again: ease to a stop)</p></aside><div class="strip"></div>`;
     el.innerHTML = h; document.body.appendChild(el);
     this.pointer(el.querySelector(".stage"));
@@ -997,9 +1073,9 @@ export class Photo {
       const b = e.target.closest("[data-do]"), t = e.target.closest("[data-setup]");
       if (t) { t.blur(); t.dataset.setup === this.setup ? this.variant() : this.use(t.dataset.setup); return; }
       if (!b) return; b.blur();
-      ({ variant: () => this.variant(), subject: () => this.nextSubject(1), save: () => this.take("save"), copy: () => this.take("copy"), live: () => this.setLive(!this.live), tick: () => this.stepTime(), reset: () => this.reset(), hide: () => this.hide(true), close: () => this.close() })[b.dataset.do]?.();
+      ({ play: () => this.play(), variant: () => this.variant(), subject: () => this.nextSubject(1), save: () => this.take("save"), copy: () => this.take("copy"), live: () => this.setLive(!this.live), tick: () => this.stepTime(), reset: () => this.reset(), hide: () => this.hide(true), close: () => this.close() })[b.dataset.do]?.();
     });
-    addEventListener("resize", () => { if (this.on) this.startThumbs(); });
+    addEventListener("resize", () => { if (this.on && !this.playing) this.startThumbs(); });
   }
   /* the panel shows what the state is */
   sync() {

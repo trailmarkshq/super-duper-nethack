@@ -2,7 +2,7 @@ Super-duper NetHack — licenses and notices
 ==========================================
 
 Super-duper NetHack is NetHack 5.0.0 by the NetHack DevTeam, with a 3D window port and
-engine changes by Trailmarks HQ (November 2026). Every change to NetHack's own source is
+engine changes by Trailmarks HQ (November-December 2026). Every change to NetHack's own source is
 listed, as a patch, in game/patches/ in the source.
 
 The whole game is distributed under the NetHack General Public License (NGPL), in

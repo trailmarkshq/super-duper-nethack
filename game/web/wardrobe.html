@@ -27,7 +27,7 @@
 import * as THREE from "./three.js";
 import { thinOnly } from "./skin.js";
 import { mkFigure } from "./bodies.js";
-import { parseGear, heroIdle, weaponKind } from "./gear.js";
+import { parseGear, heroIdle, weaponKind, twoHands } from "./gear.js";
 import { heroStreaks, setAlignment } from "./roles.js";
 import { bladeGlints } from "./glint.js";
 const WHO_OF = { Archeologist: ["dwarf", "male", "Bodil"], Barbarian: ["orc", "female", "Grisha"], Caveman: ["gnome", "male", "Ugg"], Healer: ["gnome", "female", "Mira"], Knight: ["human", "male", "Aldric"], Monk: ["human", "female", "Lin"], Priest: ["elf", "female", "Aerin"], Ranger: ["elf", "male", "Tamsin"], Rogue: ["orc", "male", "Snag"], Samurai: ["human", "male", "Kenji"], Tourist: ["human", "female", "Doris"], Valkyrie: ["dwarf", "female", "Sigrid"], Wizard: ["gnome", "male", "Fizzwick"] };   // a mix of races and sexes, to see them side by side
@@ -66,6 +66,8 @@ const SETS = {
     ["opera", [W("a +0 bow"), A("a +0 opera cloak"), Q("30 +0 arrows")], true],
     ["smock", [W("a +0 morning star"), A("a +0 alchemy smock"), A("a +0 kabuto")]],
     ["naked", []],
+    ["hose", [W("a +0 rubber hose"), A("a +0 leather jacket")]],
+    ["grapnel", [W("a +0 grappling hook"), A("a +0 leather cloak")], true],
   ],
   blades: [   // each blade family plain, then the artifacts: the glint along the edge (glint.js)
     ...["dagger", "short sword", "long sword", "two-handed sword", "katana", "scimitar", "axe", "battle-axe"].map((b) => [b, [(/two-handed|battle/.test(b) ? W2 : W)("a +0 " + b), A("a +0 ring mail")]]),
@@ -86,7 +88,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color("#050404");
 const cam = new THREE.PerspectiveCamera(32, 1, .5, 200);
 const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
 const ctx = { C, dissolve: (m) => thinOnly(m) };   // (the game's dissolve() does the rest; the thin parts' light, skin.js, shows here too)
-const PIX = 3, GAP = 1.15;
+const PIX = 3, GAP = 1.15, ROW = GAP * 1.75;
 
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: C("#3a3631"), roughness: .95 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
@@ -97,11 +99,19 @@ const amb = new THREE.AmbientLight(C("#6d7686"), .12); scene.add(amb);
 const bar = document.getElementById("bar"), labels = document.getElementById("labels");
 let ents = [], walk = false, lit = true, turn = .35, strike = false;
 for (const k of Object.keys(SETS)) { const b = document.createElement("button"); b.textContent = k; b.dataset.k = k; b.onclick = () => show(k); bar.appendChild(b); }
-const opt = (text, on, fn) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = on; c.onchange = () => fn(c.checked); l.append(c, " " + text); bar.appendChild(l); };
-opt("walking", false, (v) => { walk = v; });
+const opt = (text, on, fn) => { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = on; c.onchange = () => fn(c.checked); l.append(c, " " + text); bar.appendChild(l); return c; };
+const walking = opt("walking", false, (v) => { walk = v; });
 opt("lit room", true, (v) => { lit = v; });
-opt("from behind", false, (v) => { turn = v ? Math.PI + .35 : .35; });
-opt("attacking", false, (v) => { strike = v; });
+const rear = opt("from behind", false, (v) => { sideView.checked = false; turn = v ? Math.PI + .35 : .35; });
+const sideView = opt("side view", false, (v) => { rear.checked = false; turn = v ? Math.PI / 2 : .35; });
+const attacking = opt("attacking", false, (v) => { strike = v; });
+const step = document.createElement("button");
+step.textContent = "one step";
+step.onclick = () => {
+  walking.checked = attacking.checked = walk = strike = false;
+  for (const e of ents) e.step = { t0: lastT, dur: .2 };
+};
+bar.appendChild(step);
 
 function show(key) {
   for (const e of ents) { scene.remove(e.group); e.lab.remove(); }
@@ -116,7 +126,7 @@ function show(key) {
     f.group.rotation.order = "YXZ";
     if (!lampOn) f.parts.lamp.visible = false;
     else f.parts.bulbMat.color.copy(C("#ffd08a"));
-    const x = (q % cols - (cols - 1) / 2) * GAP, z = Math.floor(q / cols) * GAP * 1.3;
+    const x = (q % cols - (cols - 1) / 2) * GAP, z = Math.floor(q / cols) * ROW;
     f.group.position.set(x, 0, z);
     scene.add(f.group);
     const lab = document.createElement("div"); lab.className = "lab"; lab.innerHTML = `<b>${name}</b>`; lab.title = lines.join("\n"); labels.appendChild(lab);
@@ -124,7 +134,7 @@ function show(key) {
     ents.push(Object.assign(f, { type: "player", phase: Math.random() * 10, anim: null, lab, x, z, kind, martial, swing: null }));
   });
   const rows = Math.ceil(list.length / cols);
-  view.span = Math.max(cols * GAP * .62, rows * GAP * 1.3, 2.2); view.zoom = .8; view.tx = 0; view.tz = (rows - 1) * GAP * 1.3 / 2;
+  view.span = Math.max(cols * GAP * .62, rows * ROW * .86, 2.2); view.zoom = Math.max(1, 1.9 * innerHeight / innerWidth); view.tx = 0; view.tz = (rows - 1) * ROW / 2;
   lamp.position.set(0, 1.1, view.tz + .5);
 }
 const view = { span: 5, zoom: 1, tx: 0, tz: 0 };
@@ -159,7 +169,8 @@ function draw() {
   placeCam();
   room.intensity = lit ? .55 : 0; amb.intensity = lit ? .05 : .12;
   for (const e of ents) {
-    e.anim = walk ? {} : null; e.group.rotation.y = turn;
+    if (e.step && t >= e.step.t0 + e.step.dur) e.step = null;
+    e.anim = walk ? {} : e.step; e.group.rotation.y = turn;
     heroIdle(e, t);
     // attacking: each hero strikes in turn with the motion its weapon calls for (motions.js)
     let fwd = 0, up = 0, lean = 0, roll = 0, sq = 0;
@@ -179,7 +190,7 @@ function draw() {
     e.group.rotation.x = lean; e.group.rotation.z = roll; e.group.scale.set(1 + sq * .5, 1 - sq, 1 + sq * .5);
     if (e.parts.lash) { const f = new THREE.Vector3(Math.sin(turn), 0, Math.cos(turn)), su = strike && e.swing ? (window.wardrobe.at ?? (window.wardrobe.imp != null ? impactOf(e.swing.mo) * window.wardrobe.imp : (t - ents.indexOf(e) * .11) % 1.5)) : -1;
       e.parts.lash.update(t, strike && e.swing ? whipAt(e.swing.mo, su, f) : null, 0, f); }
-    heroStreaks(e, t);
+    heroStreaks(e, t); twoHands(e);
     bladeGlints(e.parts.blades, [lamp], cam, dt, 1);
     v.set(e.x, 0, e.z + .3).project(cam);
     e.lab.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; e.lab.style.top = ((1 - v.y) / 2 * innerHeight) + "px";

@@ -26,20 +26,23 @@ import { buildDoor } from "./doors.js";
 import { buildStairs } from "./stairs.js";
 import { buildGrimeChunk } from "./grime.js";
 import { initTunnels, buildTunnelChunk, updateTunnels } from "./tunnels.js";
+import { initHell, hellFor, hellAir, updateHell, buildValleyChunk } from "./hell.js";
+import { initLava, updateLavaMask, buildLavaWallChunk, isLavaWall, lavaWallTop } from "./lava.js";
 import { mergeStatic, heldParts, movedParts, skinFigure } from "./merge.js";
 import { bladeGlints } from "./glint.js";
-import { Stains, bloodOf, launches, NO_BLOOD, gooPal, WALL_T, WALL_CELL } from "./blood.js";
+import { Stains, bloodOf, launches, NO_BLOOD, gooPal, WALL_T, WALL_CELL, wallFace } from "./blood.js";
+import { beamMark, patchMark, blastMark, wallMark } from "./marks.js";
 const NOMERGE = typeof location !== "undefined" && /[?&]nomerge\b/.test(location.search);   // A/B: every part its own mesh, as before
 import { initBounce, updateBounce, bounceU, bakeGlowU, warmBounce, resetBounce, touchBounce } from "./bounce.js";
 import { potionMaterial, glassMaterial, liquidMaterial, waterMaterial, rippleWater, waterT, CAUSTIC_GLSL } from "./finish.js";
 import { initFixtureLights, buildFixtureChunk, updateFixtures, setFixtureMode, setFixtureReach } from "./fixtures.js";
-import { parseGear, gearKey, heroIdle } from "./gear.js";
+import { parseGear, gearKey, heroIdle, twoHands } from "./gear.js";
 import { buildWeapon, buildTool, settleThing, layCorpse, corpsePlan, WEAPON_LOOKS, TOOL_LOOKS } from "./objects.js";
 import { isSwallowSym, whirls, insideUniforms, buildFlesh, INSIDE_GLSL } from "./swallow.js";
 import { TRAP_KIND, TRAP_CUT, SUNK, PIT, PLATE, PIT_GLSL, buildTrap } from "./traps.js";
 import { roleOf, heroStreaks, setAlignment } from "./roles.js";
 import { readCond, isDown, noStep } from "./states.js";
-import { startAct, heroAct, endAct, tasted, kickFx, updateDebris, lampWithHand, overlap } from "./acts.js";
+import { startAct, heroAct, endAct, tasted, kickFx, updateDebris, lampWithHand, overlap, splash } from "./acts.js";
 import { Tape } from "./tape.js";
 import { Photo } from "./photo.js";
 import { Surface, surfaceMap } from "./surface.js";
@@ -67,7 +70,7 @@ const stepDur = (spd) => Math.min(.7, Math.max(.11, .24 * Math.pow(12 / Math.max
 const PIECE_Y = 2.8;   // how high the overview's pieces are lifted (toward the eye, so they don't shift on screen): over walls and trees, with their letters between
 import { thinPatch } from "./skin.js";
 import { engravingTexture } from "./engravings.js";
-import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt, flinchAt } from "./motions.js";
+import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unposeHero, accentBody, whipAt, flinchAt, timing } from "./motions.js";
 
 import * as THREE from "./three.js";
 // the Look settings players see (index.html); the rest is tuning, shown on localhost only, and players get its defaults
@@ -113,7 +116,8 @@ const IMPACT = .09;
 const EXCH_S = .95, EAGER = .65, SETTLE_LEAD = .18, SETTLE_MAX = 1200;
 const STOP_MOTION = false;   // hostiles in held poses and few frames (see updateEnt)
 // sdnethack_events() types (include/extern.h, patch 0006)
-const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13, TELE: 14, SHIELD: 15, KICK: 16 };
+const EV = { HIT: 1, MISS: 2, DIE: 3, SHOT: 4, SHOT_MISS: 5, FLY_START: 6, FLY_STEP: 7, FLY_CHANGE: 8, FLY_END: 9, CAST: 10, MAGIC: 11, WAND: 12, BREAK: 13, TELE: 14, SHIELD: 15, KICK: 16, GRAPPLE: 17 };
+const GRAP = { NOTHING: 0, SNAG: 1, PULL: 2, HIT: 3, YANK: 4, SLICE: 5, SELF: 6 };   // how a grappling hook's cast went (0045)
 /* kept levels (depth.js care): the walls stand back from the rooms they face by this much, the room's floor running
    on to their foot, so they read as walls and not as blocks of masonry a whole square thick (2026-12-03: the thick
    white walls read as a prison) */
@@ -148,6 +152,12 @@ const VIS = { COULD: 1, IN_SIGHT: 2, TEMP_LIT: 4 };
 // level typ (include/rm.h) -> what we build
 /* the masonry's texture runs WALL_U units along a wall before it repeats (brickTex) */
 const WALL_U = 8;
+/* the floor's own pixels a square (paintFloor). 48 since 2026-12-15 (was 32): a square is ~40-70 of the picture's
+   pixels across at play zooms, so at 32 the floor was stretched soft. Painting is per pixel, so ~2x the work */
+const FLOOR_PX = 48;
+/* a floor wanted at once (a level's first build, a chunk's first floor) is painted first at FLOOR_PX_FAST, as fast as
+   the floor always was, and again at FLOOR_PX a slice a frame after (buildFloorChunk), swapped in when done */
+const FLOOR_PX_FAST = 32;
 const K = { STONE: 0, WALL: 1, ROOM: 2, CORR: 3, DOOR: 4, POOL: 5, LAVA: 6, FEAT: 7, TREE: 8, BARS: 9, ICE: 10, FOUNT: 11 };
 const TYP_K = new Uint8Array(128);
 for (let t = 1; t <= 12; t++) TYP_K[t] = K.WALL;
@@ -222,6 +232,13 @@ function fbmQ(x, y, o, px, py) { let s = 0, a = .5, f = 1, n = 0; for (let i = 0
 function heightToNormal(hgt, w, h, strength, wrap, m = 0) {
   const ow = w - 2 * m, oh = h - 2 * m;
   const cv = document.createElement("canvas"); cv.width = ow; cv.height = oh; const ctx = cv.getContext("2d"), im = ctx.createImageData(ow, oh), d = im.data;
+  if (!wrap && m >= 1) {   // (a margin all round: every neighbour is there, so no bounds to check; the floor's, per pixel)
+    for (let y = 0; y < oh; y++) for (let x = 0, c = (y + m) * w + m, i = y * ow * 4; x < ow; x++, c++, i += 4) {
+      const nx = (hgt[c - 1] - hgt[c + 1]) * strength, ny = (hgt[c + w] - hgt[c - w]) * strength, l = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+      d[i] = (nx * l * .5 + .5) * 255; d[i + 1] = (ny * l * .5 + .5) * 255; d[i + 2] = (l * .5 + .5) * 255; d[i + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0); return new THREE.CanvasTexture(cv);
+  }
   const Hs = (x, y) => { if (wrap) { x = (x + w) % w; y = (y + h) % h; } else { x = x < 0 ? 0 : x >= w ? w - 1 : x; y = y < 0 ? 0 : y >= h ? h - 1 : y; } return hgt[y * w + x]; };
   for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
     const sx = x + m, sy = y + m;
@@ -283,7 +300,7 @@ export class World3D {
     else console.warn("sdnethack_view() missing: rebuild with game/scripts/build.sh");
     if (typeof M._sdnethack_events === "function") { this.evPtr = M._malloc(128 * 8 * 4); this.monPtr = M._malloc(256 * 2 * 4); }
     if (typeof M._sdnethack_steps === "function") this.stepPtr = M._malloc(256 * 3 * 4);   // each monster's steps in a turn (patch 0038)
-    if (typeof M._sdnethack_where === "function") this.wherePtr = M._malloc(5 * 4);
+    if (typeof M._sdnethack_where === "function") this.wherePtr = M._malloc(6 * 4);
     if (typeof M._sdnethack_delphi === "function") this.delphiPtr = M._malloc(4 * 4);
     if (typeof M._sdnethack_worms === "function") this.wormPtr = M._malloc(64 * 4 * 4);
     else console.warn("sdnethack_events() missing: rebuild with game/scripts/build.sh");
@@ -373,7 +390,8 @@ export class World3D {
     const gridV = this.gridV = new THREE.Vector2(W, H);
     /* blood on the floor (blood.js): one stain map for the level, read by the floor's shader. uStain: x shown (Look
        "Blood"), y hallucinating, z that turn's nonsense-colour phase */
-    this.stains = new Stains(W, H); const stainU = this.stainU = { value: new THREE.Vector3(1, 0, 0) };
+    this.stains = new Stains(W, H, 32); const stainU = this.stainU = { value: new THREE.Vector3(1, 0, 0) };
+    const fxTU = this.fxTU = { value: 0 };   // (the clock the marks' glitter and embers go by: marks.js)
     // and on the walls: an atlas of every square's four faces (blood.js wallFace), read by the wall and rock shaders
     this.wallStains = new Stains(W * WALL_CELL[0], H * WALL_CELL[1], 20, false);
     /* per-cell fog texture: R = the fog parts here (things on the floor), G = a lit room's light spilling out (computeSpill), B = NetHack's own
@@ -476,7 +494,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                 float sk_=smoothstep(0.4,0.95,sv_);   // down before it starts to come apart (softVis, below .66)
                 transformed.y*=mix(1.0,sk_,uSink); }`);
         }
-        if (mode === "world") { sh.uniforms.tStain = { value: this.stains.tex }; sh.uniforms.uStain = stainU; }
+        if (mode === "world") { sh.uniforms.tStain = { value: this.stains.tex }; sh.uniforms.uStain = stainU; sh.uniforms.uFxT = fxTU; }
         sh.uniforms.uBounce = bounceU; sh.uniforms.tVis = { value: visTex }; sh.uniforms.uGrid = { value: gridV }; sh.uniforms.uMem3 = mem3U; sh.uniforms.uMemL = memLU; sh.uniforms.uCut = cutU;
         if (mat.envMap) {
           Object.assign(sh.uniforms, envU);
@@ -507,7 +525,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           : mode === "body" ? "float vis_=softVis(vWPos.xz,0.34,0.1,0.16)*uSelf;"
           : "float vis_=uSelf;" + (well ? " if(vWPos.y<-0.02&&cameraPosition.y>0.1){ vec2 ho_=mix(cameraPosition.xz,vWPos.xz,cameraPosition.y/(cameraPosition.y-vWPos.y)); if(floor(ho_)!=uWell) discard; }" : "");   // a hole is seen through its own opening, whether or not the floor round it is drawn
         sh.fragmentShader = sh.fragmentShader
-          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL + "uniform sampler2D tStain; uniform vec3 uStain;\n" : "") + (mode === "rock" || sinkWith ? "uniform float uSink;\n" : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
+          .replace("#include <common>", "#include <common>\n" + DIS + (mode === "world" ? PIT_GLSL + "uniform sampler2D tStain; uniform vec3 uStain; uniform float uFxT;\n" : "") + (mode === "rock" || sinkWith ? "uniform float uSink;\n" : "") + (mode === "uni" || mode === "body" ? "uniform float uSelf;\n" : "") + (well ? "uniform vec2 uWell;\n" : ""))
           .replace("void main() {", "void main() {\n" + pre + "\nif(vis_ < bay8(gl_FragCoord.xy)+0.002) discard;\n")
           .replace("#include <dithering_fragment>", "#include <dithering_fragment>\n" + MEMLOOK(mat.isMeshStandardMaterial));
         // what's only remembered is lit by nothing of the moment, so none of the lights are worked out for it
@@ -515,10 +533,17 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           float mk_=memK(); if(mk_>0.999){ ${MEMC} gl_FragColor=vec4(mc_,diffuseColor.a); return; }`);
         if (mode === "world") sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
           if(lo_){ float ld_=plateD_(vWPos.xz-cc_-0.5,vv_.g); diffuseColor.rgb*=0.6*mix(0.25,1.0,smoothstep(0.0,0.11,ld_)); }   // a sunk plate: dark along the foot of its sides
-          // blood (blood.js): the colour from the map's left half, how wet from its right; hallucinating, any colour
-          vec2 su_=vec2(vWPos.x/uGrid.x*0.5,vWPos.z/uGrid.y); vec4 bl_=texture2D(tStain,su_); float bw_=texture2D(tStain,su_+vec2(0.5,0.0)).r*uStain.x;
+          // blood (blood.js): the colour from the map's left half, how wet from its right (R; G glitter, B glow: marks.js); hallucinating, any colour
+          vec2 su_=vec2(vWPos.x/uGrid.x*0.5,vWPos.z/uGrid.y); vec4 bl_=texture2D(tStain,su_); vec3 wx_=texture2D(tStain,su_+vec2(0.5,0.0)).rgb*uStain.x; float bw_=wx_.r;
           if(uStain.y>0.5){ float h_=fract(dot(floor(vWPos.xz*2.0),vec2(0.137,0.311))+uStain.z); bl_.rgb=0.04+0.22*(0.5+0.5*cos(6.2832*(h_+vec3(0.0,0.33,0.67)))); }
-          if(!lo_) diffuseColor.rgb=mix(diffuseColor.rgb,bl_.rgb,bl_.a*uStain.x); else bw_=0.0;`)
+          if(!lo_) diffuseColor.rgb=mix(diffuseColor.rgb,bl_.rgb,bl_.a*uStain.x); else { bw_=0.0; wx_=vec3(0.0); }
+          if(wx_.g>0.02){   // frost glitters: a fine grain of crystals, one now and then catching the light as the eye moves (only where light falls)
+            vec2 gc_=floor(vWPos.xz*44.0); float gh_=fract(sin(dot(gc_,vec2(12.9898,78.233)))*43758.5453);
+            float gp_=fract(gh_*13.7+dot(floor(cameraPosition.xz*4.0),vec2(0.371,0.533))+uFxT*(0.06+0.14*gh_));
+            diffuseColor.rgb+=vec3(2.3,2.5,2.9)*step(0.78,gh_)*pow(max(0.0,sin(gp_*6.2832)),20.0)*wx_.g; }`)
+          .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          if(wx_.b>0.01){ float fl_=0.72+0.28*sin(uFxT*9.0+dot(vWPos.xz,vec2(31.0,17.0)))*sin(uFxT*4.3+vWPos.x*13.0-vWPos.z*7.0);   // embers: they burn, and flicker
+            totalEmissiveRadiance+=vec3(1.0,0.34,0.08)*wx_.b*wx_.b*fl_*2.6; }`)
           .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.10,bw_*0.92);");
       };
       mat.customProgramCacheKey = () => "dis_" + mode + (mat.userData.sinkWith ? "_sink" : "") + (rim ? "_rim" : "") + (well ? "_well" : "") + (mat.envMap ? "_env" : "");
@@ -528,7 +553,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
     // ---- shared wall/rock materials (per chunk geometry uses these)
     R = mulberry32(1987);
-    const bt = this.brickTex(), rk = this.rockTex();
+    const bt = this.brickTex(), rk = this.rockTex(); this.mortarTex = bt.mortar;
     this.wallMat = dissolve(new THREE.MeshStandardMaterial({ map: bt.map, normalMap: bt.normal, roughnessMap: bt.rough, color: C("#c4bcb0"), roughness: 1, vertexColors: true }), "attr");
     /* lime render (depth.js washFor): on the kept levels the walls are plastered and whitewashed, island-style: the
        brick's colour and relief go under it, the surface is hand-trowelled (a soft unevenness of its own), matte, with
@@ -664,6 +689,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         m.customProgramCacheKey = () => ck() + "_blood";
       }
     }
+    initHell(this);   // Gehennom's heat behind the masonry, or its frost (hell.js)
     this.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
     this.waterMatOld = dissolve(new THREE.MeshStandardMaterial({ color: C("#0d1a2e"), roughness: .12, metalness: .25, emissive: C(PAL.blue), emissiveIntensity: .3 }), "rock");
     /* water you can see into (finish.js): it bends and tints the basin under it, ripples move on it. The basin is
@@ -684,33 +710,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     this.lavaMat = dissolve(new THREE.MeshStandardMaterial({ color: C("#2a0a04"), roughness: .92, emissive: C("#e0542e"), emissiveIntensity: 1.1 }), "rock");
     /* lava moves: a dark crust in plates that drift and turn slowly, molten light in the cracks between them,
-       each plate's cracks breathing on their own (see updateLava for the bubbles, embers and smoke). While the bounce
-       light bakes it glows ~16 times brighter (bakeGlowU, bounce.js): to the probes it's a fire, and the walls round
-       it go red. On screen it's as it was */
-    { const lm = this.lavaMat, prev = lm.onBeforeCompile; this.lavaT = { value: 0 };
-      lm.onBeforeCompile = (sh) => {
-        prev(sh); sh.uniforms.uLavaT = this.lavaT; sh.uniforms.uBakeGlow = bakeGlowU;
-        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
-          uniform float uLavaT, uBakeGlow;
-          vec2 lh2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
-          float lavaK(vec2 p,float t){
-            vec2 q=p*2.4+vec2(t*0.05,t*0.03);
-            q+=0.35*vec2(sin(q.y*1.7+t*0.4),cos(q.x*1.3-t*0.3));
-            vec2 i=floor(q),f=fract(q); float d1=8.0,d2=8.0; vec2 c1=i;
-            for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(float(x),float(y)),o=lh2(i+g); o=0.5+0.4*sin(t*0.25+6.2831*o);
-              vec2 r=g+o-f; float d=dot(r,r); if(d<d1){d2=d1;d1=d;c1=i+g;} else if(d<d2) d2=d; }
-            float e=sqrt(d2)-sqrt(d1);
-            vec2 np=p*7.0; float nz=fract(sin(dot(floor(np),vec2(12.9898,78.233)))*43758.5453);       // the crust's grain
-            float wv=0.06+0.1*(0.5+0.5*sin(q.x*2.3+q.y*1.9+t*0.2));                                      // cracks wide here, hairline there
-            float core=1.0-smoothstep(0.0,wv,e), halo=exp(-e*9.0)*0.35;
-            float pulse=0.65+0.35*sin(t*1.6+dot(c1,vec2(3.1,1.7)));
-            vec2 hc=lh2(c1+7.3); float warm=hc.x>0.82?0.25+0.2*sin(t*0.9+hc.y*6.0):0.0;                 // a plate here and there still soft and glowing dully
-            return 0.015+0.03*nz+(1.9*core+halo)*pulse+warm;
-          }`)
-          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n{ float k_=lavaK(vWPos.xz,uLavaT); totalEmissiveRadiance*=k_*(1.0+(uBakeGlow-1.0)*0.4); diffuseColor.rgb*=0.15+0.85*min(k_,1.0); }");
-      };
-      lm.customProgramCacheKey = () => "lava_dis_rock";
-    }
+       each plate's cracks breathing on their own, the plates standing up from the cracks, and a chilled glassy rim
+       along the bank (lava.js; see updateLava for the bubbles, embers and smoke). While the bounce light bakes it
+       glows ~16 times brighter (bakeGlowU, bounce.js): to the probes it's a fire, and the walls round it go red.
+       On screen it's as it was. Walls of lava stand as walls (lava.js) */
+    initLava(this, bakeGlowU);
     this.SURF.push({ m: this.wallMat, n: bt.normal }, { m: this.rockMat, n: rk.normal });
 
     // ---- chunks of the level, rebuilt as squares are discovered
@@ -750,6 +754,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     addEventListener("resize", () => this.resize());
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
+      if (this.photo.playing) { this.photo.scroll(e.deltaY); return; }
       this.takeCamera();
       this.zoom = Math.min(this.zoomMax || 2, Math.max(Math.min(ZOOM_IN, this.zoom), this.zoom * (1 + e.deltaY * .0012)));
     }, { passive: false });
@@ -838,7 +843,18 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     g.putImageData(im, 0, 0); rg.putImageData(ri, 0, 0);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
     const rough = new THREE.CanvasTexture(rc); rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
-    return { map: t, normal: heightToNormal(hgt, SW, s, 1.6, true), rough };
+    /* the joints between the stones, 1 in the mortar and falling off into the stone round it: Gehennom's heat
+       shows through them (hell.js) */
+    const mo = new Float32Array(SW * s), mo2 = new Float32Array(SW * s);
+    for (let i = 0; i < SW * s; i++) mo[i] = sid[i] < 0 ? 1 : 0;
+    for (let pass = 0; pass < 2; pass++) for (const [a, b, dx, dy] of [[mo, mo2, 1, 0], [mo2, mo, 0, 1]]) {
+      for (let y = 0; y < s; y++) for (let x = 0; x < SW; x++) { let v = 0; for (let k = -2; k <= 2; k++) v += a[((y + dy * k + s) % s) * SW + (x + dx * k + SW) % SW] * (k ? (Math.abs(k) === 1 ? .24 : .1) : .32); b[y * SW + x] = v; }
+    }
+    const md = new Uint8Array(SW * s * 4);
+    for (let i = 0; i < SW * s; i++) { const v = Math.round(255 * Math.max(sid[i] < 0 ? .55 + .45 * mo[i] : 0, Math.min(1, mo[i] * 1.2))); md[i * 4] = md[i * 4 + 1] = md[i * 4 + 2] = v; md[i * 4 + 3] = 255; }
+    const mortar = new THREE.DataTexture(md, SW, s, THREE.RGBAFormat); mortar.wrapS = mortar.wrapT = THREE.RepeatWrapping;
+    mortar.magFilter = THREE.LinearFilter; mortar.minFilter = THREE.LinearMipmapLinearFilter; mortar.generateMipmaps = true; mortar.needsUpdate = true;
+    return { map: t, normal: heightToNormal(hgt, SW, s, 1.6, true), rough, mortar };
   }
   rockTex() {
     const s = 128, c = document.createElement("canvas"); c.width = c.height = s; const g = c.getContext("2d"); const im = g.createImageData(s, s);
@@ -1117,12 +1133,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     buildTunnelChunk(this, c, g, cellRng, K);
     buildGrimeChunk(this, c, g, cellRng, K);   // after the torches: a cobweb doesn't last by a flame
     if (this.surf) buildRuinChunk(this, c, g);   // the way in's ruin: its columns and arches
+    buildValleyChunk(this, c, g, cellRng, K, levelSeed);   // the Valley's dead (hell.js)
     c.group = g; this.levelRoot.add(g);
   }
 
   /* ---------------- floor: one continuous surface, not tiles ---------------- */
   buildFloorChunk(c, group) {
-    const { x0, y0, x1, y1 } = c, CP = 32;
+    const { x0, y0, x1, y1 } = c;
     let anyFloor = false;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (this.floorish(x, y)) anyFloor = true;
     // (a set-back wall, wallIns: the room's floor runs on to its foot, here even if the room is in the next chunk)
@@ -1135,27 +1152,28 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const kk = [], gw = this.growth, sp = [];
       for (let y = y0 - 2; y < y1 + 2; y++) for (let x = x0 - 2; x < x1 + 2; x++) {
         const edge = y < y0 - 1 || y > y1 || x < x0 - 1 || x > x1;
-        if (inb(x, y)) { const ty = this.typ[idx(x, y)]; if (ty === TYP.ALTAR || ty === TYP.THRONE) sp.push(x + ":" + y + ":" + ty); }
+        if (inb(x, y)) { const ty = this.typ[idx(x, y)]; if (ty === TYP.ALTAR || ty === TYP.THRONE || ty === TYP.GRAVE) sp.push(x + ":" + y + ":" + ty); }
         if (edge) { kk.push(this.kAt(x, y) === K.FOUNT ? 1 : 0); continue; }
         kk.push(this.kAt(x, y), this.isSolid(x, y) ? 1 : 0, this.town && inb(x, y) ? this.town[idx(x, y)] || 0 : 0);
       }
-      key = kk.join(",") + (this.surf ? "|S" : "") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.strataU?.value.x.toFixed(2) || 0) + "/" + (this.strataU?.value.y.toFixed(2) || 0) + "|" + sp.join(";") + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
+      key = kk.join(",") + (this.surf ? "|S" : "") + "|" + (gw ? gw.life + "/" + gw.dead : "") + "|" + this.ruin + "|" + !!this.soko + "|" + !!this.delphi + "|" + !!this.base + "|" + (this.care || 0) + "|" + (this.strataU?.value.x.toFixed(2) || 0) + "/" + (this.strataU?.value.y.toFixed(2) || 0) + (this.hell?.valley ? "V" : "") + "|" + sp.join(";") + "|" + (this.wallIns() && this.lay ? "L" : "") + "|" + (c.wearSig || "") + "|" + (gw && (gw.life > 0 || gw.dead > 0) ? c.habSig || "" : "");   // (which fountain it is: fountKind; the worn paths: updateWear)
     }
-    if (c.floor && c.floor.key === key && key) { this.floorJobs?.delete(c); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; this.footSet(); return; }
+    const jobs = this.floorJobs ||= new Map();
+    const fine = () => { if (c.floor?.lo) { const j = jobs.get(c); if (!j || j.key !== key) jobs.set(c, { key, it: this.paintFloor(c, key) }); } else jobs.delete(c); };   // (a quick floor: its fine one on its way)
+    if (c.floor && c.floor.key === key && key) { fine(); group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; this.footSet(); return; }
     /* only the plants' habitat changed (light found nearby): that only tints the moss, so retint those pixels of the
        floor already painted rather than paint it again (a full floor is 20-60ms, which was a hitch on a step) */
     const base = (s) => s.slice(0, s.lastIndexOf("|"));
     if (c.floor?.moss && key && base(c.floor.key) === base(key)) {
-      const { idx: mi, rgb, ml, cv } = c.floor.moss, gro = this.growth, cw = cv.width, ctx = cv.getContext("2d"), img = ctx.getImageData(0, 0, cw, cv.height), d = img.data;
+      const { idx: mi, rgb, ml, cv } = c.floor.moss, CP = c.floor.cp, gro = this.growth, cw = cv.width, ctx = cv.getContext("2d"), img = ctx.getImageData(0, 0, cw, cv.height), d = img.data;
       for (let q = 0; q < mi.length; q++) {
         const p = mi[q], wx = x0 + (p % cw + .5) / CP, wz = y0 + (((p / cw) | 0) + .5) / CP, mL = ml[q];
         const hb = Math.min(1, this.habAt(wx, wz) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb);
         d[p * 4] = Math.min(255, rgb[q * 3] * tt[0]); d[p * 4 + 1] = Math.min(255, rgb[q * 3 + 1] * tt[1]); d[p * 4 + 2] = Math.min(255, rgb[q * 3 + 2] * tt[2]);
       }
-      ctx.putImageData(img, 0, 0); c.floor.res[0].needsUpdate = true; c.floor.key = key; this.floorJobs?.delete(c);
+      ctx.putImageData(img, 0, 0); c.floor.res[0].needsUpdate = true; c.floor.key = key; fine();
       group.add(c.floor.mesh); c.floorMat = c.floor.mesh.material; return;
     }
-    const jobs = this.floorJobs ||= new Map();
     if (!anyFloor) { jobs.delete(c); this.dropFloor(c); return; }
     /* a floor already showing whose squares changed (one more seen as you walk): keep showing it, and paint the new
        one a slice a frame (rebuildChunks), swapping it in when done. Painted at once it took 20-60ms, a hitch on
@@ -1166,8 +1184,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       return;
     }
     jobs.delete(c); this.dropFloor(c);
-    const it = this.paintFloor(c, key); let r; while (!(r = it.next()).done);
+    const it = this.paintFloor(c, key, FLOOR_PX_FAST); let r; while (!(r = it.next()).done);
     this.installFloor(c, r.value, group);
+    fine();
   }
   dropFloor(c) { if (c.floor) { c.floor.mesh.parent?.remove(c.floor.mesh); c.floor.mesh.geometry.dispose(); for (const r of c.floor.res) r.dispose(); c.floor = null; c.floorMat = null; } }
   installFloor(c, f, group = c.group) { if (c.floor !== f) this.dropFloor(c); c.floor = f; c.floorMat = f.mesh.material; group?.add(f.mesh); this.footSet(); }
@@ -1182,9 +1201,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
   }
   /* the floor's painting, a slice of rows at a time (a generator): returns what installFloor puts in place */
-  *paintFloor(c, key) {
+  *paintFloor(c, key, CP = FLOOR_PX) {
     const footAcc = [0, 0, 0, 0];   // this chunk's tunnel sides (rockFootU, footSet)
-    const { x0, y0, x1, y1 } = c, CP = 32;
+    const { x0, y0, x1, y1 } = c, SLICE = Math.round(16 * 32 / CP);   // (rows a slice: about the same work a slice whatever the size)
     const cw = (x1 - x0) * CP, ch = (y1 - y0) * CP, mw = cw + 2, mh = ch + 2;
     const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
     const ctx = cv.getContext("2d"), img = ctx.createImageData(cw, ch), d = img.data;
@@ -1201,7 +1220,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       }
       if (inb(x, y)) {
         const ty = this.typ[idx(x, y)];
-        if (ty === TYP.ALTAR || ty === TYP.THRONE) specials.push([x + .5, y + .5, ty === TYP.ALTAR ? 1 : 2]);
+        if (ty === TYP.ALTAR || ty === TYP.THRONE || ty === TYP.GRAVE) specials.push([x + .5, y + .5, ty === TYP.ALTAR ? 1 : ty === TYP.THRONE ? 2 : 3]);
       }
     }
     // open or not, per square: looked up once for the chunk and its border (the shading below asks for every pixel)
@@ -1246,8 +1265,46 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       return null;
     };
     const eI = (xx, yy, rx, ry) => INS && this.isWallAt(xx, yy) && this.trueRoom(rx, ry) ? INS : 0;   // how far back that wall's face stands
+    /* the floor's slow noise (the warps of slab rows and paths, the grime, puddles, moss patches, worn paths, the
+       plants' light) on a coarse grid, GS points a square, blended per pixel: it changes over a quarter square or
+       more, so the picture is the same, and painting costs about half (2026-12-16, for FLOOR_PX 48). The fine noise,
+       the seams, cracks and pebbles stay per pixel */
+    const GS = 12, gx0 = x0 - 2 / GS, gz0 = y0 - 2 / GS, GW = (x1 - x0) * GS + 5, GH = (y1 - y0) * GS + 5;   // (a point beyond the pixels' own margin)
+    const grid0 = (f) => { const a = new Float32Array(GW * GH); for (let j = 0, q = 0; j < GH; j++) { const z = gz0 + j / GS; for (let i = 0; i < GW; i++, q++) a[q] = f(gx0 + i / GS, z); } return a; };
+    const grid = (f) => { let a = null; return () => a || (a = grid0(f)); };   // (made the first time a pixel asks)
+    const gRW1 = grid((x, z) => fbm2(x * 1.7 + 5, z * 1.7, 2)), gRW2 = grid((x, z) => fbm2(x * 1.7, z * 1.7 + 9, 2));
+    const gCW1 = grid((x, z) => fbm2(x * 1.3 + 2, z * 1.3 + 5, 2)), gCW2 = grid((x, z) => fbm2(x * 1.3 + 8, z * 1.3 + 1, 2));
+    const gMac = grid((x, z) => fbm2(x * .27 + 31, z * .27 + 17, 3)), gMacB = grid((x, z) => fbm2(x * .5, z * .5 + 40, 2)), gWet = grid((x, z) => fbm2(x * .42 + 71, z * .42 + 3, 3));
+    const gFW = founts.length ? grid((x, z) => fbm2(x * 1.25 + 19, z * 1.25 + 41, 2)) : null, gFV = founts.length ? grid((x, z) => vn2(x * 1.7 + 5, z * 1.7 + 9)) : null;
+    const gWear = wear.length ? grid((x, z) => {
+      const qx = x + (fbm2(x * 1.1 + 7, z * 1.1, 2) - .5) * .34, qz = z + (fbm2(x * 1.1, z * 1.1 + 13, 2) - .5) * .34;
+      let dw = 9; for (const g of wear) dw = Math.min(dw, segDist(qx, qz, g[0], g[1], g[2], g[3]));
+      return (1 - sm(Math.min(1, dw / (.24 + .14 * vn2(x * .9 + 3, z * .9))))) * .85;
+    }) : null;
+    const gPatch = gro ? grid((x, z) => fbm2(x * 1.1 + 13, z * 1.1 + 5, 3)) : null, gHab = gro ? grid((x, z) => this.habAt(x, z)) : null;
+    let go = 0, g00 = 0, g10 = 0, g01 = 0, g11 = 0;
+    const G = (g) => { const a = g(); return a[go] * g00 + a[go + 1] * g10 + a[go + GW] * g01 + a[go + GW + 1] * g11; };
+    /* each square's walls round it, looked up once (the shading at their foot asks for every pixel): bits 0-7 open
+       W E N S NW NE SW SE, and how far back each side's wall face stands */
+    const QW = x1 - x0 + 6, sqI = new Map(), sqOf = (x, y) => {
+      const key = (y - y0 + 3) * QW + (x - x0 + 3); let q = sqI.get(key); if (q) return q;
+      const m = (fl(x - 1, y) ? 1 : 0) | (fl(x + 1, y) ? 2 : 0) | (fl(x, y - 1) ? 4 : 0) | (fl(x, y + 1) ? 8 : 0) | (fl(x - 1, y - 1) ? 16 : 0) | (fl(x + 1, y - 1) ? 32 : 0) | (fl(x - 1, y + 1) ? 64 : 0) | (fl(x + 1, y + 1) ? 128 : 0);
+      q = { m, e: [m & 1 ? 0 : eI(x - 1, y, x, y), m & 2 ? 0 : eI(x + 1, y, x, y), m & 4 ? 0 : eI(x, y - 1, x, y), m & 8 ? 0 : eI(x, y + 1, x, y)] };
+      sqI.set(key, q); return q;
+    };
+    /* lava beside (known): the stone at its edge baked, dark and cracked, a ragged band of it */
+    let lavaNear = false;
+    for (let y = y0 - 1; y <= y1 && !lavaNear; y++) for (let x = x0 - 1; x <= x1; x++) if (this.kAt(x, y) === K.LAVA) { lavaNear = true; break; }
+    const lavaSq = new Map(), lavaD = (wx, wz, cx, cy) => {
+      const key = cy * W + cx; let has = lavaSq.get(key);
+      if (has === undefined) { has = false; for (let qy = cy - 1; qy <= cy + 1 && !has; qy++) for (let qx = cx - 1; qx <= cx + 1; qx++) if (this.kAt(qx, qy) === K.LAVA) { has = true; break; } lavaSq.set(key, has); }
+      if (!has) return 9;   // (no lava beside this square: most of them)
+      let d = 9;
+      for (let qy = cy - 1; qy <= cy + 1; qy++) for (let qx = cx - 1; qx <= cx + 1; qx++) if (this.kAt(qx, qy) === K.LAVA) d = Math.min(d, Math.hypot(Math.max(qx - wx, 0, wx - qx - 1), Math.max(qy - wz, 0, wz - qy - 1)));
+      return d;
+    };
     for (let py = -1; py <= ch; py++) {
-      if ((py & 15) === 15) yield;
+      if (py % SLICE === SLICE - 1) yield;
       const wz = y0 + (py + .5) / CP, cy0 = Math.floor(wz);
       for (let px = -1; px <= cw; px++) {
         const wx = x0 + (px + .5) / CP; let cx = Math.floor(wx), cy = cy0, k = this.kAt(cx, cy);
@@ -1257,6 +1314,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           if (inner) { d[i] = 4; d[i + 1] = 4; d[i + 2] = 5; d[i + 3] = 255; }
           continue;
         }
+        { const gx = (wx - gx0) * GS, gz = (wz - gz0) * GS, gi = gx | 0, gj = gz | 0, fu = gx - gi, fv = gz - gj; go = gj * GW + gi; g00 = (1 - fu) * (1 - fv); g10 = fu * (1 - fv); g01 = (1 - fu) * fv; g11 = fu * fv; }
         const n = fbm2(wx * 3.1, wz * 3.1, 4), fine = vn2(wx * 22, wz * 22);
         let r, gg, b, hh, rough = 235, seamK = 1, footW = 0;
         const gnd = this.surf && (k === K.ROOM || k === K.TREE) ? this.surf.S.ground[idx(cx, cy)] || (k === K.TREE ? 2 : 0) : 0;
@@ -1274,7 +1332,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         } else if (k === K.CORR) {
           let dP = 9;
           { const m = corrMask(cx, cy), ccx = cx + .5, ccz = cy + .5;
-            const qx = wx + (fbm2(wx * 1.3 + 2, wz * 1.3 + 5, 2) - .5) * .22, qz = wz + (fbm2(wx * 1.3 + 8, wz * 1.3 + 1, 2) - .5) * .22;
+            const qx = wx + (G(gCW1) - .5) * .22, qz = wz + (G(gCW2) - .5) * .22;
             if (!m) dP = Math.hypot(qx - ccx, qz - ccz);
             for (let bb = 0; bb < 8; bb++) if (m & (1 << bb)) dP = Math.min(dP, segDist(qx, qz, ccx, ccz, ccx + D8[bb][0] * .5, ccz + D8[bb][1] * .5)); }
           const tk = 1 - sm(Math.min(1, Math.max(0, (dP - .07) / .25))), edge = sm(Math.min(1, Math.max(0, (dP - .2) / .2)));
@@ -1318,7 +1376,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
           r = v; gg = v * .955; b = v * .9;
           rough = Math.round(255 * (.84 - .26 * dip));
         } else {
-          const qx = wx + (fbm2(wx * 1.7 + 5, wz * 1.7, 2) - .5) * .35, qz = wz + (fbm2(wx * 1.7, wz * 1.7 + 9, 2) - .5) * .35;
+          const qx = wx + (G(gRW1) - .5) * .35, qz = wz + (G(gRW2) - .5) * .35;
           const sc_ = 1 + .32 * deep;
           const rowH = .74 * sc_, row = Math.floor(qz / rowH), off = h3(row, 3, 1) * .9 * sc_, slabW = (.9 + h3(row, 5, 2) * .55) * sc_;
           const col = Math.floor((qx + off) / slabW), fu = (qx + off) / slabW - col, fv = qz / rowH - row;
@@ -1343,9 +1401,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
              tilt worn down. Elsewhere each slab sits a little out of level, so the lamp finds an edge here and there */
           let wk = 0;
           if (wear.length && k === K.ROOM && !this.soko) {
-            const qx = wx + (fbm2(wx * 1.1 + 7, wz * 1.1, 2) - .5) * .34, qz = wz + (fbm2(wx * 1.1, wz * 1.1 + 13, 2) - .5) * .34;
-            let dw = 9; for (const g of wear) dw = Math.min(dw, segDist(qx, qz, g[0], g[1], g[2], g[3]));
-            wk = (1 - sm(Math.min(1, dw / (.24 + .14 * vn2(wx * .9 + 3, wz * .9))))) * .85;
+            wk = G(gWear);
           }
           if (!this.soko) hh += ((fu - .5) * (h3(col, row, 59) - .5) + (fv - .5) * (h3(col, row, 61) - .5)) * .24 * (1 - .6 * wk);
           if (wk > 0) { r *= 1 - .07 * wk; gg *= 1 - .07 * wk; b *= 1 - .07 * wk; hh += (.5 - hh) * .3 * wk; rough = Math.round(rough - 255 * .24 * wk); }
@@ -1364,7 +1420,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
             const v = .39 + (gr - .5) * .07 + (gr2 - .5) * .07 + (n - .5) * .05;
             r = v; gg = v * .985; b = v * .95; hh = .5 + (gr - .5) * .22 + (gr2 - .5) * .2; rough = 246; seamK = 1;
           } else {
-            if (hell > 0) { r *= 1 - .38 * hell; gg *= 1 - .45 * hell; b *= 1 - .46 * hell; }
+            if (this.hell?.valley) { const l_ = (r + gg + b) / 3; r = (l_ * .8 + r * .2) * .9; gg = (l_ * .8 + gg * .2) * .87; b = (l_ * .8 + b * .2) * .83; }   // the Valley: grey with ash (hell.js)
+            else if (hell > 0) { r *= 1 - .38 * hell; gg *= 1 - .45 * hell; b *= 1 - .46 * hell; }
             for (const [sx, sz, sk] of specials) {
               const dx_ = wx - sx, dz_ = wz - sz;
               if (sk === 1) {   // around a seen altar: subtle ceremonial border and worn polish underfoot
@@ -1373,6 +1430,21 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
                   const ring = Math.exp(-(((rd - 1.48) / .14) ** 2)), pad = 1 - sm(Math.min(1, Math.max(0, (rd - .7) / .55)));
                   const f_ = 1 - .14 * ring + .06 * pad; r *= f_; gg *= f_; b *= f_;
                   rough = Math.round(rough * (1 - .22 * pad));
+                }
+              } else if (sk === 3) {   // a grave (buildGrave): the paving taken up and never put back, the earth sunk in the hole
+                const qx = Math.abs(dx_) - .27 + .09, qz = Math.abs(dz_ - .1) - .39 + .09;
+                const sd = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - .09 + (vn2(wx * 8 + 5, wz * 8 + 2) - .5) * .08;
+                if (sd < .3) {
+                  const clod = vn2(wx * 26 + 1, wz * 26 + 8), spill = sd > 0 && sd < .03 + .16 * sm(Math.max(0, vn2(wx * 6 + 3, wz * 6 + 9) * 1.6 - .5)) * vn2(wx * 13 + 7, wz * 13 + 1) * 1.4;
+                  if (sd < 0 || spill) {   // bare earth, near black, clotted; lowest in the middle where it's settled
+                    const ev = (.075 + n * .04 + (fine - .5) * .03 + (clod > .62 ? (clod - .62) * .2 : 0)) * (sd < 0 ? 1 : 1.15);
+                    r = ev; gg = ev * .85; b = ev * .72; rough = 250; seamK = 1;
+                    hh = sd < 0 ? .05 + .14 * sm(Math.min(1, Math.max(0, 1 + sd / .16))) + (clod - .5) * .1 : hh * .7 + .08;
+                  } else {   // the slabs' broken edges round it: tipped down into the hole, chipped, dirt in every crack
+                    const lip = 1 - sm(Math.min(1, sd / .09)), dirt = (1 - sm(Math.min(1, sd / .3))) * (.5 + .5 * clod);
+                    const f_ = (1 - .45 * lip) * (1 - .3 * dirt); r *= f_; gg *= f_ * .97; b *= f_ * .92;
+                    hh -= .2 * lip; seamK *= 1 - .6 * lip;
+                  }
                 }
               } else if (dz_ > -.6 && dz_ < 2.4 && Math.abs(dx_) < .9) {   // before a seen throne: a worn stone runner
                 const ed = Math.abs(Math.abs(dx_) - .68), br = Math.exp(-((ed / .08) ** 2)) * (1 - sm(Math.min(1, Math.max(0, (dz_ - 1.7) / .6))));
@@ -1413,38 +1485,47 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         }
         { // large-scale grime, so no two stretches of floor look the same
           // (where the place is still kept, depth.js care: swept, so paler and more even)
-          const mac = (.76 + .48 * fbm2(wx * .27 + 31, wz * .27 + 17, 3)) * (1 - .25 * care) + .25 * care; r *= mac; gg *= mac; b *= mac * (.97 + .06 * fbm2(wx * .5, wz * .5 + 40, 2));
+          const mac = (.76 + .48 * G(gMac)) * (1 - .25 * care) + .25 * care; r *= mac; gg *= mac; b *= mac * (.97 + .06 * G(gMacB));
           let bias = 0;
           for (const [fx2, fz2, amt, rS, rE, nx, nz, spills] of founts) {
             const dx = wx - fx2, dz = wz - fz2, df = Math.hypot(dx, dz);
             const toward = spills && df > .01 ? Math.max(0, (dx * nx + dz * nz) / df) : 0, reach = rE + (rS - rE) * toward * toward;
-            const k = 1 - df / (reach * (.85 + .3 * vn2(wx * 1.7 + 5, wz * 1.7 + 9)));   // a ragged edge, not a ring
+            const k = 1 - df / (reach * (.85 + .3 * G(gFV)));   // a ragged edge, not a ring
             if (k > 0) bias = Math.max(bias, amt * sm(Math.min(1, k * 1.6)));
           }
-          let wet = sm(Math.min(1, Math.max(0, (fbm2(wx * .42 + 71, wz * .42 + 3, 3) - .6) / .07)));
+          let wet = sm(Math.min(1, Math.max(0, (G(gWet) - .6) / .07)));
           // near a fountain, puddles of their own on a finer noise: several small ones in the floor's dips, more and
           // closer together near the source, whatever the level's own puddles happen to be doing here
-          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (fbm2(wx * 1.25 + 19, wz * 1.25 + 41, 2) - .66 + bias) / .07))));
+          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (G(gFW) - .66 + bias) / .07))));
           wet *= 1 - .8 * care;   // (kept: swept and dry, but round a fountain)
-          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (fbm2(wx * 1.25 + 19, wz * 1.25 + 41, 2) - .66 + bias) / .07))) * care);
+          if (bias > 0) wet = Math.max(wet, sm(Math.min(1, Math.max(0, (G(gFW) - .66 + bias) / .07))) * care);
           if (wet > 0 && !this.soko) { r *= 1 - .4 * wet; gg *= 1 - .38 * wet; b *= 1 - .3 * wet; hh += (.45 - hh) * wet * .75 * (1 - cobK); rough = Math.min(rough, Math.round(255 * (.86 - .7 * wet * (1 - .7 * cobK)))); }   // wet cobbles would glitter
+        }
+        if (lavaNear) {
+          const ld = lavaD(wx, wz, cx, cy) + (n - .5) * .22 + (fine - .5) * .05;
+          if (ld < .6) {
+            const q = 1 - sm(Math.min(1, Math.max(0, ld / .6))), cr = Math.abs(vn2(wx * 6.5 + 3, wz * 6.5 + 1) - .5) < .02 * q ? .55 : 1;   // and crazed by the heat
+            r *= (1 - .6 * q) * cr; gg *= (1 - .68 * q) * cr; b *= (1 - .72 * q) * cr; hh -= .08 * q + (cr < 1 ? .15 : 0); rough = Math.round(rough + (250 - rough) * q);
+          }
         }
         fh[hi] = hh;
         if (!inner) continue;
         const fx = wx - cx, fz = wz - cy; let ao = 1;
-        if (!fl(cx - 1, cy)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fx + eI(cx - 1, cy, cx, cy)) / .45));
-        if (!fl(cx + 1, cy)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fx + eI(cx + 1, cy, cx, cy)) / .45));
-        if (!fl(cx, cy - 1)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fz + eI(cx, cy - 1, cx, cy)) / .45));
-        if (!fl(cx, cy + 1)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fz + eI(cx, cy + 1, cx, cy)) / .45));
-        const corner = (ox, oy, ux, uy) => { if (!fl(cx + ox, cy + oy) && fl(cx + ox, cy) && fl(cx, cy + oy)) ao *= .55 + .45 * sm(Math.min(1, Math.hypot(ux, uy) / .5)); };
-        corner(-1, -1, fx, fz); corner(1, -1, 1 - fx, fz); corner(-1, 1, fx, 1 - fz); corner(1, 1, 1 - fx, 1 - fz);
+        const sq = sqOf(cx, cy), sm_ = sq.m, se = sq.e;
+        if (!(sm_ & 1)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fx + se[0]) / .45));
+        if (!(sm_ & 2)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fx + se[1]) / .45));
+        if (!(sm_ & 4)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, fz + se[2]) / .45));
+        if (!(sm_ & 8)) ao *= .45 + .55 * sm(Math.min(1, Math.max(0, 1 - fz + se[3]) / .45));
+        // an inside corner: the diagonal closed, both sides open
+        const corner = (bit, a, b, ux, uy) => { if (!(sm_ & bit) && (sm_ & a) && (sm_ & b)) ao *= .55 + .45 * sm(Math.min(1, Math.sqrt(ux * ux + uy * uy) / .5)); };
+        corner(16, 1, 4, fx, fz); corner(32, 2, 4, 1 - fx, fz); corner(64, 1, 8, fx, 1 - fz); corner(128, 2, 8, 1 - fx, 1 - fz);
         if (gro) { // moss creeps out from the foot of the walls and lives in the seams between slabs
-          const patch = fbm2(wx * 1.1 + 13, wz * 1.1 + 5, 3), edge = Math.min(1, (1 - ao) * 1.8);
+          const patch = G(gPatch), edge = Math.min(1, (1 - ao) * 1.8);
           let mL = sm(Math.min(1, Math.max(0, (patch - .7 + edge * .45) / .1)));
           if (k !== K.CORR) mL = Math.max(mL, (1 - seamK) * sm(Math.min(1, Math.max(0, (patch - .42) / .16))) * (1 - care));   // (kept: the joints are pointed, nothing grows in them)
           mL *= 1 - .75 * care;   // (kept levels: scrubbed)
           if (mL > .002) { mIdx.push(ri); mRgb.push(r * 255 * ao, gg * 255 * ao, b * 255 * ao); mL_.push(mL); }
-          const hb = Math.min(1, this.habAt(wx, wz) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb); r *= tt[0]; gg *= tt[1]; b *= tt[2];
+          const hb = Math.min(1, G(gHab) * 1.4), tt = mossTint(gro, mL * hb, mL * .8 * hb); r *= tt[0]; gg *= tt[1]; b *= tt[2];
         }
         d[i] = Math.min(255, r * 255 * ao); d[i + 1] = Math.min(255, gg * 255 * ao); d[i + 2] = Math.min(255, b * 255 * ao); d[i + 3] = 255;
         if (footW && (px & 3) === 0 && (py & 3) === 0) { const fa = footAcc; fa[0] += d[i]; fa[1] += d[i + 1]; fa[2] += d[i + 2]; fa[3]++; }
@@ -1454,7 +1535,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     ctx.putImageData(img, 0, 0);
     c.footSum = footAcc;
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const nTex = heightToNormal(fh, mw, mh, 2.2, false, 1); nTex.anisotropy = 4;
+    const nTex = heightToNormal(fh, mw, mh, 2.2 * CP / 32, false, 1); nTex.anisotropy = 4;   // (slopes from neighbouring pixels: finer pixels, smaller steps)
     const rcv = document.createElement("canvas"); rcv.width = cw; rcv.height = ch;
     const rctx = rcv.getContext("2d"), rim = rctx.createImageData(cw, ch);
     for (let i = 0; i < cw * ch; i++) { const q = rg[i]; rim.data[i * 4] = q; rim.data[i * 4 + 1] = q; rim.data[i * 4 + 2] = q; rim.data[i * 4 + 3] = 255; }
@@ -1471,7 +1552,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       geo.setIndex([...ia, ...Array.from(ia, (v) => v + n)]);
     }
     const m = new THREE.Mesh(geo, mat); m.receiveShadow = true;
-    const f = { key, mesh: m, res: [tex, nTex, rTex, mat] };   // kept across rebuilds (disposeChunk), see the key in buildFloorChunk
+    const f = { key, mesh: m, res: [tex, nTex, rTex, mat], cp: CP, lo: CP < FLOOR_PX };   // kept across rebuilds (disposeChunk), see the key in buildFloorChunk
     if (gro && mIdx.length) f.moss = { idx: Int32Array.from(mIdx), rgb: Float32Array.from(mRgb), ml: Float32Array.from(mL_), cv };
     return f;
   }
@@ -1951,7 +2032,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   buildLiquidChunk(c, group) {
     const sets = { [K.POOL]: [], [K.LAVA]: [] };
     for (let y = c.y0; y < c.y1; y++) for (let x = c.x0; x < c.x1; x++) {
-      const k = this.cls[idx(x, y)]; if (!sets[k]) continue;
+      const k = this.cls[idx(x, y)]; if (!sets[k] || k === K.LAVA && isLavaWall(this, x, y)) continue;   // (a wall of lava stands: lava.js)
       const yy = -.12;
       sets[k].push(x, yy, y, x, yy, y + 1, x + 1, yy, y, x + 1, yy, y, x, yy, y + 1, x + 1, yy, y + 1);
     }
@@ -1962,6 +2043,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const m = new THREE.Mesh(g, k === K.POOL ? (clear ? this.waterMat : this.waterMatOld) : this.lavaMat); m.receiveShadow = true; group.add(m);
     }
     if (clear && sets[K.POOL].length) this.buildBasin(c, group);
+    buildLavaWallChunk(this, c, group, K);
+    if (this.lavaS) this.lavaS.dirty = true;   // (the bank mask: worked out again if the lava known has changed)
   }
   /* under the water, its bed: a bowl in the hole the floor leaves, from the floor's edge down (deeper in the middle
      of a wide pool), silt and stones, green where it's shallow. One surface across neighbouring pool squares */
@@ -2007,6 +2090,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const tk = TRAP_KIND[fs] || this.pitHold?.get(i)?.kind || (this.garden && this.gHoles.has(i) ? (this.gHoles.get(i) === 1 ? "hole" : "pit") : null);
       if (tk && (k === K.ROOM || k === K.CORR || k === K.ICE || SUNK[tk] && k === K.DOOR && !this.doorState[i] || tk === "web" && (k === K.DOOR && !this.doorState[i] || k === K.FEAT))) return "trap:" + tk;
     }
+    { const bk = this.bridgeKey(i); if (bk) return bk; }   // the Castle's drawbridge (buildBridge)
     switch (k) {
       case K.DOOR: {
         // a doorway has nothing to hang; a broken door (farlook's word for it, patch 0033) what's left on its hinges
@@ -2112,13 +2196,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         this.buildThrone(g, pm);
       } else if (kind === "sink") {
         this.buildSink(g, p, pm, x, y);
+      } else if (kind === "bridge") {
+        this.buildBridge(g, p, pm, x, y, +sub);
       } else if (kind === "grave") {
         this.buildGrave(g, pm, i);
       } else if (kind === "engr") {   // engravings.js: cut out hard, a hair above the floor
-        const mat = pm("#ffffff", { map: engravingTexture(x, y, sub), alphaTest: .4, roughness: .92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        // (no depth written: a scratch has no height, and written, the contact shadows gave every stroke a drop shadow; drawn after the floor)
+        const mat = pm("#ffffff", { map: engravingTexture(x, y, sub), alphaTest: .4, roughness: .92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
         mat.userData.ownMap = true;
         const m = new THREE.Mesh(this.engrGeo ||= new THREE.PlaneGeometry(.92, .92).rotateX(-Math.PI / 2), mat);
-        m.position.y = .004; m.receiveShadow = true; g.add(m);
+        m.position.y = .004; m.receiveShadow = true; m.renderOrder = 1; g.add(m);
       } else if (kind === "tree") {
         buildTree(this, g, p, pm, x, y, +sub, cellRng(x, y, 61), fruit);   // trees.js
         p.pm = pm; p.tick = (t) => tickTree(this, p, t, this.treeOcc(x, y), reduceMotion);
@@ -2152,17 +2239,23 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       this.lava = { bub, bubs: [], MAXB, smoke, cells: [], M4: new THREE.Matrix4(), V: new THREE.Vector3(), S: new THREE.Vector3(), Q: new THREE.Quaternion(), hot: C("#b2532a"), cold: C("#2b2623"), cT: 0 };
     }
     const L = this.lava, R = Math.random, slow = reduceMotion ? .3 : 1;
-    if (!(t - L.cT < .25)) { L.cT = t; L.cells.length = 0; for (let i = 0; i < N; i++) if (this.cls[i] === K.LAVA && this.visNow[i]) L.cells.push(i); }
+    if (!(t - L.cT < .25)) { L.cT = t; L.cells.length = 0; L.walls = []; for (let i = 0; i < N; i++) if (this.cls[i] === K.LAVA && this.visNow[i]) (this.typ[i] === 21 ? L.walls : L.cells).push(i); updateLavaMask(this, K); }
     const n = L.cells.length, pick = () => { const i = L.cells[(R() * n) | 0]; return [i % W + .1 + R() * .8, ((i / W) | 0) + .1 + R() * .8]; };
     const emb = (x, z, k) => { const BL = this.bitList; if (!BL) return; for (let j = 0; j < k; j++) BL.push({ c: [2.4, 1.0, .35], add: true, sz: 1, age: 0, tw: 9 + R() * 12, ph: R() * 9, cx: x, cz: z, drag: .6, g: .25, x: x + (R() - .5) * .06, y: -.08, z: z + (R() - .5) * .06, vx: (R() - .5) * .5, vy: .5 + R() * .9, vz: (R() - .5) * .5, life: .7 + R() * 1.1 }); };
-    const puffSmoke = (x, z, big) => { const s_ = L.smoke.find((q) => q.age >= q.life); if (!s_) return; s_.age = 0; s_.life = (2.4 + R() * 1.8) * (big ? 1.2 : 1); s_.x = x; s_.z = z; s_.y = -.06; s_.s0 = big ? .35 : .22; s_.rot = R() * 6; s_.sp.visible = true; };
+    const puffSmoke = (x, z, big, y0 = -.06) => { const s_ = L.smoke.find((q) => q.age >= q.life); if (!s_) return; s_.age = 0; s_.life = (2.4 + R() * 1.8) * (big ? 1.2 : 1); s_.x = x; s_.z = z; s_.y = y0; s_.s0 = big ? .35 : .22; s_.rot = R() * 6; s_.sp.visible = true; };
     if (n) {
       const w = Math.min(n, 12) * dt * slow;   // the more lava in sight, the more goes on, up to a point
       if (L.bubs.length < L.MAXB && R() < w * .45) { const [x, z] = pick(); L.bubs.push({ x, z, age: 0, life: .8 + R() * 1.2, r: .035 + R() * .05 }); }
       if (R() < w * .55) { const [x, z] = pick(); puffSmoke(x, z, false); }
       if (R() < w * .12) { const [x, z] = pick(); emb(x, z, 1); }
     }
-    if (!reduceMotion && (this.strataU?.value.z || 0) > .5 && R() < dt * .9 && this.P) {
+    // walls of lava smoke off their tops, and now and then spit an ember
+    if (L.walls?.length) {
+      const nw = L.walls.length, w = Math.min(nw, 10) * dt * slow;
+      if (R() < w * .35) { const i = L.walls[(R() * nw) | 0], x = i % W, z = (i / W) | 0; puffSmoke(x + .15 + R() * .7, z + .15 + R() * .7, false, lavaWallTop(this, x, z) - .04); }
+      if (R() < w * .08) { const i = L.walls[(R() * nw) | 0], x = i % W, z = (i / W) | 0, BL = this.bitList, y0 = lavaWallTop(this, x, z); if (BL) BL.push({ c: [2.4, 1.0, .35], add: true, sz: 1, age: 0, tw: 9 + R() * 12, ph: R() * 9, cx: x + .5, cz: z + .5, drag: .6, g: .25, x: x + .2 + R() * .6, y: y0, z: z + .2 + R() * .6, vx: (R() - .5) * .4, vy: .4 + R() * .6, vz: (R() - .5) * .4, life: .7 + R() * .9 }); }
+    }
+    if (!reduceMotion && (this.strataU?.value.z || 0) > .5 && !this.hell?.hot && !this.hell?.cold && R() < dt * .9 && this.P) {
       const gx = this.ux + ((R() * 11) | 0) - 5, gz = this.uy + ((R() * 9) | 0) - 4;
       if (inb(gx, gz) && this.visNow[idx(gx, gz)] && this.cls[idx(gx, gz)] >= 2) emb(gx + R(), gz + R(), 1);
     }
@@ -2368,12 +2461,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.props.get(idx(P.x, P.y))) { this.grave = { g: new THREE.Group(), none: true, t0: t }; return; }
     const g = new THREE.Group(); g.position.set(P.dx, 0, P.dz); this.scene.add(g);
     const uSelf = { value: 1 };
-    this.buildGrave(g, (col, o) => this.propMat(col, o, uSelf), idx(P.x, P.y));
-    const [stone, mound, ...tufts] = g.children;
-    this.grave = { g, t0: t, stone, mound, tufts, ms: mound.scale.clone(), shed: 0, lampAt: new THREE.Vector3(P.dx + .12, .5, P.dz + .4) };
+    this.buildGrave(g, (col, o) => this.propMat(col, o, uSelf), idx(P.x, P.y), true);
+    const { stone, mound } = g.userData.grave;
+    this.grave = { g, t0: t, stone, mound, tufts: [], ms: mound.scale.clone(), shed: 0, lampAt: new THREE.Vector3(P.dx + .12, .5, P.dz + .4) };
     // new: the stone fresh cut and pale, leaning back a little to take the light on its face, no grass yet
-    stone.children[0].material.color.copy(this.C("#a39e94")); stone.rotation.x = -.24; stone.rotation.z *= .5;
-    for (const o of tufts) g.remove(o); tufts.length = 0;   // (r128: no removeFromParent)
+    stone.children[0].material.color.copy(this.C("#a39e94")); stone.rotation.x = -.24;
     stone.userData.y0 = stone.position.y; stone.position.y = -.6; mound.scale.set(.001, .001, .001);
   }
   tendGrave(P, t) {
@@ -2394,33 +2486,212 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
   }
 
-  /* a grave, old: a headstone worn round at the top, leaning where the ground has settled, an epitaph cut into
-     its face (unreadable from here: NetHack reads it to you when you stand on it), over a sunken mound of earth.
-     On the living upper levels grass has taken the mound; further down it's dry. */
-  buildGrave(g, pm, i) {
-    const r = (k) => hq(i * 5.17 + k) - .5;
-    const life = this.growth?.life || 0;
-    const st = pm("#5f5b54", { flatShading: true, roughness: .95, vertexColors: true }), cut = pm("#2a2825", { roughness: 1 });
-    const w = .2, h = .34, sh = new THREE.Shape();
-    sh.moveTo(-w, 0); sh.lineTo(w, 0); sh.lineTo(w, h); sh.absarc(0, h, w, 0, Math.PI, false); sh.lineTo(-w, 0);
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: .08, bevelEnabled: true, bevelThickness: .014, bevelSize: .014, bevelSegments: 1, curveSegments: 5 });
-    geo.translate(0, -.06, -.04); this.weather(geo, -.06, .5, i * 3.1, .4 + life);
-    const stone = new THREE.Group(); stone.position.set(r(1) * .08, 0, -.3); stone.rotation.set(-.08 + r(2) * .16, r(3) * .24, r(4) * .16); g.add(stone);
-    this.addMesh(stone, geo, st, 0, 0, 0);
-    for (const [ly, lw] of [[.38, .15], [.3, .26], [.245, .2], [.19, .23]]) this.addMesh(stone, new THREE.BoxGeometry(lw * (.85 + .3 * hq(i + ly * 9)), .016, .012), cut, 0, ly, .052);
-    // the mound: low, long, soft earth (kept low and smooth so it never reads as a boulder)
-    const mg = new THREE.SphereGeometry(1, 14, 7), pa = mg.attributes.position;
-    for (let v = 0; v < pa.count; v++) { const f = 1 + .1 * (hq(i * 3.3 + Math.round(pa.getX(v) * 40) * 7.1 + Math.round(pa.getY(v) * 40) * 3.7 + Math.round(pa.getZ(v) * 40) * 1.3) - .5); pa.setXYZ(v, pa.getX(v) * f, pa.getY(v) * f, pa.getZ(v) * f); }
-    mg.computeVertexNormals();
-    const mound = this.addMesh(g, mg, pm("#3d2e20", { roughness: 1 }), r(5) * .03, -.015, .12); mound.scale.set(.27, .075, .36);
-    const gro = this.growth || { life: 0, dead: 0 };
-    if (gro.life > .15 || gro.dead > .15) {
-      const tuft = pm(gro.life > .15 ? "#5e6844" : "#796b50", { flatShading: true, roughness: 1 }), n = Math.round(2 + 4 * Math.max(gro.life, gro.dead * .6));
-      for (let k = 0; k < n; k++) {
-        const a = r(10 + k) * 6.2, rr = .35 + .5 * (r(20 + k) + .5), tx = Math.cos(a) * .22 * rr, tz = .1 + Math.sin(a) * .3 * rr, ty = .06 * Math.sqrt(Math.max(0, 1 - rr * rr)) - .015;
-        for (let b = 0; b < 3; b++) { const m = this.addMesh(g, new THREE.ConeGeometry(.012, .06 + .03 * (r(30 + k * 3 + b) + .5), 3), tuft, tx + (b - 1) * .014, ty + .03, tz + r(40 + b) * .02); m.rotation.set(r(50 + b) * .7, 0, (b - 1) * .4); m.castShadow = false; }
+  /* a grave, old, and let alone a long time. The paving was taken up for it and never put back right: the earth
+     lies in a hole in the floor, sunk in the middle the way an old grave settles, with a lip of spoil, clods
+     strewn on the slabs and the broken edges of the paving tipped up round it. Over it a heavy headstone, sunk
+     to the shoulder at one corner and leaning, its top worn round, or squared, or snapped off (the piece lies in
+     the dirt), runoff streaking its face dark from the top. The epitaph is cut lines only (NetHack reads it to
+     you when you stand on it). On the living upper levels grass has taken it; further down nothing grows.
+     fresh: your own (dig): a clean stone over a heap of loose earth, nothing round it yet. */
+  buildGrave(g, pm, i, fresh = false) {
+    const r = (k) => hq(i * 5.17 + k) - .5, seed = i * 13 + 7;
+    const gro = this.growth || { life: 0, dead: 0 }, life = gro.life || 0;
+    const st = pm("#3f3c38", { flatShading: true, roughness: .97, vertexColors: true }), cut = pm("#121110", { roughness: 1 });
+    const form = fresh ? 0 : Math.floor(hq(i * 2.31 + 4) * 3);   // 0 round, 1 shouldered, 2 snapped off
+    const w = .2 + r(6) * .04, h = .34 + r(7) * .08, d = .095, sink = fresh ? .06 : .1 + (r(8) + .5) * .06;
+    const tops = Array.from({ length: 9 }, (_, k) => hq(seed + k * 3.3));
+    const topAt = (x) => {
+      const u = x / w;
+      if (form === 0) return h + w * Math.sqrt(Math.max(0, 1 - u * u));
+      if (form === 1) return h + .05 + .09 * Math.max(0, 1 - u * u * 1.6);
+      const f = (u + 1) * 4, k = Math.min(7, Math.floor(f)), t = f - k;   // a break: jagged, low on one side
+      return h * (.52 + .2 * (u * (r(9) > 0 ? 1 : -1) + 1) * .5) + .06 * (tops[k] * (1 - t) + tops[k + 1] * t);
+    };
+    const geo = new THREE.BoxGeometry(2 * w, 1, d, 8, 12, 2), pa = geo.attributes.position;
+    for (let v = 0; v < pa.count; v++) {
+      const x = pa.getX(v), y = pa.getY(v) + .5, z = pa.getZ(v), top = topAt(x) + sink;
+      const yy = y * top - sink, edge = Math.max(Math.abs(x) / w, y) > .97 || Math.abs(z) > d * .45;
+      const j = (k, a) => (h3(Math.round(x * 60) + seed, Math.round(y * 60) + k * 31, Math.round(z * 60)) - .5) * 2 * a;
+      const chip = fresh ? 0 : edge ? .014 : .004;   // worn at the edges, the corners knocked off
+      pa.setXYZ(v, x + j(1, chip), yy + j(2, chip * .7) * (yy > 0 ? 1 : 0), z + j(3, chip * .8));
+    }
+    geo.computeVertexNormals();
+    const y1 = h + w;
+    this.weather(geo, -sink, y1, i * 3.1, fresh ? 0 : .35 + life);
+    if (!fresh) {   // runoff: dark streaks from the top, down the face, fading as they go
+      const c = geo.attributes.color.array;
+      for (let v = 0; v < pa.count; v++) {
+        const x = pa.getX(v), y = pa.getY(v), s = hq(seed + Math.round(x * 28) * 5.3), u = Math.max(0, y) / y1;
+        const streak = Math.max(0, s - .45) / .55 * (.35 + .65 * u), top = sm(Math.min(1, Math.max(0, (u - .78) / .22)));
+        const k = (1 - .5 * streak) * (1 - .25 * top);
+        c[v * 3] *= k; c[v * 3 + 1] *= k * (1 + .05 * top * life); c[v * 3 + 2] *= k;
       }
     }
+    const stone = new THREE.Group(); stone.position.set(r(1) * .08, 0, -.3); g.add(stone);
+    if (fresh) stone.rotation.set(-.08, r(3) * .2, r(4) * .1);
+    else stone.rotation.set(-.2 + (r(2) + .5) * .38, r(3) * .3, r(4) * .28);   // back, or tipping over the grave
+    this.addMesh(stone, geo, st, 0, 0, 0);
+    const lines = [[.36, .14], [.29, .25], [.235, .19], [.18, .22], [.125, .16]];
+    for (const [ly, lw] of lines) {
+      if (form === 2 && ly > h * .5) continue;   // gone with the top
+      if (!fresh && hq(i * 1.7 + ly * 13) < .3) continue;   // worn away
+      this.addMesh(stone, new THREE.BoxGeometry(lw * (.8 + .3 * hq(i + ly * 9)), .014, .01), cut, (hq(i + ly * 5) - .5) * .02, ly, d / 2 + .001);
+    }
+    // the earth: a heap when it's new; old, it's settled into the hole, low in the middle with a lip of spoil
+    const mg = new THREE.SphereGeometry(1, 16, 8), ma = mg.attributes.position;
+    for (let v = 0; v < ma.count; v++) {
+      let x = ma.getX(v), y = ma.getY(v), z = ma.getZ(v);
+      const f = 1 + .12 * (hq(i * 3.3 + Math.round(x * 40) * 7.1 + Math.round(y * 40) * 3.7 + Math.round(z * 40) * 1.3) - .5);
+      if (!fresh) {   // settled: low in the middle, the lip higher, and squared to the hole it lies in
+        const rr = Math.hypot(x, z); if (y > 0) y *= .22 + .78 * rr * rr;
+        if (rr > 1e-4) { const cx = x / rr, cz = z / rr, q = 1 / Math.pow(cx ** 4 + cz ** 4, .25); x *= q; z *= q; }
+      }
+      ma.setXYZ(v, x * f, y * f, z * f);
+    }
+    mg.computeVertexNormals();
+    const earth = pm(fresh ? "#3a2c20" : life > .15 ? "#231b14" : "#1b1612", { roughness: 1, flatShading: true });
+    const mound = this.addMesh(g, mg, earth, r(5) * .03, fresh ? -.015 : -.004, .1);
+    if (fresh) mound.scale.set(.27, .075, .36); else mound.scale.set(.24, .05, .35);
+    const loose = [];
+    if (!fresh) {
+      // the paving, broken where it was lifted: its edges tipped up round the hole, half in the dirt
+      const slab = pm("#3c3934", { flatShading: true, roughness: .95 }), n = 4 + Math.floor(hq(i * 4.1) * 3);
+      for (let k = 0; k < n; k++) {
+        const a = (k + .5 + r(60 + k) * .6) / n * Math.PI * 2, rad = .05 + .04 * (r(70 + k) + .5), sh = new THREE.Shape();
+        for (let q = 0; q < 5; q++) { const b = q / 5 * Math.PI * 2 + r(80 + k * 5 + q) * .8, rq = rad * (.6 + .6 * (r(90 + k * 5 + q) + .5)); q ? sh.lineTo(Math.cos(b) * rq * 1.4, Math.sin(b) * rq) : sh.moveTo(Math.cos(b) * rq * 1.4, Math.sin(b) * rq); }
+        const sg = new THREE.ExtrudeGeometry(sh, { depth: .022, bevelEnabled: false }); sg.rotateX(-Math.PI / 2);
+        const ex = Math.cos(a) * .3, ez = .1 + Math.sin(a) * .41, m = this.addMesh(g, sg, slab, ex, -.008, ez);
+        m.rotation.set(Math.sin(a) * (.18 + .2 * (r(100 + k) + .5)), a + r(110 + k), -Math.cos(a) * (.18 + .2 * (r(120 + k) + .5)));   // the inner edge sunk, the outer lifted
+        m.castShadow = false; loose.push(m);
+      }
+      // the snapped-off top, face up in the dirt at the stone's foot
+      if (form === 2) {
+        const pg = new THREE.CylinderGeometry(w * .8, w * .85, .07, 7, 1, false, 0, Math.PI); pg.scale(1, 1, .55);
+        const m = this.addMesh(g, this.weather(pg, -.035, .035, seed + 9, .3 + life), st, r(130) * .1 + .06, .01, -.08 + r(131) * .06);
+        m.rotation.set(.12, r(132) * 1.2 + .3, .1); loose.push(m);
+      }
+      // clods thrown on the slabs
+      const nc = 4 + Math.floor(hq(i * 6.7) * 4);
+      for (let k = 0; k < nc; k++) {
+        const a = r(140 + k) * 6.28, rr = .3 + .16 * (r(150 + k) + .5), s = .012 + .016 * (r(160 + k) + .5);
+        const m = this.addMesh(g, new THREE.DodecahedronGeometry(s, 0), earth, Math.cos(a) * rr * .85, s * .3, .1 + Math.sin(a) * rr * 1.2);
+        m.scale.y = .6; m.castShadow = false; loose.push(m);
+      }
+    }
+    const tufts = [];
+    if (!fresh && (gro.life > .15 || gro.dead > .15)) {
+      const tuft = pm(gro.life > .15 ? "#4a5236" : "#5d5240", { flatShading: true, roughness: 1 }), n = Math.round(2 + 4 * Math.max(gro.life, gro.dead * .6));
+      for (let k = 0; k < n; k++) {
+        const a = r(10 + k) * 6.2, rr = .55 + .4 * (r(20 + k) + .5), tx = Math.cos(a) * .25 * rr, tz = .1 + Math.sin(a) * .36 * rr, ty = .02 * Math.sqrt(Math.max(0, 1 - rr * rr));
+        for (let b = 0; b < 3; b++) { const m = this.addMesh(g, new THREE.ConeGeometry(.012, .06 + .03 * (r(30 + k * 3 + b) + .5), 3), tuft, tx + (b - 1) * .014, ty + .03, tz + r(40 + b) * .02); m.rotation.set(r(50 + b) * .7, 0, (b - 1) * .4); m.castShadow = false; tufts.push(m); }
+      }
+    }
+    g.userData.grave = { stone, mound, tufts, loose };
+  }
+
+  /* the drawbridge (the Castle's): NetHack keeps it as two squares, the bridge's own in the moat (DRAWBRIDGE_UP over
+     the water, or DRAWBRIDGE_DOWN) and the wall square it shuts (DBWALL, a doorway once it's down). It's built on
+     the bridge's square, hinged at the foot of that wall: a deck of heavy black timber on three cross beams, iron
+     straps and studs across it, an iron shoe on its far end, and a chain from each far corner up into a slot in the
+     wall either side of the gate. Raised, it stands shut against the gate, its underside and beams to the moat,
+     the chains wound in; lowered, it lies across the water onto the far bank, the chains run out taut. When it
+     goes up or down (NetHack's "You see a drawbridge going up!") it swings on the hinge, slowly, the chains paying
+     out or winding in through their slots, and comes down with a jolt that throws up grit.
+     d: which way the wall is from the bridge (ORTHO's order). */
+  bridgeKey(i) {
+    const x = i % W, y = (i / W) | 0, ty = this.typ[i], fs = this.featSym[i];
+    const down = ty === 34 || fs === 42 || fs === 43, up = ty === 19 || this.cls[i] === K.POOL;
+    if (!down && !up) return null;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dy] = ORTHO[d]; if (!inb(x + dx, y + dy)) continue;
+      const j = idx(x + dx, y + dy), t2 = this.typ[j], f2 = this.featSym[j];
+      if (t2 === 12 || f2 === 44 || f2 === 45 || down && t2 === 23) return "bridge:" + d;
+    }
+    return null;
+  }
+  buildBridge(g, p, pm, x, y, d) {
+    const [dx, dy] = ORTHO[d], wi = idx(x + dx, y + dy), R = cellRng(x, y, 91), L = 1.04, HW = .44;
+    const isDown = () => this.typ[i0] === 34 || this.typ[wi] === 23 || (this.typ[wi] !== 12 && (this.featSym[i0] === 42 || this.featSym[i0] === 43));
+    const i0 = idx(x, y), hgt = this.lowWall(x + dx, y + dy) ? .42 : .96;
+    // the hinge: at the foot of the wall's face, its local +z out across the moat
+    const pivot = new THREE.Group(); pivot.position.set(dx * .46, .015, dy * .46); pivot.rotation.y = Math.atan2(-dx, -dy); g.add(pivot);
+    const leaf = new THREE.Group(); pivot.add(leaf);
+    const wood = pm("#2a2119", { flatShading: true, roughness: .93, vertexColors: true }), beamM = pm("#1c1610", { flatShading: true, roughness: .95 });
+    const iron = pm("#222326", { metalness: .55, roughness: .62, flatShading: true }), slot = pm("#060505", { roughness: 1 });
+    const tone = (geo, k, wetAt) => {   // each timber its own shade, dark and wet toward the ends (where it meets the water and the wall)
+      const pa = geo.attributes.position, c = new Float32Array(pa.count * 3);
+      for (let v = 0; v < pa.count; v++) { const z = pa.getZ(v) + (wetAt || 0), wet = Math.max(0, 1 - Math.min(z, L - z) / .22); const n = .9 + .2 * h3(Math.round(pa.getX(v) * 40), Math.round(z * 40), d * 7 + 3), q = k * n * (1 - .35 * wet); c[v * 3] = q; c[v * 3 + 1] = q * .97; c[v * 3 + 2] = q * .92; }
+      geo.setAttribute("color", new THREE.BufferAttribute(c, 3)); return geo;
+    };
+    // the deck: six planks along it (upright, like a door's boards, when it's raised), worn, a little warped
+    const PW = HW * 2 / 6;
+    for (let q = 0; q < 6; q++) {
+      const len = L - .02 - R() * .04, geo = new THREE.BoxGeometry(PW - .008, .05, len, 1, 1, 4);
+      geo.translate(0, -.025, len / 2);
+      const m = this.addMesh(leaf, tone(geo, .78 + .3 * R()), wood, -HW + PW * (q + .5), (R() - .5) * .008, 0);
+      m.rotation.z = (R() - .5) * .03;
+    }
+    for (const z of [.14, .52, .9]) this.addMesh(leaf, new THREE.BoxGeometry(HW * 2 - .04, .055, .085), beamM, 0, -.075, z);   // cross beams under it
+    for (const z of [.3, .74]) {   // iron straps over it, studded
+      this.addMesh(leaf, new THREE.BoxGeometry(HW * 2 - .02, .008, .036), iron, 0, .003, z);
+      for (let q = 0; q < 6; q++) this.addMesh(leaf, new THREE.BoxGeometry(.012, .01, .012), iron, -HW + PW * (q + .5), .008, z);
+    }
+    this.addMesh(leaf, new THREE.BoxGeometry(HW * 2, .035, .03), iron, 0, -.02, L - .015);   // the iron shoe on its far end
+    const CX = HW - .05, CZ = L - .08;
+    for (const sd of [-1, 1]) {
+      this.addMesh(leaf, new THREE.BoxGeometry(.07, .01, .07), iron, sd * CX, .005, CZ);   // the chain's plate, and its ring
+      const ring = this.addMesh(leaf, new THREE.TorusGeometry(.022, .006, 4, 8), iron, sd * CX, .02, CZ); ring.rotation.y = Math.PI / 2;
+      this.addMesh(pivot, new THREE.CylinderGeometry(.028, .028, .14, 6).rotateZ(Math.PI / 2), iron, sd * (HW - .14), 0, 0);   // the hinge's knuckles
+      this.addMesh(pivot, new THREE.BoxGeometry(.075, .07, .03), slot, sd * (HW + .14), hgt - .12, -.03);   // the slot in the wall the chain runs into
+    }
+    // the chains: one mesh for both, its links laid along again whenever the deck moves (and only then)
+    const lg = new THREE.TorusGeometry(.017, .0055, 3, 7).toNonIndexed(), P0 = lg.attributes.position.array, N0 = lg.attributes.normal.array, S = .03, MAXL = 52;
+    const cpos = new Float32Array(MAXL * 2 * P0.length), cnrm = new Float32Array(MAXL * 2 * P0.length);
+    const cg = new THREE.BufferGeometry(); cg.setAttribute("position", new THREE.BufferAttribute(cpos, 3)); cg.setAttribute("normal", new THREE.BufferAttribute(cnrm, 3));
+    cg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .5, .5), 1.6);
+    const chain = this.addMesh(pivot, cg, iron, 0, 0, 0); chain.castShadow = true;
+    const mx = new THREE.Matrix4(), nm = new THREE.Matrix3(), ax = new THREE.Vector3(), ay = new THREE.Vector3(), az = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3();
+    const lay = (ang) => {
+      const c = Math.cos(ang), s = Math.sin(ang); let o = 0;
+      for (const sd of [-1, 1]) {
+        const ex = sd * CX, ey = .02 * c - CZ * s, ez = .02 * s + CZ * c, axx = sd * (HW + .14), ayy = hgt - .12, azz = -.03;   // the deck's ring (turned with it) to the wall's slot
+        ax.set(axx - ex, ayy - ey, azz - ez); const D = ax.length(); ax.normalize();
+        ay.crossVectors(ax, up); if (ay.lengthSq() < 1e-6) ay.set(1, 0, 0); ay.normalize(); az.crossVectors(ax, ay);
+        const n = Math.min(MAXL, Math.max(0, Math.floor(D / S)));
+        for (let q = 0; q < MAXL; q++, o += P0.length) {
+          if (q >= n) { cpos.fill(0, o, o + P0.length); continue; }   // wound in, in the wall
+          const t_ = (q + .5) * S, tw = q % 2;
+          mx.makeBasis(ax, tw ? ay : az, tw ? az : ay).scale(v.set(1.5, 1, 1)).setPosition(ex + ax.x * t_, ey + ax.y * t_, ez + ax.z * t_);
+          nm.getNormalMatrix(mx);
+          for (let w = 0; w < P0.length; w += 3) {
+            v.set(P0[w], P0[w + 1], P0[w + 2]).applyMatrix4(mx); cpos[o + w] = v.x; cpos[o + w + 1] = v.y; cpos[o + w + 2] = v.z;
+            v.set(N0[w], N0[w + 1], N0[w + 2]).applyMatrix3(nm).normalize(); cnrm[o + w] = v.x; cnrm[o + w + 1] = v.y; cnrm[o + w + 2] = v.z;
+          }
+        }
+      }
+      cg.attributes.position.needsUpdate = cg.attributes.normal.needsUpdate = true;
+    };
+    const UP = -Math.PI / 2, DUR = .85;   // a quarter turn in that long: quick enough for the drawbridge squish (open, close, open...) to keep pace with the game
+    const st = p.bridge = { leaf, chain, ang: isDown() ? 0 : UP, laid: null, jolt: -9 };
+    const set = (a) => { leaf.rotation.x = a; if (st.laid === null || Math.abs(a - st.laid) > 1e-4) { lay(a); st.laid = a; } };
+    set(st.ang);
+    p.tick = (t) => {
+      const target = isDown() ? 0 : UP, dtt = Math.min(.1, t - (st.t ?? t)); st.t = t;
+      if (st.ang !== target) {
+        if (reduceMotion) st.ang = target;
+        else {
+          const k = Math.abs(st.ang - UP) / (Math.PI / 2), sp = (Math.PI / 2) / DUR * (target === 0 ? .55 + 1.1 * k * k : 1);   // coming down it gathers speed as it falls past upright
+          st.ang += Math.sign(target - st.ang) * Math.min(Math.abs(target - st.ang), sp * dtt);
+          if (st.ang === target && target === 0) {   // down: a jolt, grit thrown up along its far end
+            st.jolt = t;
+            if (this.bitList && this.visNow[i0]) for (let q = 0; q < 14; q++) { const a = Math.random() * Math.PI * 2, s_ = .2 + Math.random() * .4, gx = x + .5 - dx * .55 + (dy ? (Math.random() - .5) * .9 : 0), gz = y + .5 - dy * .55 + (dx ? (Math.random() - .5) * .9 : 0);
+              this.bitList.push({ x: gx, y: .04, z: gz, vx: Math.cos(a) * s_, vy: .5 + Math.random() * .8, vz: Math.sin(a) * s_, g: 7, drag: 1.6, life: .4 + Math.random() * .4, age: 0, c: [.2, .17, .13], add: false, sz: Math.random() < .5 ? 1 : 2 }); }
+          }
+        }
+      }
+      const j = t - st.jolt, jolt = j >= 0 && j < .6 ? -.035 * Math.exp(-j * 7) * Math.cos(j * 38) : 0;
+      set(st.ang + jolt);
+    };
   }
 
   // ----------------------------------------------------- memory layer
@@ -3151,6 +3422,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (plans.has(k)) continue; plans.add(k);
       tryPut(() => this.mkFigure(p.type, "#888888", p.o).group);
     }
+    for (const sp of [planOf(MONS.findIndex((r) => r[0] === "gnome lord"), "G"), planOf(MONS.findIndex((r) => r[0] === "jackal"), "d")]) tryPut(() => { const f = this.mkFigure(sp.type, "#888888", sp.o); const mm = this.mindMat(); f.group.traverse((o) => { if (o.isMesh) o.material = mm; }); return f.group; });   // a mind's form (mindBody), skinned and not
     const item = (c) => { const it = this.mkItemMesh(Object.assign({ color: 7, flags: 0, glyph: -1 }, c), 0, 0); if (it?.shine) { it.shine.parent?.remove(it.shine); put(it.shine); } return it?.group; };   // (it puts itself among the things on the floor; put() moves it here)
     for (let cls = 2; cls <= 16; cls++) tryPut(() => item({ sym: SYM_O + cls }));
     // and every weapon and tool by its look: their parts' materials differ (a fletching seen from both sides...)
@@ -3166,7 +3438,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        doesn't (a well's shaft seen from inside, a bucket's band from both sides, a trap's in the dark of its well),
        and the first of each to come into view compiled its own shaders, in play and in the bounce probes' bakes */
     const keys = ["door:h", "door:v", "door:h:broken", "fountain:spring", "fountain:basement", "fountain:well", "fountain:castalia",
-      "stairs:up", "stairs:down", "ladder:up", "ladder:down", "throne", "sink", "grave", "engr:dust", "tree:0", "tree:255", "bars:h",
+      "stairs:up", "stairs:down", "ladder:up", "ladder:down", "throne", "sink", "grave", "bridge:0", "engr:dust", "tree:0", "tree:255", "bars:h",
       ...Object.keys(ALTAR_STONE).map((k) => "altar:" + k), ...[...new Set(Object.values(TRAP_KIND))].map((k) => "trap:" + k)];
     for (const k of keys) tryPut(() => this.makeProp(k, 0).group);
     return g;
@@ -3313,6 +3585,13 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const nd = r / (1 - k), s = a.dur / nd; a.vx *= s; a.vz *= s; a.dur = nd; a.t0 = t - k * nd;
     if (e.path) for (const p of e.path) p[2] = true;
   }
+  /* hauled to nx,ny from at (a grappling hook pulled it in, or yanked the hero there): no step of its own, an even
+     slide that starts slow and comes in fast */
+  dragEnt(e, nx, ny, at, dur) {
+    e.path = null; this.moveEnt(e, nx, ny, Math.max(0, at - now()));
+    Object.assign(e.anim, { vx: 0, vz: 0, dur, t0: Math.max(now(), at) });
+    e.x = nx; e.y = ny;
+  }
   snapEnt(e, nx, ny) { e.anim = null; e.path = null; e.x = nx; e.y = ny; e.dx = nx + .5; e.dz = ny + .5; e.lastMoveT = now(); }
 
 
@@ -3341,7 +3620,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const live = this.ents.filter((e) => !e.leaving), pairs = [], done = new Set(), movers = [];
     const take = (e, c, far) => {
       done.add(e); c.taken = true; e.pet = c.pet;
-      if (e.x !== c.x || e.y !== c.y) { const route = !e.tele && routeOf(e, c); if (route) movers.push([e, route]); else if (cheb(e.x, e.y, c.x, c.y) <= far && !e.tele) movers.push([e, [[c.x, c.y]]]); else this.snapEnt(e, c.x, c.y); }
+      if (e.grab && now() > e.grab.at + 1) e.grab = null;   // (it never came: whatever moves it next is its own move)
+      if (e.grab && (e.x !== c.x || e.y !== c.y)) { const g = e.grab; e.grab = null; this.dragEnt(e, c.x, c.y, g.at, g.dur); }   // pulled in on a grappling hook
+      else if (e.x !== c.x || e.y !== c.y) { const route = !e.tele && routeOf(e, c); if (route) movers.push([e, route]); else if (cheb(e.x, e.y, c.x, c.y) <= far && !e.tele) movers.push([e, [[c.x, c.y]]]); else this.snapEnt(e, c.x, c.y); }
       e.seen = c.seen; e.shine = c.shine;
       if (e.tele && e.tele.in == null && e.tele.out != null) e.tele.in = e.tele.out + TELE_GAP;   // seen go, and it's still in sight after all
     };
@@ -3392,12 +3673,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
 
   /* minds: monsters the map shows that the hero doesn't see: sensed by telepathy (blind, or an amulet's reach),
-     or found by detection. Each is a pale glow at head height, breathing, over its letter on the floor, seen
-     through walls as telepathy is. A mind that moves to a square next to it is the same mind, gliding there. */
+     or found by detection. NetHack names what each is (its letter says the species), so each is shown as it is:
+     its own body as a mind's form (mindBody), light with no substance, a pale rim along its outline in its own
+     colour, faint light rising through it, its mind a bright point at its eyes; hovering a little, breathing,
+     turning to the way it goes. Seen through walls, as telepathy is. A mind that moves to a square next to it is
+     the same mind, gliding there. Its body comes a moment after its light (a couple a frame: a blindfold put on
+     in a crowded level doesn't stall), and the form fades out zoomed out, where NetHack's letters say it */
   syncMinds() {
     const map = this.port.map, blind = !!this.heroCond?.blind, want = [];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const c = map[y][x]; if (!c || (c.flags & MG.HERO) || !(c.sym >= SYM_M && c.sym < SYM_W)) continue;
+      const c = map[y][x]; if (!c || (c.flags & (MG.HERO | MG.STATUE)) || !(c.sym >= SYM_M && c.sym < SYM_W)) continue;   // (a statue shows as its monster's letter: it has no mind)
       const i = idx(x, y);
       if ((c.flags & MG.DETECT) || blind || (!this.visNow[i] && !(this.vis[i] & VIS.COULD))) want.push({ x, y, i, c });
     }
@@ -3406,7 +3691,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       let m = minds.find((q) => !keep.has(q) && !q.gone && q.i === w.i);
       if (!m) m = minds.find((q) => !keep.has(q) && !q.gone && !want.some((v) => v.i === q.i) && cheb(q.x, q.y, w.x, w.y) <= 2);
       if (!m) { m = this.mkMind(w.x, w.y); (this.rungBorn ||= []).push({ k: "mind", x: w.x, y: w.y, o: m }); }
-      m.x = w.x; m.y = w.y; m.i = w.i; m.tint = nhc(w.c.color); keep.add(m);
+      if ((m.x !== w.x || m.y !== w.y) && m.body) m.faceT = Math.atan2(w.x - m.x, w.y - m.y);
+      m.x = w.x; m.y = w.y; m.i = w.i; m.tint = nhc(w.c.color); m.glyph = w.c.glyph; m.ch = w.c.ch; keep.add(m);
     }
     for (const m of minds) if (!keep.has(m) && !m.gone) { m.gone = now(); (this.rungGone ||= []).push({ k: "mind", x: m.x, y: m.y, o: m }); }
   }
@@ -3520,17 +3806,65 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
     const core = new THREE.Sprite(glow.material.clone());
     glow.renderOrder = core.renderOrder = 8; this.entRoot.add(glow); this.entRoot.add(core);
-    const m = { x, y, i: idx(x, y), glow, core, px: x + .5, pz: y + .5, k: 0, ph: Math.random() * 9, born: now() };
+    const m = { x, y, i: idx(x, y), glow, core, px: x + .5, pz: y + .5, k: 0, ph: Math.random() * 9, born: now(), body: null, bodyKey: "" };
+    m.face = m.faceT = Math.atan2(this.ux - x, this.uy - y);
     this.minds.push(m); return m;
   }
+  /* a mind's form: the creature's own body (mkFigure, as a seen one is made), every surface of it drawn in light
+     only (mindMat: additive, a rim along its outline, a faint fill with bands of light rising through it), seen
+     through anything; no lights, sprites, shadows of its own */
+  mindBody(glyph, ch) {
+    const sp = this.speciesOf(glyph), pl = planOf(sp, ch);
+    const f = this.mkFigure(pl.type, "#ffffff", pl.o?.shop ? Object.assign({}, pl.o, { seed: 1 }) : pl.o);
+    if (!f?.group) return null;
+    f.inner.scale.multiplyScalar(pl.scale || 1);
+    const mat = this.mindMat();
+    f.group.traverse((o) => {
+      if (o.isLight || o.isSprite || o.isPoints || o.isLine) { o.visible = false; return; }
+      if (o.isMesh) { o.material = mat; o.castShadow = o.receiveShadow = false; o.renderOrder = 8; }
+    });
+    f.group.rotation.order = "YXZ";
+    f.mat = mat; return f;
+  }
+  mindMat() {
+    const m = new THREE.MeshStandardMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+    const U = m.userData.u = { uMC: { value: new THREE.Color() }, uMK: { value: 0 }, uMT: this.mindT ||= { value: 0 } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vMY;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvMY=(modelMatrix*vec4(transformed,1.0)).y;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uMC; uniform float uMK,uMT; varying float vMY;")
+        .replace("#include <dithering_fragment>", `#include <dithering_fragment>
+          { float nv_=abs(dot(normalize(normal),normalize(vViewPosition))), rim_=pow(1.0-nv_,2.0);
+            float rise_=0.5+0.5*sin(vMY*28.0-uMT*2.2);   // light rising through it
+            gl_FragColor=vec4(uMC*((0.07+0.09*rise_*rise_)+rim_*1.15)*uMK,1.0); }`);
+    };
+    m.customProgramCacheKey = () => "mindForm";
+    return m;
+  }
+  dropMindBody(m) { if (!m.body) return; this.entRoot.remove(m.body.group); m.body.mat.dispose(); m.body = null; }
   updateMinds(t, dt) {
     if (!this.minds?.length) return;
     const pale = this.mindC ||= new THREE.Color("#c9d4ff"), tc = this.tmpMC ||= new THREE.Color();
     const at = this.tmpMV ||= new THREE.Vector3();
+    if (this.mindT) this.mindT.value = t % 1000;
+    let builds = 2;   // bodies made this frame, nearest first
+    const want = this.minds.filter((m) => !m.gone && !m.into && m.glyph != null && m.bodyKey !== m.glyph + ":" + m.ch);
+    if (want.length > 1) want.sort((a, b) => cheb(a.x, a.y, this.ux, this.uy) - cheb(b.x, b.y, this.ux, this.uy));
+    for (const m of want) {
+      if (builds-- <= 0) break;
+      const key = m.glyph + ":" + m.ch, sp = this.speciesOf(m.glyph);
+      if (m.body && this.speciesOf(+m.bodyKey.split(":")[0]) === sp) { m.bodyKey = key; continue; }   // (the same creature: its letter's colour or flags changed)
+      this.dropMindBody(m); m.bodyKey = key;
+      if (m.ch === "~" || sp < 0) continue;   // a worm's tail: its mind is the head's
+      try { m.body = this.mindBody(m.glyph, m.ch); } catch (e) { m.body = null; }
+      if (m.body) { m.body.group.position.set(m.px, 0, m.pz); m.bk = 0; this.entRoot.add(m.body.group); }
+    }
+    const ov = this.overview || 0;
     this.minds = this.minds.filter((m) => {
       const u = m.into ? this.intoK(m, t) : -1;   // gathering into what it became (handOver)
       if (u < 0) { const tk = m.gone ? 0 : 1; m.k += (tk - m.k) * Math.min(1, dt * (tk ? 2.5 : 4)); }
-      if (u >= 1 || (u < 0 && m.gone && m.k < .02)) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); m.glow.material.dispose(); m.core.material.dispose(); return false; }
+      if (u >= 1 || (u < 0 && m.gone && m.k < .02)) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); m.glow.material.dispose(); m.core.material.dispose(); this.dropMindBody(m); return false; }
       const br = reduceMotion ? .8 : .72 + .28 * Math.sin(t * 1.6 + m.ph);
       let y = .5 + (reduceMotion ? 0 : .04 * Math.sin(t * .9 + m.ph));
       if (u < 0) { const e = Math.min(1, dt * 5); m.px += (m.x + .5 - m.px) * e; m.pz += (m.y + .5 - m.pz) * e; }
@@ -3538,6 +3872,24 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       m.yNow = y;
       const sh = u < 0 ? 1 : 1 - .85 * u, kk = u < 0 ? m.k : m.k0 * (1 - u), lit = u < 0 ? 1 : 1 + .8 * u;
       tc.copy(pale).lerp(this.C(m.tint || "#ffffff"), .3);
+      const B = m.body;
+      if (B) {   // its form: where its light is, over the floor, hovering; it comes in a moment after the light
+        m.bk = Math.min(1, (m.bk || 0) + dt * 1.6);
+        if (!reduceMotion) { let df = m.faceT - m.face; df = Math.atan2(Math.sin(df), Math.cos(df)); m.face += df * Math.min(1, dt * 6); } else m.face = m.faceT;
+        const hov = .05 + (reduceMotion ? 0 : .025 * Math.sin(t * 1.3 + m.ph)), bre = reduceMotion ? 0 : .018 * Math.sin(t * 1.6 + m.ph);
+        B.group.position.set(m.px, hov, m.pz); B.group.rotation.y = m.face;
+        B.group.scale.set(1 - bre * .5, 1 + bre, 1 - bre * .5).multiplyScalar(this.look.fig || 1);
+        const bk = m.bk * m.bk * (u < 0 ? m.k : m.k0 * (1 - u) * (1 - u)) * (1 - ov);
+        B.group.visible = bk > .005;
+        const ct = this.tmpMC2 ||= new THREE.Color(); ct.copy(pale).lerp(this.C(m.tint || "#ffffff"), .5);
+        B.mat.userData.u.uMC.value.copy(ct); B.mat.userData.u.uMK.value = (.5 + .12 * br) * bk;
+        // its mind: a bright point at its eyes, the glow round it smaller now there's a body to show
+        if (u < 0) { this.eyeAt(B, at); y = at.y; m.yNow = y; }
+        const gk = 1 - .65 * m.bk * (1 - ov);
+        m.glow.position.set(m.px, y, m.pz); m.glow.scale.setScalar((.95 + .1 * br) * sh * (1 - .55 * m.bk)); m.glow.material.color.copy(tc).multiplyScalar(.9); m.glow.material.opacity = .42 * br * kk * gk;
+        m.core.position.set(m.px, y, m.pz); m.core.scale.setScalar(.2 * (1 - .5 * Math.max(0, u)) * (1 - .45 * m.bk)); m.core.material.color.copy(tc).multiplyScalar(2); m.core.material.opacity = Math.min(1, .85 * br * kk * lit);
+        return true;
+      }
       m.glow.position.set(m.px, y, m.pz); m.glow.scale.setScalar((.95 + .1 * br) * sh); m.glow.material.color.copy(tc).multiplyScalar(.9); m.glow.material.opacity = .42 * br * kk;
       m.core.position.set(m.px, y, m.pz); m.core.scale.setScalar(.2 * (1 - .5 * Math.max(0, u))); m.core.material.color.copy(tc).multiplyScalar(2); m.core.material.opacity = Math.min(1, .85 * br * kk * lit);
       return true;
@@ -4012,7 +4364,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (/Elemental Planes/.test(n)) return [0, 1, 1, 0, 1, 1, 1, .5, 1, 0];               // its clouds are real ones
     if (/Gnomish Mines/.test(n)) return k & 4 ? [.12, .8, .5, 0, 1.05, .95, .85, 1, 1, .7]  // a town: swept, incense at the altar
       : [2.4 * (.8 + .35 * (this.ruin || .55)), .62, .35, 0, .92, .84, .72, .6, .5, .9];   // the dungeon falling apart: a heavy fog lying low, grey-brown, deeper further down (and a town is out of it)
-    if (/Gehennom/.test(n)) return [1.9, 1.6, .7, 0, .16, .13, .13, 1, 1, 1];               // heavy and black, never clears; ash
+    if (/Gehennom/.test(n)) return hellAir(this) || [1.9, 1.6, .7, 0, .16, .13, .13, 1, 1, 1];   // heavy and black, never clears; hot: smoke, cold: pale (hell.js)
     if (/Vlad/.test(n)) return [1.3, 1.3, .6, 0, .3, .28, .3, 1, 1, .6];
     if (/Ludios/.test(n)) return [.4, 1, .8, 0, 1, 1, 1, 1, 1, .5];
     if (k & 1) return [1.6, 1.8, .55, 0, .8, .8, .82, 1, 1, .5];                              // the Big Room: fog is all there is
@@ -4309,7 +4661,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     let big = false, rock = null, lie = null, size = null;
     const looks = kind === "weapon" || kind === "tool" ? c.looks || this.looksOf(c.glyph) : "";
     if (looks) {
-      const k = { add, rnd, m: (color, o) => m(color, Object.assign({ emissive: col, emissiveIntensity: .03 }, o)) };
+      const k = { add, rnd, m: (color, o) => m(color, Object.assign({ emissive: col, emissiveIntensity: .03 }, o)) };   // (a breath of its glyph's colour: what you'd find it by)
       if ((kind === "weapon" ? buildWeapon : buildTool)(k, looks)) size = settleThing(g);
     } else if (kind === "corpse") {
       const sp = this.speciesOf(c.glyph);
@@ -4374,6 +4726,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     let glint = null;
     if (kind !== "corpse" && !big) {
+      /* the glint is how things on the floor are found: every one catches the light, again and again while the
+         light is on it, in its glyph's colour (all kinds: a scroll or a ration is as much worth finding as a ring) */
       const tint = C(hex);
       glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glintTex(), color: tint.clone().lerp(new THREE.Color(1, 1, 1), .35).multiplyScalar(3.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
       glint.scale.setScalar(.42); glint.position.y = size ? Math.max(.15, size.h * .8) : .17; glint.renderOrder = 6; g.add(glint);
@@ -4514,7 +4868,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // the hero
     if (ux !== this.ux || uy !== this.uy) {
       const P = this.P;
-      if (cheb(ux, uy, P.x, P.y) <= 1 && !P.tele) this.moveEnt(P, ux, uy); else { this.snapEnt(P, ux, uy); this.camSnap = true; }
+      if (P.yank && now() > P.yank.at + 1) P.yank = null;
+      if (P.yank && cheb(ux, uy, P.x, P.y) <= 1) { const g = P.yank; P.yank = null; this.dragEnt(P, ux, uy, g.at, g.dur); }   // yanked along a grappling hook's rope
+      else if (cheb(ux, uy, P.x, P.y) <= 1 && !P.tele) this.moveEnt(P, ux, uy); else { this.snapEnt(P, ux, uy); this.camSnap = true; }
       this.uStep = { fx: this.ux, fy: this.uy, t };   // where the hero stepped from (a boulder push is told by it)
       this.ux = ux; this.uy = uy; this.lastMoveT = t;
       this.assignRoomLights();
@@ -4601,8 +4957,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       /* healed (a spell, a potion, a prayer: more than the turn's slow mending, and not a new level's growth):
          motes rise round you, and a soft light */
       if (hp > this.hp && hpm === this.hpmax && hp - this.hp >= Math.max(2, hpm * .07) && this.P) {
-        this.sparkle(this.P.dx, .4, this.P.dz, 12 + Math.min(16, hp - this.hp), "rise", .32);
-        this.flash(this.P.dx, .45, this.P.dz, "#eef0e6", 1.1, .7, .45);
+        const n = 12 + Math.min(16, hp - this.hp), fx = () => { this.sparkle(this.P.dx, .4, this.P.dz, n, "rise", .32); this.flash(this.P.dx, .45, this.P.dz, "#eef0e6", 1.1, .7, .45); };
+        if (this.tendAt > t) this.later(this.tendAt, fx); else fx();   // a nurse's: when her hand lands, not before
       }
       this.heroStruck = false;
       this.hp = hp; this.hpmax = hpm;
@@ -4633,7 +4989,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     for (const c of this.candles) { c.src = null; c.k = 0; }
     for (const e of this.ents) this.dropEnt(e);
     this.ents = [];
-    for (const m of this.minds || []) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); }
+    for (const m of this.minds || []) { this.entRoot.remove(m.glow); this.entRoot.remove(m.core); this.dropMindBody(m); }   // (its form too: left, it stayed on the next level)
     this.minds = [];
     for (const m of this.warns || []) this.dropWarn(m);
     this.warns = []; this.rungGone = []; this.rungBorn = [];
@@ -4971,7 +5327,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   readWhere() {
     const M = this.M; this.where = null;
     if (!this.wherePtr || !M._sdnethack_where(this.wherePtr)) return;
-    this.where = { dnum: M.getValue(this.wherePtr, "i32"), dlevel: M.getValue(this.wherePtr + 4, "i32"), depth: M.getValue(this.wherePtr + 8, "i32"), dname: M.UTF8ToString(M._sdnethack_dname()) };
+    this.where = { dnum: M.getValue(this.wherePtr, "i32"), dlevel: M.getValue(this.wherePtr + 4, "i32"), depth: M.getValue(this.wherePtr + 8, "i32"), dname: M.UTF8ToString(M._sdnethack_dname()),
+      temp: M.getValue(this.wherePtr + 20, "i32") };   // the level's temperature (patch 0046): hell.js
   }
   /* the Gnomish Mines are the dungeon falling apart: the same masonry, broken, more of it the deeper they go
      (Mines' End the worst). A town's houses are kept up (see wallTop's built). 0 anywhere else. */
@@ -4993,6 +5350,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const hell = /Gehennom/i.test(w.dname || "") ? 1 : /Vlad/i.test(w.dname || "") ? .55 : 0;
       this.strataU.value.set(deep, hell, /Gehennom/i.test(w.dname || "") ? 1 : 0, Math.min(1, this.growth?.grim || 0));
     }
+    hellFor(this);
   }
   /* a new level comes up out of black. The first time, a card says where you are: the depth the
      status line shows and the dungeon's name, which #overview already tells you. */
@@ -5081,7 +5439,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const resisted = new Set(rows.filter((v) => v[0] === EV.SHIELD).map((v) => v[6] >= 0 ? "m" + v[6] : "s" + v[4] + "," + v[5]));
     let lastA = null, lastD = null;
     for (let k = 0; k < n; k++) {
-      const v = rows[k];
+      const v = rows[k]; if (v.later) continue;   // played when something gets there (a grappling hook's blow)
       const [type, ax, ay, aid, dx, dy, did, style] = v;
       if (type === EV.SHIELD) {   // NetHack's shield effect (0039): on the blow it answers if there was one, else now (a ray, a trap)
         const D = did >= 0 ? this.entFor(did, dx, dy) : null, blow = lastAgr && lastAgr !== "shot" && lastD && (lastD === D || (!D && lastD.x === dx && lastD.y === dy));
@@ -5098,6 +5456,29 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         this.lunge(this.P, dx, dy, at, "kick", 0);
         kickFx(this, dx, dy, style, at, lastImp);
         if (sq) this.heroSwung = true;   // (its sound is the door's, or the stone's: from the messages)
+        continue;
+      }
+      if (type === EV.GRAPPLE) {   // a grappling hook cast at a square (0045): whirled, thrown, and how it went (lash.js castAt)
+        const P = this.P; if (!P) continue;
+        if (lastAgr !== null) at += Math.max(.2 * f, lastDur * .58);
+        const T = timing("grapple"); lastAgr = "hero"; lastImp = T.imp; lastDur = T.dur;
+        this.lunge(P, dx, dy, at, "grapple", 0);
+        const tx = dx + .5, tz = dy + .5, ox = tx - P.dx, oz = tz - P.dz, dist = Math.hypot(ox, oz) || 1, how = style;
+        const fwd = new THREE.Vector3(ox / dist, 0, oz / dist), out = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+        const ent = did >= 0 ? this.entFor(did, dx, dy) : null, floor = P.stY || 0;
+        const tr = at + T.imp, tl = tr + (how === GRAP.SELF ? .3 : .14 + dist * .07);
+        let tp = tl + (how === GRAP.SELF ? .45 : how === GRAP.HIT ? .3 : .22), reel = .22 + dist * .12;
+        if (how === GRAP.PULL && ent) { const d = .3 + dist * .09; ent.grab = { at: tl + .1, dur: d }; tp = tl + .1 + d + .06; reel = .25; }   // syncEntities: it comes when the hook's in
+        if (how === GRAP.YANK) { P.yank = { at: tl + .12, dur: .32 }; tp = tl + .5; reel = .22 + Math.max(0, dist - 1) * .12; }   // and you go when it bites
+        P.grapCast = { t0: at, tr, tl, tp, tb: tp + reel, to: new THREE.Vector3(tx, floor + .02, tz), fwd, out, arc: .14 + dist * .07, how, ent };
+        if (how === GRAP.PULL || how === GRAP.YANK || how === GRAP.SNAG) this.lunge(P, dx, dy, tl + .04, "tug", 0, { chain: true, from: poseAt("grapple", tl + .04 - at) });   // a heave on the rope
+        if (how === GRAP.SLICE && this.cls[idx(dx, dy)] === K.POOL) this.later(tl, () => splash(this, tx, tz, -fwd.x, -fwd.z));
+        if (how === GRAP.SELF) this.later(tl, () => { this.knock(P, dx, dy, .1, now() - IMPACT); P.hurtT = now(); });
+        if (how === GRAP.HIT) for (let k2 = k + 1; k2 < n; k2++) {   // the blow (a thrown hit or miss) lands with the hook
+          const r = rows[k2]; if ((r[0] !== EV.SHOT && r[0] !== EV.SHOT_MISS) || (r[6] !== did && (r[4] !== dx || r[5] !== dy))) continue;
+          r.later = true; const row = r.slice(); this.later(tl, () => (this.fakeEv ||= []).push(row)); break;
+        }
+        if (sq) this.heroSwung = true;
         continue;
       }
       if (type === EV.TELE) { this.teleport(ax, ay, aid, dx, dy, lastAgr !== null && lastAgr !== "shot" ? Math.max(t, at + lastImp + .12) : t); continue; }
@@ -5188,13 +5569,14 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       const inner = this.swal && A === this.P && !D && dx === this.P.x && dy === this.P.y;   // swallowed, you strike what's round you
       const [ox, oy] = inner ? this.innerDir() : [0, 0];
       let mo = "lunge";
+      const heal = type === EV.HIT && A && D === this.P && A !== this.P && this.nurseHeals(A);   // a nurse's touch that heals: a quick pat, not a blow
       if (A) {
         const hero = A === this.P, sk = (hero ? 1 : SIZE_K[A.size ?? 2] || 1) * f;
-        mo = hero ? heroMotion(style) : forBody(monMotion(style), A.parts, A.type);
+        mo = heal ? "touch" : hero ? heroMotion(style) : forBody(monMotion(style), A.parts, A.type);
         /* a creature of the dark (dwellers.js "dread") opening on you: sometimes it goes quite still first, its
            head cocking over and its eyes brightening, then strikes too fast (motions.js, the beats) */
-        const fz = !hero && !A.pet && A.parts?.tilt && blowN === 0 && D === this.P && !reduceMotion && Math.random() < .55 ? .16 : 0;
-        const prev = blowN > 0 ? A.lastBlow : null, o = prev || fz ? { chain: !!prev, fz, fast: !!fz } : null;
+        const fz = !heal && !hero && !A.pet && A.parts?.tilt && blowN === 0 && D === this.P && !reduceMotion && Math.random() < .55 ? .16 : 0;
+        const prev = blowN > 0 && !heal ? A.lastBlow : null, o = prev || fz ? { chain: !!prev, fz, fast: !!fz } : null;
         if (prev) o.from = poseAt(prev.motion, (at - prev.t0) / (prev.ts || 1), prev.o);
         imp = impactOf(mo, o) * sk; lastDur = durOf(mo, o) * sk;
         const L = this.lunge(A, dx + ox, dy + oy, at, mo, hero ? this.heroSide(mo, heroN++) : blowN, o); L.ts = sk; A.lastBlow = L;
@@ -5207,6 +5589,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (hit) this.stopAt(at + imp, .065 * f);
       }
       if (sq && A === this.P && D) this.heroSwung = true;   // air and tap: this command's sound is the blow (sound.js strike), not a tap
+      if (heal) { this.tendAt = Math.max(this.tendAt || 0, at + imp); continue; }   // no knock, no blood, no hit-stop, no blow's sound; the healing shows when her hand lands (poll)
       if (sq && D && (A === this.P || D === this.P || D.seen !== false)) sq.push([type === EV.HIT ? "hit" : "miss", { w: at, in: at + imp, ...this.sfxXZ(D, dx, dy, A, ax, ay), kind: mo, onHero: D === this.P, byHero: A === this.P, mat: this.sfxMat(D), D }]);
       const hitAt = at + imp - IMPACT;   // knock() and dodge() count IMPACT on from the time they're given
       if (A === this.P && D) this.fight = { t: at, foe: D }; else if (D === this.P && A) this.fight = { t: at, foe: A };
@@ -5222,6 +5605,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.evCursor = at + Math.max(.12, lastDur * .5);
     if (sq) { const hp = this.hp / Math.max(1, this.hpmax || 1); for (const [fn, o] of sq) { o.w = this.sfxIn(o.w); o.in = this.sfxIn(o.in); o.hp = hp; delete o.D; this.sfx[fn](o); } }
     return n;
+  }
+  /* a nurse heals when you come to her bare (uhitm.c mhitm_ad_heal), and says so: "(I hope you don't mind.)". One
+     message per touch, so two nurses in one exchange each take their own */
+  nurseHeals(A) {
+    if (MONS[this.speciesOf(A.glyph)]?.[0] !== "nurse") return false;
+    const port = this.port; if (!port) return false;
+    const m = [...(port.history || []).slice(-8), ...(port.messages || [])].find((q) => !q.tended && /hits!\s+\(I hope you don't mind\.\)/.test(q.text || ""));
+    if (!m) return false;
+    m.tended = true; return true;
   }
   /* sound: how many real seconds until world time v, counting the hit-stops waiting before it */
   sfxIn(v) {
@@ -5558,9 +5950,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
      (motes spiralling up), or into thin air. A fumbled one, "the air crackles", is a few motes popping and
      dying around the caster, with nothing gathered. A magical trap going off sends a column of motes up
      from its square (an anti-magic field draws them down into the floor instead). */
-  sparkle(cx, cy, cz, n, mode, R0 = .5, big = false) {
+  sparkle(cx, cy, cz, n, mode, R0 = .5, big = false, col = null) {
     const L = this.bitList; if (!L) return;
-    const R = Math.random, C = [1.45, 1.5, 1.72];
+    const R = Math.random, C = col || [1.45, 1.5, 1.72];
     for (let k = 0; k < n; k++) {
       const a = R() * Math.PI * 2, r = R0 * (.5 + .5 * R()), b = { c: C, add: true, sz: R() < (big ? .25 : .6) ? 1 : 2, age: 0, tw: 14 + R() * 18, ph: R() * 9, cx, cz, drag: 0, g: 0 };
       if (mode === "gather") Object.assign(b, { x: cx + Math.cos(a) * r, y: cy - .25 + R() * .6, z: cz + Math.sin(a) * r, life: .3 + R() * .2, sw: 4 + R() * 3 }), Object.assign(b, { vx: -Math.cos(a) * r / b.life * .9, vy: (cy + .1 - b.y) / b.life, vz: -Math.sin(a) * r / b.life * .9 });
@@ -5861,13 +6253,33 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     const R = Math.random, a = R() * Math.PI * 2, u = Math.acos(1 - 2 * R()), x = e ? e.dx : S.cx, z = e ? e.dz : S.cz;
     return [x + Math.sin(u) * Math.cos(a) * S.rxz * k, Math.max(.03, S.cy + Math.cos(u) * S.ry * k), z + Math.sin(u) * Math.sin(a) * S.rxz * k];
   }
+  /* can the element mark this square's floor (marks.js)? Not water or lava; fire not ice (it melts it) */
+  markable(fx, x, y) {
+    const k = this.kAt(x, y);
+    return k === K.ROOM || k === K.CORR || k === K.DOOR || k === K.FEAT || (k === K.ICE && fx !== 2);
+  }
+  /* where a beam bounced off a wall, its mark on the wall (the face it met: blood.js wallFace's numbering) */
+  bounceMark(fx, bx, by, dx, dy) {
+    if (!(fx === 2 || fx === 3 || fx === 6) || this.surf || this.look.blood === false || !this.visNow[idx(bx, by)] || !inb(bx, by)) return;
+    const faces = [];
+    if (this.isSolid(bx, by)) {   // (NetHack draws the beam on the wall itself, then turns it: the faces it came in by, where they're open)
+      if (dx && !this.isSolid(bx - dx, by)) faces.push([bx, by, dx > 0 ? 3 : 1]);
+      if (dy && !this.isSolid(bx, by - dy)) faces.push([bx, by, dy > 0 ? 0 : 2]);
+    } else {
+      if (dx && this.isSolid(bx + dx, by)) faces.push([bx + dx, by, dx > 0 ? 3 : 1]);
+      if (dy && this.isSolid(bx, by + dy)) faces.push([bx, by + dy, dy > 0 ? 0 : 2]);
+    }
+    for (const [cx, cz, fc] of faces) { if (!inb(cx, cz)) continue; const [u0, v0] = wallFace(cx, cz, fc); wallMark(this.wallStains, fx, u0, v0, WALL_T, .5); }
+  }
   /* a mark left on the floor (shieldJuice's): 2 a scorch, 3 frost, 6 a star of burns, 8 a stain, 5 a dark ring */
   floorMark(kind, cx, cz, size, at) {
     const MARK = { 2: ["#140d08", .62, 4.5], 3: ["#d6e6ff", .5, 3.5], 6: ["#0d0c0e", .55, 4], 8: ["#9fa83c", .42, 4], 5: ["#050507", .5, 2.5] }[kind]; if (!MARK) return;
-    if (this.look.blood !== false && !this.surf && (kind === 2 || kind === 3 || kind === 6 || kind === 8)) {
-      const k_ = this.kAt(Math.floor(cx), Math.floor(cz));
-      if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(kind, cx, cz, Math.min(.55, size * .85));
-    }
+    const marked = this.look.blood !== false && !this.surf && (kind === 2 || kind === 3 || kind === 6 || kind === 8) && this.markable(kind, Math.floor(cx), Math.floor(cz));
+    if (marked) this.later(at, () => {   // the element's own mark round its feet (marks.js), as it takes them
+      if (kind === 8) this.stains.addFloorEffect(kind, cx, cz, Math.min(.55, size * .85));
+      else patchMark(this.stains, kind, cx, cz, Math.min(.6, size * .8));
+    });
+    if (marked && kind !== 8) return;   // (the stain is the mark: no blot over it)
     const m = new THREE.Mesh(this.shMarkGeo ||= new THREE.CircleGeometry(1, 28), new THREE.MeshStandardMaterial({ color: this.C(MARK[0]), roughness: kind === 3 ? .35 : 1, metalness: 0, transparent: true, opacity: 0, alphaMap: this.markTex(kind), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     m.rotation.x = -Math.PI / 2; m.rotation.z = Math.random() * 6.3; m.scale.set(size, size, 1); m.position.set(cx, .012, cz); m.receiveShadow = true; this.entRoot.add(m);
     (this.shMarks ||= []).push({ m, t0: at, op: MARK[1], d: MARK[2] });
@@ -6462,6 +6874,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if ((bx - ax !== x - bx || by - ay !== y - by) && !(x === bx && y === by)) {
           const tint = f.fx === 5 ? "#c8d0e0" : nhc(color); this.flash(bx + .5, .5, by + .5, tint, 1.1, .22, 1.4);
           const c = this.C(tint); for (let q = 0; q < 14; q++) { const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 2; this.bitList?.push({ x: bx + .5, y: .5, z: by + .5, vx: Math.cos(a) * sp, vy: (Math.random() - .3) * 1.6, vz: Math.sin(a) * sp, g: 4, drag: 2, life: .2 + Math.random() * .25, age: 0, c: [c.r * 1.6 + .2, c.g * 1.6 + .2, c.b * 1.6 + .2], add: f.fx !== 5, sz: 1 }); }
+          let pa = n - 3; while (pa > 0 && st[pa][0] === bx && st[pa][1] === by) pa--;   // (straight back, NetHack draws the square it turned on twice: the way in is from before that)
+          this.bounceMark(f.fx, bx, by, Math.sign(bx - st[pa][0]), Math.sign(by - st[pa][1]));
         }
       }
       this.addRaySeg(f, x, y, sym, color, t);
@@ -6643,18 +7057,15 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     }
     if (f.fx && f.fx <= 8) this.flash(x + .5, .5, y + .5, dark ? "#c8d0e0" : nhc(color), .6, .12, dark ? .6 : 1.1);   // its head flares as it goes
     if (!this.surf && this.look.blood !== false && (f.fx === 2 || f.fx === 3 || f.fx === 6 || f.fx === 8) && this.visNow[idx(x, y)]) {
-      const m_ = f.marked ||= new Set(), ci = idx(x, y);
-      if (!m_.has(ci)) { m_.add(ci); const k_ = this.kAt(x, y); if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(f.fx, x + .5, y + .5, .36); }
+      const m_ = f.marked ||= new Set(), ci = idx(x, y);   // what it leaves along its way (marks.js), once a square
+      if (!m_.has(ci) && this.markable(f.fx, x, y)) { m_.add(ci); if (f.fx === 8) this.stains.addFloorEffect(8, x + .5, y + .5, .36); else beamMark(this.stains, f.fx, x, y, ux * dir, uz * dir); }
     }
     this.entRoot.add(g); f.segs.push(sg);
   }
   addGlow(f, x, y, color, size, t) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.blobTex(), color: this.C(nhc(color)).multiplyScalar(2.2), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.position.set(x + .5, .45, y + .5); sp.scale.setScalar(size); sp.renderOrder = 7;
-    if (!this.surf && this.look.blood !== false && (f.fx === 2 || f.fx === 3 || f.fx === 6 || f.fx === 8) && this.visNow[idx(x, y)]) {
-      const m_ = f.marked ||= new Set(), ci = idx(x, y);
-      if (!m_.has(ci)) { m_.add(ci); const k_ = this.kAt(x, y); if (k_ !== K.POOL && k_ !== K.LAVA) this.stains.addFloorEffect(f.fx, x + .5, y + .5, .48); }
-    }
+    if (f.kind === "blast" && (f.fx === 21 || f.fx === 22) && this.visNow[idx(x, y)]) (f.cells ||= []).push([x, y]);   // (its mark goes down as it ends: endFlight)
     this.entRoot.add(sp); f.segs.push({ g: sp, t0: t, mats: [sp.material], base: [1], pop: true });
   }
   /* the light a round bottle of liquid throws, as a lens does: a wash of its colour, a bright rim where the rays
@@ -6683,6 +7094,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   }
   endFlight(f, t) {
     f.ended = true; f.endT = t;
+    if (f.cells && !f.cellsDone && !this.surf && this.look.blood !== false) { f.cellsDone = true; const k = f.fx === 21 ? 2 : 3; blastMark(this.stains, f.fx, f.cells, (x, y) => this.markable(k, x, y)); }
     if (f.kind === "missile" && f.mesh && !f.crash && !f.back && f.steps.length) {   // it came down on an empty square: it lands (on someone, the blow is the sound)
       const [x, y] = f.steps[f.steps.length - 1];
       if (!(x === this.ux && y === this.uy) && !this.ents.some((e) => !e.dead && !e.leaving && e.x === x && e.y === y)) this.sfx?.missile("land", this.sfxXZ(null, x, y));
@@ -6959,13 +7371,16 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
         if (e.act) heroAct(this, e, t, dt);   // a kick's aftermath, a meal, a rest (acts.js)
         else lampWithHand(e, !!e.pose?.bal);
         overlap(e, dt, !!(e.act || e.pose));   // the hood's point and a cloak trail the body (acts.js)
-        if (e.parts.lash) {   // a whip's lash: it trails on the floor, and on a blow it unrolls and cracks at the tip
+        if (e.grapCast?.done) e.grapCast = null;
+        if (e.parts.lash) {   // a whip's lash: it trails on the floor, and on a blow it unrolls and cracks at the tip (a hose, a hook's rope: lash.js)
           const lu = e.lunge && e.lunge.motion ? (t - e.lunge.t0) / (e.lunge.ts || 1) : -1, ll = e.lunge ? Math.hypot(e.lunge.dx, e.lunge.dz) || 1 : 1;
           const S = e.lunge ? whipAt(e.lunge.motion, lu, (this.lashV ||= new THREE.Vector3()).set(e.lunge.dx / ll, 0, e.lunge.dz / ll)) : null;
+          e.parts.lash.cast = e.grapCast || null;   // (on the entity: a hook wielded for the cast rebuilds the figure)
           const c = e.parts.lash.update(t, S, e.stY || 0, (this.lashF ||= new THREE.Vector3()).set(Math.sin(e.face), 0, Math.cos(e.face)));
-          if (c) { this.flash(c.x, c.y, c.z, "#f4efe2", .28, .07, .9); this.sparkle(c.x, c.y, c.z, 4, "crackle", .12); }
+          if (c && e.parts.lash.kind === "whip") { this.flash(c.x, c.y, c.z, "#f4efe2", .28, .07, .9); this.sparkle(c.x, c.y, c.z, 4, "crackle", .12); }
         }
         heroStreaks(e, t);   // a katana's arc, a monk's fists (roles.js)
+        twoHands(e);   // a two-handed weapon: the other hand back on its grip, wherever the blow took it (gear.js)
         if (e.parts.breath && !reduceMotion && t > (e.breathAt || 0)) {   // a Valkyrie's breath smokes in the cold
           e.breathAt = t + 2.6 + Math.random() * 1.4;
           const fx = Math.sin(e.face), fz = Math.cos(e.face), R = Math.random;
@@ -7319,6 +7734,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.stops?.length) { const t0 = now(); this.stops = this.stops.filter((s) => { if (t0 < s.at) return true; hitStop(s.d); return false; }); }
     if (this.timed?.length) { const t0 = now(); this.timed = this.timed.filter((q) => { if (t0 < q.at) return true; q.fn(); return false; }); }
     this.stains.flush(); this.wallStains.flush();   // (the drops that came down this frame, sent up together)
+    this.fxTU.value = performance.now() / 1000 % 3600;
     const t = now(), dt = Math.min(.05, t - this.lastT); this.lastT = t;
     /* a stalled frame (a new level being built, shaders compiling) doesn't eat the stair walk, the fade up
        out of black or the arrival camera: their clocks skip what the frame lost */
@@ -7387,6 +7803,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.lavaMat.emissiveIntensity = 1 + .15 * Math.sin(t * 1.3) + .08 * Math.sin(t * 3.7);
     this.lavaT.value = t * (reduceMotion ? .3 : 1); waterT.value = t * (reduceMotion ? .25 : 1);
     this.updateLava(dt, t);
+    updateHell(this, K, dt, t, levelSeed, reduceMotion);
 
     for (const e of this.ents) this.updateEnt(e, dt, t);
     this.updateWorms(t, dt);
@@ -7859,11 +8276,11 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     pm.uLamp.value.copy(this.lampLight.position); pm.uLampK.value = this.lampLevel * fl; pm.uReach.value = reach;
     pm.uNight.value.copy(this.nightLight.position); pm.uNightK.value = this.nightLight.intensity / 3.1;
     pm.uFogLo.value = 0;
+    if (pm.uHal.value > .001) pm.tHal.value = this.haloPass(renderer);
     if (ph) { ph.develop(); return; }   // photo mode: through its own lens, film and paper
     /* far out the pixels are finer than the game's own (look.px), and the fog's march, done for every one of them,
        was most of the frame. So it's marched once per pixel of the game's own size, into a small picture of its
        own, and the post pass looks it up there (smoothly: fog is soft). Close in it's marched where it's used */
-    if (pm.uHal.value > .001) pm.tHal.value = this.haloPass(renderer);
     const pxNow = this.pxEff || this.look.px;
     if (pm.uFog.value > .5 && pxNow < this.look.px && !this.fogFull) {
       const k = pxNow / this.look.px, fw = Math.max(16, Math.ceil(this.rtW * k)), fh = Math.max(12, Math.ceil(this.rtH * k));
@@ -7894,7 +8311,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     document.body.classList.toggle("film", !!this.look.film);
     let w = W0, h = H0 - 2 * bar, px = this.pxEff || this.look.px, fw = w, fh = h;
     this.frameH = h;
-    const ph = this.photo?.on ? this.photo : null;
+    const ph = this.photo?.on && !this.photo.playing ? this.photo : null;
+    if (this.photo?.playing) px = this.photo.s.px;   // a setup played in: the game's frame, the photograph's pixels
     if (ph) { const L = ph.layout(w / h); w = L.w; h = L.h; fw = L.fw; fh = L.fh; px = ph.px || ph.s.px; }   // photo mode: its own frame, the picture's pixels as if it filled the window
     this.renderer.setSize(w, h, false);
     this.rtW = Math.max(64, Math.ceil(fw / px)); this.rtH = Math.max(48, Math.ceil(fh / px));
@@ -7913,7 +8331,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.aoMat.uniforms.tDepth.value = this.rt.depthTexture; this.aoMat.uniforms.uRes.value.set(this.rtW, this.rtH);
     this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
     this.dustMat.uniforms.uPx.value = Math.max(1, Math.round(h / 270)); this.dustMat.uniforms.uScr.value.set(w, h); this.dustMat.uniforms.tDepth.value = this.rt.depthTexture;
-    ph?.sized();
+    if (this.photo?.on) this.photo.sized();
     if (this.rec) try { parent.sdnethackRec?.refit(this.look.px); } catch (e) { /* not inside rec.html */ }
   }
   /* recording: does a pixel size p tile the frame exactly, and cover a whole number of screen pixels at the

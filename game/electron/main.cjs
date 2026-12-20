@@ -1,7 +1,7 @@
 // Super-duper NetHack, desktop build: the web game in an Electron window.
 // The page is served from the app's own files under app://game/ (nothing is fetched from the network), and
 // saves, bones and scores are real files in the app's data folder, where Steam Cloud can sync them.
-const { app, BrowserWindow, Menu, ipcMain, protocol, net, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, protocol, net, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -24,6 +24,9 @@ if (process.platform === "win32" && (process.env.SteamGameId || process.env.Stea
   app.commandLine.appendSwitch("in-process-gpu");
   app.commandLine.appendSwitch("disable-direct-composition");
 }
+
+// a 3D game: on a laptop with two GPUs, draw on the fast one
+app.commandLine.appendSwitch("force_high_performance_gpu");
 
 app.setAboutPanelOptions({
   applicationName: "Super-duper NetHack",
@@ -146,6 +149,23 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(() => {
+  const ses = session.defaultSession;
+  // Nothing from the network, ever: the game is its own files on app://, and any web request is refused before it
+  // leaves. (Links the player follows open in their own browser: see the window's handlers above.)
+  ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*", "ftp://*/*"] }, (d, cb) => {
+    console.warn("blocked a network request:", d.url);
+    cb({ cancel: true });
+  });
+  // only what the game uses: copying a photo (photo mode), full screen, keeping its storage; no camera, microphone,
+  // location, notifications or the like
+  const ALLOWED = new Set(["clipboard-sanitized-write", "fullscreen", "persistent-storage"]);
+  ses.setPermissionRequestHandler((wc, permission, cb) => cb(ALLOWED.has(permission)));
+  ses.setPermissionCheckHandler((wc, permission) => ALLOWED.has(permission));
+  // photo mode's "save": the save dialog opens in the player's Pictures folder
+  ses.on("will-download", (e, item) => {
+    try { item.setSaveDialogOptions({ defaultPath: path.join(app.getPath("pictures"), item.getFilename()) }); } catch { /* the default folder then */ }
+  });
+
   protocol.handle("app", (req) => {
     const { host, pathname } = new URL(req.url);
     const file = path.normalize(path.join(WEB, decodeURIComponent(pathname)));

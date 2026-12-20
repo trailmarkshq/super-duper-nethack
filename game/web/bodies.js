@@ -13,10 +13,11 @@
 import { MONS } from "./symnames.js";
 
 import { buildHero, fedora } from "./gear.js";
-import { dweller } from "./dwellers.js";
+import { dweller, writhe } from "./dwellers.js";
 import { shopIdle } from "./shopkeep.js";
 import { beast, riderArm } from "./beasts.js";
-import { withDetail } from "./forms.js";
+import { withDetail, lump, tube } from "./forms.js";
+import { remains } from "./remains.js";
 import { paintSkin, coatOf } from "./skin.js";
 import { serpentBody, serpentIdle, crocBody, crocIdle, lizardBody } from "./scaly.js";
 import { dragonBody, dragonIdle } from "./dragons.js";
@@ -170,20 +171,25 @@ function classic(k, type, o = {}) {
       eyes(ec, .03, .215, .17, .01, 1.4); parts.fall = "drop"; return true;
     }
     case "ant": {
-      const c = mat(k.tone("#1b2133", .1), { roughness: .38, metalness: .25 });
+      const c = mat(k.tone(o.fire ? "#612814" : "#1b2133", .1), { roughness: .38, metalness: .25 });
       inner.scale.setScalar(1.25);
-      part(Sp(.068, 8, 6), c, 0, .15, .2).scale.set(1, .85, 1.1);
+      part(Sp(.068, 8, 6), c, 0, .15, .2).scale.set(o.soldier ? 1.48 : 1, o.soldier ? 1.16 : .85, 1.1);
       part(Sp(.058, 7, 5), c, 0, .15, .07).scale.set(.9, .8, 1.5);
       part(Sp(.025, 6, 4), c, 0, .15, -.03);
       const g = part(Sp(.105, 9, 7), c, 0, .17, -.15); g.scale.set(1, .85, 1.45); parts.gaster = g;
       part(Co(.016, .09, 5), c, 0, .13, -.3).rotation.x = -PI / 2 - .4;
       for (const sd of [-1, 1]) {
-        part(Co(.012, .06, 4), c, sd * .025, .12, .27).rotation.set(PI / 2 + .3, 0, sd * .5);
+        const reach = o.soldier ? .073 : .046;
+        const hinge = [sd * reach, .13, .266 + reach];
+        k.limb(inner, [sd * reach * .68,.14,.225], hinge, reach * .35, reach * .23, c, 5);
+        k.limb(inner, hinge, [sd * .009,.143,hinge[2] + .023], reach * .23, .002, c, 5);
         const an = k.grp(inner, sd * .03, .2, .24);
         part(B(.01, .01, .17), c, 0, 0, .08, an); an.rotation.set(-.7, sd * .45, 0); parts["ant" + sd] = an;
         for (const [z, a] of [[.11, .55], [.07, 0], [.03, -.55]]) {
           const leg = k.grp(inner, sd * .04, .15, z);
-          part(B(.2, .012, .012), c, sd * .1, 0, 0, leg); leg.rotation.set(0, a * sd * -1, sd * -.5); parts["leg" + sd + z] = leg;
+          k.limb(leg, [0,0,0], [sd*.095,.043,0], .012,.009,c,5);
+          k.limb(leg, [sd*.095,.043,0], [sd*.18,-.145,0], .01,.003,c,5);
+          leg.rotation.set(0, -a * sd, 0); parts["leg" + sd + z] = leg;
         }
       }
       eyes(ec, .045, .17, .24, .016, 1.8); parts.fall = "flip"; return true;
@@ -435,39 +441,113 @@ function bird(k, o) {
   parts.kind = "bird"; parts.fly = fly; parts.y = y;
 }
 
-/* eight legs, many legs, or a sting held over the back */
+/* Legs fan out from the thorax. Each bends up from a short hip, folds
+   over a heavy knee and tapers right down to the point touching the floor. */
 function crawler(k, o) {
-  const { part, Sp, Co, B, mat, grp, inner, parts } = k;
-  const c = mat(k.tone(o.shell || "#262220"), { roughness: .45, metalness: .15 });
-  parts.legs = [];
-  const legPair = (z, y, len, a, r) => {
+  const { part, Sp, mat, grp, inner, parts } = k;
+  const spider = o.kind === "spider", centipede = o.kind === "centipede";
+  const c = mat(k.tone(o.shell || (spider ? "#222027" : "#262220")), { roughness: .45, metalness: .15 });
+  const rnd = mulberry(73);
+  const legPair = (z, y, len, a, r, root = inner) => {
+    const arch = len * .27;
     for (const sd of [-1, 1]) {
-      const lg = grp(inner, sd * .04, y, z);
-      k.limb(lg, [0, 0, 0], [sd * len * .55, len * .35, 0], r, r * .8, c, 4);
-      k.limb(lg, [sd * len * .55, len * .35, 0], [sd * len, -y + .005, 0], r * .8, r * .4, c, 4);
-      lg.rotation.y = sd * a; parts.legs.push(lg);
+      const lg = grp(root, sd * .036, root === inner ? y : 0, z);
+      const path = [[0, 0, 1.45], [.22, -.009, 1.24], [.55, arch * .94, 1.04],
+        [.61, arch, 1.17], [.68, arch * .81, .84], [.93, -.63 * y, .59], [1, -y + .002, .22]];
+      part(lump(path.map(([x, h, w]) => [sd * len * x, h, 0, r * w]), 4, rnd, .04), c, 0, 0, 0, lg);
+      lg.rotation.set(0, sd * a, 0, "YZX"); parts.legs.push(lg);
     }
   };
-  if (o.kind === "centipede") {
-    parts.segs = [];
-    for (let q = 0; q < 8; q++) { const z = .2 - q * .055; const s = part(Sp(.035, 6, 4), c, 0, .04, z); s.scale.set(1.3, .7, 1); parts.segs.push(s); legPair(z, .035, .09, 0, .006); }
-    for (const sd of [-1, 1]) k.limb(inner, [sd * .015, .05, .22], [sd * .06, .08, .32], .005, .003, c, 3);
-    k.eyesOn(inner, k.ec, .02, .055, .235, .009, 1.6);
-  } else if (o.kind === "scorpion") {
-    scorpionBody(k, c, legPair);
-  } else if (o.kind === "beetle") {
-    part(new THREE.SphereGeometry(.15, 10, 6, 0, PI * 2, 0, PI / 2), c, 0, .06, -.02).scale.set(1, .9, 1.3);
-    part(Sp(.06, 7, 5), c, 0, .08, .19).scale.set(1.2, .8, 1);
-    for (const sd of [-1, 1]) part(Co(.014, .09, 4), c, sd * .04, .07, .27, inner).rotation.set(PI / 2, 0, -sd * .4);
-    for (const [z, a] of [[.08, .5], [0, 0], [-.08, -.5]]) legPair(z, .07, .2, a, .012);
-    k.eyesOn(inner, k.ec, .045, .1, .23, .012, 1.7);
-  } else { // spider
-    part(Sp(.055, 7, 5), c, 0, .1, .06);
-    const ab = part(Sp(.1, 8, 6), c, 0, .13, -.1); ab.scale.set(1, .85, 1.2); parts.gaster = ab;
-    for (const [z, a] of [[.09, .9], [.07, .3], [.05, -.3], [.03, -.9]]) legPair(z, .1, .2, a, .009);
-    k.eyesOn(inner, k.ec, .02, .125, .105, .009, 1.8); k.eyesOn(inner, k.ec, .035, .115, .1, .006, 1.4);
-  }
+  parts.legs = [];
   parts.fall = "flip"; parts.kind = "crawler";
+  if (o.kind === "scorpion") { scorpionBody(k, c, legPair); return; }
+
+  const joint = mat(k.tone(centipede ? "#995326" : spider ? "#52443e" : "#4b4033", .06), { roughness: .51 });
+  const arch = (g, m, path, sides = 5) => part(lump(path, sides, rnd, .035), m, 0, 0, 0, g);
+  const shell = (g, path) => part(tube(path, 10, rnd, .032), c, 0, 0, 0, g);
+  if (centipede) {
+    // The leg roots and feelers ride on the moving segments. Two long
+    // trailing legs bracket the last, smallest plate.
+    parts.segs = [];
+    for (let i = 0; i < 10; i++) {
+      const seg = grp(inner, 0, .037, .2 - .045 * i), w = .046 + .008 * Math.sin(i * .51) - .002 * i;
+      parts.segs.push(seg);
+      part(Sp(w, 8, 5), i ? c : joint, 0, 0, 0, seg).scale.set(1, .65, .81);
+      if (i) part(Sp(w, 8, 4), joint, 0, -.003, .015, seg).scale.set(.94, .6, .5);
+      legPair(0, .037, .081 - .002 * i, -.39 + .097 * i, .007, seg);
+    }
+    const head = parts.head = parts.segs[0];
+    for (const d of [-1, 1]) {
+      arch(head, joint, [[d * .018, .01, .024, .008], [d * .048, .051, .071, .005], [d * .09, .038, .122, .002]]);
+      arch(parts.segs[9], joint, [[d * .012, 0, 0, .01], [d * .044, -.014, -.064, .007], [d * .062, .021, -.103, 0]]);
+    }
+    k.eyesOn(head, k.ec, .021, .014, .031, .01, 1.6);
+  } else if (spider) {
+    // A low, hard face almost level with the floor. The abdomen hangs
+    // behind it on a narrow waist, its highest point well to the rear.
+    const hd = parts.head = grp(inner, 0, .079, .054);
+    shell(hd, [[0, .006, -.083, .024], [0, .009, -.04, .058, .047], [0, .004, .016, .068, .042],
+      [0, -.002, .061, .049, .035], [0, -.01, .073, .026, .019]]);
+    const ab = parts.gaster = grp(inner, 0, .115, -.108);
+    const size = o.giant ? 1.06 : .87;
+    ab.scale.set(size, .89, size);
+    shell(ab, [[0, .042, -.153, .012], [0, .062, -.115, .054, .068], [0, .051, -.061, .083, .102],
+      [0, .014, .009, .088, .088], [0, -.004, .069, .048, .057], [0, -.022, .119, .02, .019]]);
+    for (const d of [-1, 1]) {
+      arch(ab, c, [[d * .019, .032, -.123, .014], [d * .022, 0, -.149, .009], [d * .016, -.019, -.164, 0]]);
+      // A pair of heavy hooked jaws inside the slender palps.
+      arch(hd, c, [[d * .044, -.005, .039, .014], [d * .069, -.021, .075, .01],
+        [d * .065, -.049, .115, .007], [d * .049, -.052, .145, 0]]);
+      arch(hd, joint, [[d * .022, -.009, .058, .021], [d * .028, -.024, .086, .017],
+        [d * .023, -.047, .099, .01], [d * .009, -.067, .078, 0]]);
+      arch(hd, c, [[d * .009, .022, .047, .009], [d * .045, .027, .022, .012],
+        [d * .052, .017, -.026, .003]]);
+    }
+    // Thin distal segments. Each knee stands at a different height
+    // and the two foremost legs reach out beyond the jaws.
+    const span = [[.099, -1.04, .296, .138], [.069, -.37, .268, .174],
+      [.04, .31, .245, .145], [.016, 1.02, .302, .178]];
+    for (const [z, a, reach, archY] of span) for (const d of [-1, 1]) {
+      const leg = grp(inner, d * .034, .079, z);
+      const len = reach * (.94 + .1 * rnd()), y = archY * (.91 + .15 * rnd());
+      leg.rotation.set(0, d * (a + .16 * (rnd() - .5)), 0, "YZX");
+      const x = d * len, r = o.giant ? .013 : .011;
+      arch(leg, c, [[0, 0, 0, r * 1.25], [x * .17, .01, 0, r], [x * .48, y * .91, 0, r * .81],
+        [x * .54, y, 0, r], [x * .596, y * .91, 0, r * .78], [x * .81, .018, -.002, r * .57],
+        [x * .946, -.049, .005, r * .46], [x, -.078, .011, .001]], 4);
+      // A spur breaks the silhouette at the knee. Bristles angle
+      // down the outside of the shin on the larger species.
+      arch(leg, joint, [[x * .5, y * .947, 0, r * .72], [x * .55, y + .001, 0, r * .89],
+        [x * .602, y + .021, -.003, 0]], 4);
+      if (o.giant) for (let i = 0; i < 3; i++) {
+        const t = .2 + .26 * i, sx = x * (.596 + .214 * t), sy = y * .91 * (1 - t) + .018 * t;
+        arch(leg, c, [[sx, sy, 0, .0045], [sx + d * .02, sy - .009, -.017 * i, 0]], 4);
+      }
+      parts.legs.push(leg);
+    }
+    k.eyesOn(hd, k.ec, .014, .022, .07, .0095, 1.32);
+    k.eyesOn(hd, k.ec, .034, .019, .064, .006, 1.14);
+    k.eyesOn(hd, k.ec, .024, .032, .046, .0045, 1.02);
+  } else {
+    // A beetle's two wing cases meet at a deep seam behind the collar.
+    shell(inner, [[0, .076, -.211, .031], [0, .082, -.161, .122, .082, .05],
+      [0, .079, -.06, .145, .11, .059], [0, .081, .059, .12, .09, .055]]);
+    for (const d of [-1, 1]) {
+      const plate = grp(inner, d * .069, .1, -.076);
+      shell(plate, [[-d * .043, -.008, -.146, .017], [-d * .015, .019, -.105, .06, .051],
+        [d * .003, .034, -.038, .081, .076], [0, .037, .056, .077, .081], [-d * .005, .032, .132, .062, .069]]);
+    }
+    shell(inner, [[0, .117, .048, .12, .079], [0, .12, .086, .134, .085], [0, .096, .151, .093, .06]]);
+    const hd = parts.head = grp(inner, 0, .088, .17);
+    part(Sp(.078, 9, 6), c, 0, 0, 0, hd).scale.set(1.12, .76, 1);
+    for (const d of [-1, 1]) {
+      arch(hd, joint, [[d * .042, -.008, .039, .026], [d * .064, -.02, .092, .022],
+        [d * .061, -.012, .127, .014], [d * .022, .009, .16, 0]], 6);
+      arch(hd, c, [[d * .065, .014, .008, .009], [d * .142, .077, .045, .006], [d * .155, .071, .102, .011]]);
+    }
+    for (const [z, a] of [[.113, -.69], [.015, .01], [-.088, .7]]) legPair(z, .072, .23, a, .017);
+    k.eyesOn(hd, k.ec, .059, .018, .051, .016, 1.7);
+  }
 }
 
 /* A bat: a small furred body slung under its wings, a pug face, tall ears. The wings are built as a bat's are: an arm
@@ -583,6 +663,8 @@ function swimmer(k, o) {
     const nt = o.kind === "jelly" ? 6 : 8;
     for (let q = 0; q < nt; q++) { const a = q / nt * PI * 2, tg = grp(inner, Math.sin(a) * r * .7, .19, Math.cos(a) * r * .7); const L = o.kind === "jelly" ? .17 : .3; k.limb(tg, [0, 0, 0], [Math.sin(a) * L * (o.kind === "kraken" ? .9 : .1), -.17, Math.cos(a) * L * (o.kind === "kraken" ? .9 : .1)], .012 * (o.kind === "kraken" ? 2.2 : 1), .004, jm, 4); parts.tents.push(tg); }
     if (o.kind === "kraken") k.eyesOn(inner, k.ec, .07, .24, .13, .02, 1.6); else k.mote(inner, 0, .22, 0);
+  } else if (o.kind === "shark") {
+    shark(k, o);
   } else {
     const f = mat(k.tone(o.skin || "#2c3034"), { roughness: .4, metalness: .15 });
     const b = part(Sp(.08, 8, 6), f, 0, .1, 0); b.scale.set(.7, 1, 2);
@@ -593,6 +675,51 @@ function swimmer(k, o) {
     k.eyesOn(inner, k.ec, .045, .12, .1, .011, 1.6);
   }
   parts.kind = "swimmer"; parts.fall = parts.tents ? "slump" : "flip";   // (belly up, or if it has no bones, in a heap)
+}
+
+/* a shark (2026-12-17; it was the piranha's egg with a bigger fin, and read as a tuna). It lies low: the water is
+   at -.12 (World3D.buildLiquidChunk) and this is drawn 1.8 times over, so only the ridge of its back and the fin
+   break the surface, and the rest is a shape under the water. Long and narrow, deepest a third of the way back,
+   the snout running on to a point over an underslung mouth; the tall dorsal fin swept back, long pectorals,
+   the tail's upper lobe far longer than the lower. Dark above and dull pale below, five gill slits a side,
+   small eyes. */
+function shark(k, o) {
+  const { part, grp, inner, parts, mat } = k;
+  const YC = -.085, LH = .27, WX = .052, WY = .058;
+  const prof = (t) => t > .3 ? Math.sqrt(Math.max(0, 1 - ((t - .3) / .7) ** 2)) * (1 - .25 * Math.max(0, t - .7) / .3) : .1 + .9 * Math.sin(Math.min(1, (t + 1) / 1.3) * PI / 2) ** 1.4;
+  const geo = new THREE.SphereGeometry(1, 14, 12); geo.rotateX(PI / 2);
+  const pa = geo.attributes.position, cl = new Float32Array(pa.count * 3);
+  for (let v = 0; v < pa.count; v++) {
+    const x = pa.getX(v), y = pa.getY(v), t = pa.getZ(v), r = Math.hypot(x, y), f = prof(t);
+    let nx = r > 1e-6 ? x / r : 0, ny = r > 1e-6 ? y / r : 0;
+    let px = nx * f * WX, py = ny * f * WY * (ny < 0 ? .72 : 1) + WY * .35 * Math.max(0, t - .55) / .45;   // a flat belly; the snout lifted over the mouth
+    pa.setXYZ(v, px, py, t * LH);
+    const belly = Math.max(0, Math.min(1, -ny * 1.8 + .1)), c = .9 + .5 * belly;
+    cl[v * 3] = c; cl[v * 3 + 1] = c; cl[v * 3 + 2] = c * (1 + .03 * belly);
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(cl, 3)); geo.computeVertexNormals();
+  const skin = mat(k.tone(o.skin || "#3a3e42", .12), { roughness: .5, metalness: .05, vertexColors: true }), fin = mat(k.tone(o.skin || "#3a3e42", .12).multiplyScalar(.85), { roughness: .55 });
+  part(geo, skin, 0, YC, 0);
+  // fins: flat shapes, drawn in (back, up) and stood in the body's long plane
+  const blade = (pts, th) => { const sh = new THREE.Shape(); pts.forEach(([a, b], q) => q ? sh.lineTo(a, b) : sh.moveTo(a, b)); const g = new THREE.ExtrudeGeometry(sh, { depth: th, bevelEnabled: false, curveSegments: 4 }); g.translate(0, 0, -th / 2); g.rotateY(-PI / 2); return g; };
+  const dorsal = part(blade([[.035, 0], [.005, .03], [-.022, .072], [-.03, .066], [-.024, .03], [-.03, 0]], .007), fin, 0, YC + WY * .93, .02);
+  dorsal.rotation.x = .04;
+  part(blade([[.01, 0], [-.008, .022], [-.016, .018], [-.014, 0]], .005), fin, 0, YC + WY * .45, -.16);   // the second dorsal, small, far back
+  for (const sd of [-1, 1]) {   // pectorals: long, swept back, angled down and out
+    const pf = grp(inner, sd * WX * .7, YC - WY * .35, .09);
+    const g = blade([[.03, 0], [-.005, .012], [-.05, .07], [-.058, .064], [-.03, .01], [-.02, 0]], .005);
+    const m = part(g, fin, 0, 0, 0, pf); m.rotation.set(0, 0, -sd * (PI / 2 + .45));
+    // the gill slits, five, just ahead of them
+    const gm = mat("#0c0e10", { roughness: .8 });
+    for (let q = 0; q < 5; q++) { const zq = .135 - q * .011, s_ = part(new THREE.BoxGeometry(.003, .024 - q * .002, .004), gm, sd * WX * prof(zq / LH) * .97, YC + .002, zq); s_.rotation.set(-.15, 0, sd * .15); s_.castShadow = false; }
+  }
+  // the mouth: a dark crescent set back under the snout
+  const mo = part(new THREE.TorusGeometry(.024, .0045, 3, 10, PI), mat("#0d0b0a", { roughness: .7 }), 0, YC - WY * .5, .19);
+  mo.rotation.set(PI / 2 + .35, 0, PI); mo.castShadow = false;
+  // the tail: on its own joint (it sweeps), the upper lobe long and raked up, the lower short
+  const tail = parts.tail = grp(inner, 0, YC + .004, -LH * .92);
+  part(blade([[.012, .004], [-.02, .03], [-.075, .085], [-.084, .08], [-.045, .025], [-.03, .002], [-.05, -.038], [-.058, -.036], [-.035, -.006], [.012, -.008]], .006), fin, 0, 0, 0, tail);
+  k.eyesOn(inner, k.ec, WX * .82, YC + WY * .22, .175, .0065, 1.1);
 }
 
 /* dragons and their kin: four legs, a long neck and tail, wings for the grown */
@@ -654,7 +781,7 @@ function fungus(k, o) {
 /* blobs, jellies, oozes, puddings, the gelatinous cube */
 function blob(k, o) {
   const { part, Sp, B, mat, grp, inner, parts } = k;
-  const tint = k.tone(o.flesh || "#2e2b26", o.clear ? .4 : .22);
+  const tint = k.tone(o.flesh || "#2e2b26", o.pudding ? .008 : o.clear ? .4 : .22);   // (a black pudding is black: not lifted toward its letter's grey)
   const b = o.clear ? k.clear(tint, o.clear, { roughness: .15 }) : mat(tint, { flatShading: false, roughness: .45 });
   if (o.kind === "cube") {
     parts.body = part(B(.62, .62, .62), b, 0, .31, 0);
@@ -806,6 +933,7 @@ function build(k, type, o) {
   if (type === "player") buildHero(k, o.gear, o.lamp);
   else if (type === "kitten" || type === "snake" || (type === "jackal" && BODY.quad === "old")) legacy(k, type);
   else if (type === "jackal") beast(k, JACKAL);
+  else if (type === "humanoid" && o.remains && BODY.style === "dread") remains(k, o);   // vampires: hooded, starved faces (remains.js)
   else if (!classic(k, type, o)) switch (type) {
     case "humanoid": if (BODY.style === "current") humanoid(k, o); else dweller(k, o, { wings, form: BODY.style }); break;
     case "quad": if (BODY.quad === "old") quad(k, o); else beast(k, o); break;
@@ -906,7 +1034,7 @@ export function idleBody(e, tt, t) {
       // breathing: slow, and quicker and deeper when it has you in sight and close (e.alert, world3d)
       const al = e.alert || 0;
       e.breath = (e.breath || 0) + (t - (e.breathT ?? t)) * (1.7 + 1.6 * al); e.breathT = t;
-      const bw = Math.sin(e.breath + ph) * (p.pose === "crouch" || p.pose === "stiff" ? .3 : 1);   // stone and clay hardly breathe
+      const bw = p.still ? 0 : Math.sin(e.breath + ph) * (p.pose === "crouch" || p.pose === "stiff" ? .3 : 1);   // stone and clay hardly breathe
       if (p.torso) { const u = p.torso.userData; u.rx0 ??= p.torso.rotation.x; p.torso.scale.y = 1 + (.025 + .02 * al) * bw; p.torso.rotation.x = u.rx0 - (.03 + .02 * al) * bw; }
       const sh = p.gait === "shamble", drag = p.gait === "drag", lope = p.gait === "lope", hulk = p.pose === "hulk";
       const ph0 = tt * (drag ? 8 : sh ? 11 : lope ? 12 : 15), sw = mv ? Math.sin(ph0) : 0;
@@ -950,14 +1078,15 @@ export function idleBody(e, tt, t) {
       if (drag) I.rotation.z = (mv ? Math.sin(ph0) * .08 : 0) + wave(tt, .6, ph) * .03;   // the lurch onto the good leg
       else if (sh) I.rotation.z = wave(tt, .9, ph) * .08;
       else if (p.float) { I.position.y = wave(tt, 1.4, ph) * .04; if (p.hem) p.hem.rotation.y = wave(tt, 2, ph) * .2; }
-      else I.rotation.z = wave(tt, .8, ph) * .02 + sw * (hulk ? .06 : .035) * (p.swayK ?? 1);
+      else I.rotation.z = (p.still ? 0 : wave(tt, .8, ph) * .02) + sw * (hulk ? .06 : .035) * (p.swayK ?? 1);
       // the heads watch: e.lookY is where the hero is, against the body (world3d); idle, they wander
-      if (p.heads) for (const h of p.heads) { h.rotation.y = (e.lookY || 0) + wave(tt, .37, ph + h.position.x * 9) * .35 * (1 - .85 * (e.lookK || 0)); h.rotation.x = (e.lookX || 0) - .04 * bw;
+      if (p.heads) for (const h of p.heads) { h.rotation.y = (e.lookY || 0) + (p.still ? 0 : wave(tt, .37, ph + h.position.x * 9) * .35 * (1 - .85 * (e.lookK || 0))); h.rotation.x = (e.lookX || 0) - .04 * bw;
         if (p.tilt) { const u = h.userData; u.tk = (u.tk || 0) + ((e.lookK || 0) - (u.tk || 0)) * Math.min(1, dt * 1.2); h.rotation.z = (u.rz0 || 0) + p.tilt * u.tk; } }   // the head cocks, slowly, while it watches you
       if (p.cloak) { p.cloak.rotation.x = .1 * (e.dragF || 0) - .02 * bw; p.cloak.rotation.z = -.08 * (e.dragS || 0); }
       if (p.wings) { const f = wave(tt, 1.4, ph) * .12 + (mv ? wave(t, 9, ph) * .25 : 0); p.wings[0].rotation.z = -.35 + f; p.wings[1].rotation.z = .35 - f; }
       if (p.tail) { p.tail.rotation.y = wave(tt, 1.6, ph) * .4 - .5 * (e.dragS || 0); p.tail.rotation.x = .25 * (e.dragF || 0); }
       if (p.segs) p.segs.forEach((s, q) => { s.position.x = Math.sin(tt * 2 + ph - q * .8) * .03 * q / 3; });
+      if (p.coils) writhe(e, tt);   // Medusa's snakes, a mind flayer's feelers
       if (p.shop) shopIdle(e, tt, t);
       return;
     }
@@ -989,10 +1118,22 @@ export function idleBody(e, tt, t) {
       return;
     }
     case "crawler": {
-      if (p.legs) p.legs.forEach((l, q) => { l.rotation.x = mv ? Math.sin(tt * 34 + q * 1.7) * .3 : 0; });
+      // Adjacent pairs step out of phase. Lift each foot on the return
+      // stroke and leave the opposite one planted.
+      if (p.legs) p.legs.forEach((l, q) => {
+        const side = q % 2 ? 1 : -1, step = tt * 24 - (q >> 1) * (p.segs ? 1 : PI);
+        l.rotation.x = mv ? side * Math.cos(step) * .24 : 0;
+        l.rotation.z = mv ? side * Math.max(0, side * Math.sin(step)) * .19 : 0;
+      });
       if (p.segs) p.segs.forEach((s, q) => { s.position.x = Math.sin(tt * 4 + ph - q * .9) * .015; });
       if (p.tail) p.tail.rotation.x = wave(tt, 1.2, ph) * .1;
-      if (p.gaster) p.gaster.scale.y = .85 + .04 * wave(tt, 3, ph);
+      // A waiting spider holds perfectly still between brief tests
+      // of the ground with one foreleg. No breathing bob.
+      if (p.gaster && !mv) {
+        const beat = wave(tt, .73, ph), side = beat < 0 ? 0 : 1;
+        const lift = Math.max(0, 35 * Math.abs(beat) - 34);
+        p.legs[side].rotation.z = (side ? 1 : -1) * .125 * lift * lift;
+      }
       if (p.tailJ) p.tailJ.forEach((j, q) => { j.rotation.x = j.userData.rx + wave(tt, 1.1, ph - q * .5) * .05 + .06 * (e.alert || 0); j.rotation.y = wave(tt, .7, ph - q * .4) * .05; });   // the tail sways, and arches more as it closes on you
       if (p.chelae) p.chelae.forEach((C) => { C.finger.rotation.y = C.finger.userData.ry * (1 + 1.6 * Math.max(0, wave(tt, .8, ph + C.sd * 1.3))); C.arm.rotation.x = -.15 * (e.alert || 0); });   // the pincers work
       return;
@@ -1053,6 +1194,7 @@ export function planOf(mnum, ch) {
   if (!m) return classPlan(ch);
   const [name, c, size, flags] = m;
   const p = speciesPlan(name, c, size, flags) || classPlan(c);
+  if (c === "V") p.o.remains = { name, c };
   if (p.scale === undefined) p.scale = SZ[size] / SZ[p.native ?? 2];
   if (has(flags, "NOEYES") && p.o) p.o.noEyes = p.o.noEyes ?? true;
   /* the bigger it's drawn, the finer it's carved (forms.js withDetail), so its facets stay the size of everyone
@@ -1084,7 +1226,7 @@ function speciesPlan(n, c, size, flags) {
     case "a":
       if (/beetle/.test(n)) return { type: "crawler", o: { kind: "beetle" }, native: 3 };
       if (/bee/.test(n)) return { type: "bee", o: { queen: n === "queen bee" }, native: 0, scale: n === "queen bee" ? 1.25 : .85, lift: .25 };
-      return { type: "ant", o: {}, native: 0, scale: n === "soldier ant" ? 1.12 : 1 };
+      return { type: "ant", o: { soldier: n === "soldier ant", fire: n === "fire ant" }, native: 0, scale: n === "soldier ant" ? 1.12 : 1 };
     case "b":
       if (n === "gelatinous cube") return { type: "blob", o: { kind: "cube", clear: .4 }, native: 3, scale: 1 };
       return { type: "blob", o: { kind: n === "acid blob" ? "drop" : "blob", quiver: n === "quivering blob" ? 6 : 1 }, native: 1 };
@@ -1136,7 +1278,7 @@ function speciesPlan(n, c, size, flags) {
       if (n === "hobbit") return H({ h: .66, bulk: .95, legs: .38, feet: 1.6, head: "round", hair: "#3a2c1e", bob: 1.9, sway: .8, mood: "wide", stout: true }, 1, { scale: .85 });
       if (/dwarf/.test(n)) return H({ h: .62, bulk: 1.35, legs: .34, beard: n === "dwarf king" ? "#5a4a38" : true, hat: n === "dwarf king" ? "crown" : "cap", headK: 1.15, bob: .6, sway: 2, stout: true }, 1, { scale: .9 });
       if (n === "bugbear") return H({ h: .85, bulk: 1.3, hunch: .25, ears: "round", skin: "#3d3122", belly: true, claws: true, pose: "hulk" }, 3, { scale: 1.05 });
-      return H({ h: .85, bulk: .9, robe: true, cloth: "#2b2232", head: "tentacles", skin: "#4a3e4c", headK: 1.1 }, 2, { scale: n === "master mind flayer" ? 1.1 : 1 });
+      return H({ h: .85, bulk: .9, robe: true, cloth: "#201b28", pose: "reach", head: "tentacles", skin: "#4a3e4c", headK: 1.1, eyeFit: .02 }, 2, { scale: n === "master mind flayer" ? 1.1 : 1 });
     case "i":
       if (n === "homunculus") return H({ h: .5, hunch: .2, ears: "pointy", wings: "bat", skin: "#2c3a2a" }, 0, { scale: .7 });
       if (n === "imp" || n === "quasit") return H({ h: .5, hunch: .2, horns: "small", tail: true, ears: "pointy", skin: "#3e2a26", wings: n === "quasit" ? "bat" : null }, 0, { scale: .75 });
@@ -1174,7 +1316,7 @@ function speciesPlan(n, c, size, flags) {
     case "s":
       if (n === "centipede") return { type: "crawler", o: { kind: "centipede" }, native: 0, scale: 1.1 };
       if (/scorpi/i.test(n)) return { type: "crawler", o: { kind: "scorpion" }, native: 1, scale: n === "Scorpius" ? 1.5 : 1.2 };
-      return { type: "crawler", o: { kind: "spider" }, native: 0, scale: n === "giant spider" ? 1.6 : .85 };
+      return { type: "crawler", o: { kind: "spider", giant: n === "giant spider" }, native: 0, scale: n === "giant spider" ? 1.6 : .85 };
     case "t": return { type: "odd", o: { kind: "rug" }, native: 4, scale: n === "trapper" ? 1.05 : 1 };
     case "u": {
       const uni = /unicorn/.test(n), pony = n === "pony";
@@ -1235,7 +1377,7 @@ function speciesPlan(n, c, size, flags) {
       const o = { h: .9, bulk: 1.45, hunch: .1, skin: "#4a3c30", belly: /hill|ettin|Cyclops/.test(n), pose: "hulk" };
       if (n === "ettin") o.twoHeads = true;
       if (n === "Cyclops") o.oneEye = true;
-      if (n === "minotaur") { o.head = "bull"; o.skin = "#2e2620"; o.bulk = 1.4; }
+      if (n === "minotaur") { o.head = "bull"; o.horns = "ox"; o.skin = "#2e2620"; o.bulk = 1.48; o.headK = 1.14; o.hunch = .33; o.headFwd = .052; }
       /* told apart by what they're made of: stone dull, frost glassy, fire scorched, storm wet. The beard was
          where the NetHack colour went, but on a body this size it read as a coloured bib: it stays the beard's
          own colour now, and the colour is in the eyes */
@@ -1262,7 +1404,7 @@ function speciesPlan(n, c, size, flags) {
       return { type: "serpent", o: { r: hatch ? .06 : .09, segs: 7, rise: 2, face: true, hair: hatch ? null : "#2a2420", skin: n.startsWith("red") ? "#3e2622" : n.startsWith("golden") ? "#4a4028" : n.startsWith("guardian") ? "#2e3a28" : "#222020" }, native: 4, scale: hatch ? .9 : 1.25 };
     }
     case "O": return H({ h: .9, bulk: 1.6, hunch: .2, belly: true, tusks: n !== "ogre", skin: "#463a2a", hat: n === "ogre king" ? "crown" : null, pose: "hulk" }, 3, { scale: n === "ogre" ? 1.3 : 1.4 });
-    case "P": return { type: "blob", o: { kind: "puddle", quiver: .4, flesh: n === "green slime" ? "#2e3a22" : n === "black pudding" ? "#141210" : "#33291f" }, native: 2, scale: n === "black pudding" ? 1.15 : 1 };
+    case "P": return { type: "blob", o: { kind: "puddle", pudding: n === "black pudding", quiver: .4, flesh: n === "green slime" ? "#2e3a22" : n === "black pudding" ? "#080c12" : "#33291f" }, native: 2, scale: n === "black pudding" ? 1.15 : 1 };
     case "Q": return H({ h: .8, bulk: .95, cloak: "#5a5850", hair: n === "genetic engineer" ? "#2a2420" : null }, 2);
     case "R": return Q({ len: 1, leg: .16, girth: 1.25, antennae: true, tail: n === "rust monster" ? "paddle" : "thin", ears: "none", snout: .5, fur: n === "rust monster" ? "#4a3324" : "#2e2a36" }, 2, { scale: 1.2 });
     case "S": {
@@ -1372,7 +1514,7 @@ function humanPlan(n) {
   if (n === "Oracle") Object.assign(o, { hat: "hood", hatCol: "#6a675e", cloth: "#5a574e" });
   if (/wizard|Wizard of Yendor|apprentice|Neferet|Thoth/.test(n)) Object.assign(o, { robe: true, cloth: "#2a2433", hat: "wizard" });
   if (n === "Wizard of Yendor") o.eyeGlow = 2.4;
-  if (n === "nurse") Object.assign(o, { cloth: "#7a7a72", hat: "cap", hatCol: "#8a8a82", tunic: true, bulk: .9 });   // a dress, pale
+  if (n === "nurse") Object.assign(o, { scrubs: true, cloth: "#58706b", sleeve: true, rolled: true, tunic: "top", hat: "scrubcap", hatCol: "#5e7470", hair: "#2a221c", shoe: "#3c3c3a", bulk: .9 });   // a hospital's: drab washed scrubs, top and trousers alike, a tied cap with a red cross on it (dwellers.js)
   if (/healer|Hippocrates/.test(n)) Object.assign(o, { cloth: "#6a6a64", tunic: "long", tunicCol: "#6e6e68", hair: "#2e2a24" });   // a long coat
   if (/barbarian|chieftain/.test(n)) Object.assign(o, { bulk: 1.3, hair: "#2a1e16", hairLong: true, cloth: null, tunic: true, tunicCol: "#3a2c20", ragged: true });   // bare to the waist, a hide kilt
   if (/caveman|neanderthal|Karnov/.test(n)) Object.assign(o, { bulk: 1.25, hunch: .25, pose: "hulk", hair: "#2a1e16", beard: "#2a1e16", beardTint: .2, cloth: "#4a3826", tunic: true, ragged: true });
@@ -1384,7 +1526,7 @@ function humanPlan(n) {
   if (/ranger|hunter|Orion|Pelias/.test(n)) Object.assign(o, { cloak: "#262c22", hat: "hood", hatCol: "#262c22" });
   if (/archeologist|Carnarvon|student/.test(n)) Object.assign(o, { hat: "fedora", hatCol: "#4a3c2a", cloth: "#4a3e2e" });
   if (/tourist|Twoflower|guide/.test(n)) Object.assign(o, { belly: true, cloth: "#4a3a48", hat: "tophat", hatCol: "#5a5040" });   // the shirt is louder in person
-  if (n === "Medusa") Object.assign(o, { snakehair: true, robe: true, cloth: "#2a3226", skin: "#3a4a30" });
+  if (n === "Medusa") Object.assign(o, { snakehair: true, robe: true, cloth: "#2a3226", skin: "#3a4a30", eyeFit: 0 });
   if (n === "Croesus") Object.assign(o, { hat: "crown", belly: true, cloth: "#3a3020" });
   if (n === "Dark One" || n === "Master Kaen") Object.assign(o, { robe: true, cloth: "#151314", hat: "hood", hatCol: "#151314" });
   if (n === "prisoner") Object.assign(o, { cloth: "#4a463c", hunch: .2 });

@@ -71,7 +71,10 @@ export function basementMats(world) {
      samples it covers, so its edge gets the same in-between shades as every other edge (world.msU = 1). Without it
      the coverage does nothing and the edge is cut by the dither as before. It stays on either way: switching it
      would build a new shader in play */
-  const decal = world.dissolve(new THREE.MeshStandardMaterial({ map: atlas.tex, normalMap: wm.normalMap, roughness: .85, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), "attr");
+  /* depthWrite off: paint has no thickness. Written, each letter stood a hair proud of the wall in the depth the
+     contact shadows and ambient occlusion read (world3d aoMat), and threw a little drop shadow away from the lamp
+     (2026-12-16). Drawn after the walls (renderOrder, Dc.mesh) so a wall drawn later can't paint over it */
+  const decal = world.dissolve(new THREE.MeshStandardMaterial({ map: atlas.tex, normalMap: wm.normalMap, roughness: .85, alphaToCoverage: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), "attr");
   const avg = wallLuma(wallMap);
   { const inner = decal.onBeforeCompile;
     decal.onBeforeCompile = (sh) => {
@@ -322,7 +325,7 @@ class Dc {   // decals: each a small grid that follows the wall's surface
     g.setAttribute("wuv", new THREE.Float32BufferAttribute(this.wuv, 2));
     g.setAttribute("wk", new THREE.Float32BufferAttribute(this.wk, 1));
     g.setIndex(this.ix);
-    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; return m;
+    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.renderOrder = 1; return m;
   }
 }
 const V = (x, y, z) => new THREE.Vector3(x, y, z), Y = V(0, 1, 0);

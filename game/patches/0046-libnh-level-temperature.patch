@@ -1,0 +1,29 @@
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index fca6d4d43..0d4292092 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1338,9 +1338,10 @@ sdnethack_glyph_obj(int glyph)
+ }
+ 
+ /* where the hero is, for a title card on arrival: dungeon number, level in that
+-   dungeon, depth, the turn, how many actions the hero has taken, and the
+-   dungeon's name. All of it is on the status line or in the #overview the
+-   hero already has, or is the player's own input. */
++   dungeon, depth, the turn, how many actions the hero has taken, the level's
++   temperature, and the dungeon's name. All of it is on the status line, in the
++   #overview the hero already has or in the messages on arrival, or is the
++   player's own input. */
+ extern long sdnethack_acts;   /* src/allmain.c */
+ EMSCRIPTEN_KEEPALIVE int sdnethack_where(int *buf);
+ EMSCRIPTEN_KEEPALIVE const char *sdnethack_dname(void);
+@@ -1355,6 +1356,10 @@ sdnethack_where(int *buf)
+     buf[2] = (int) depth(&u.uz);
+     buf[3] = (int) svm.moves;   /* the turn: stains dry by it (web/blood.js) */
+     buf[4] = (int) sdnethack_acts;   /* the hero's actions that took time (web/sound.js: the tap) */
++    /* the level's temperature (patch 0046): +1 hot, -1 cold, 0 temperate.  The
++       game says so on arrival ("It is hot here.  You smell smoke..."); the view
++       draws Gehennom's heat or frost by it (web/hell.js) */
++    buf[5] = (int) svl.level.flags.temperature;
+     return 1;
+ }
+ 

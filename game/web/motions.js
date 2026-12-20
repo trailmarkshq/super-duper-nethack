@@ -48,6 +48,10 @@ const M = {
   // the whip: drawn back high over the shoulder, the arm thrown forward and stopped dead so the loop runs on
   // down the lash (lash.js) and cracks at the foe; the arm finishes low
   whip:   { imp: .27, dur: .62, W: { ax: -3.0, az: -.35, wr: -.6, tw: .45, lean: -.12, fwd: -.08 }, S: { ax: -1.0, az: .12, wr: .3, tw: -.25, lean: .14, fwd: .14 } },
+  // a grappling hook cast (lash.js castAt): the arm held up a long while as the hook whirls, then thrown out at the spot
+  grapple: { imp: .62, dur: 1.0, ant: .84, W: { ax: -3.0, az: -.55, wr: -.5, tw: .45, lean: -.1, fwd: -.06 }, S: { ax: -1.45, az: .1, wr: .35, tw: -.3, lean: .16, fwd: .14 } },
+  // and a heave on its rope: reached out along it, then hauled back with the weight thrown onto the heels
+  tug:    { imp: .14, dur: .5, ant: .5, W: { ax: -1.5, lean: .12, fwd: .08 }, S: { ax: -.4, az: .25, tw: .35, lean: -.26, fwd: -.14, sq: -.05 }, ov: .1 },
   bash:   { imp: .13, dur: .36, W: { ax: -2.0, az: -.3, wr: -.2, tw: .2, lean: -.06 },            S: { ax: -.8, az: .3, wr: .85, tw: -.15, lean: .14, fwd: .26 } },
   // ---- the hero, empty-handed
   punch:  { imp: .09, dur: .3,  W: { ax: -.55, az: -.1, tw: .35, lean: -.04, fwd: -.04 },         S: { ax: -1.6, az: .05, tw: -.35, lean: .12, fwd: .3 } },
@@ -136,7 +140,7 @@ function weaponBody(skill) {
 
 /* the wardrobe has no engine: the motion from a weapon's name, through gear.js's weaponKind */
 const KIND_MOTION = {
-  horn: "thrust", pick: "chop", crossbow: "bash", bow: "bash", sling: "bash", whip: "whip", lance: "reach", trident: "reach",
+  horn: "thrust", pick: "chop", crossbow: "bash", bow: "bash", sling: "bash", whip: "whip", hose: "whip", grapnel: "flail", lance: "reach", trident: "reach",
   spear: "reach", polearm: "reach", staff: "staff", axe2: "chop", axe: "chop", flail: "flail", mstar: "smash", mace: "smash",
   hammer: "smash", club: "smash", dagger: "thrust", great: "great", curved: "slash", short: "thrust", long: "slash",
 };
@@ -304,8 +308,9 @@ export function accentBody(e) {
   for (const [o, ax] of was) if (!now.some((n) => n[0] === o && n[1] === ax)) nudge(o, ax, 0);
   e.accents = now.length ? now : null;
 }
-/* the whip's lash (lash.js) takes its shape from where the blow is: null unless motion m is a whip, u seconds in */
-export const whipAt = (m, u, fwd) => { if (m !== "whip") return null; const T = timing("whip"); return u >= 0 && u < T.dur ? { u, imp: T.imp, a: T.ant, fwd } : null; };
+/* the whip's lash (lash.js) takes its shape from where the blow is: null unless motion m is a whip (or a flail, for a
+   grappling hook's rope), u seconds in */
+export const whipAt = (m, u, fwd) => { if (m !== "whip" && m !== "flail") return null; const T = timing(m); return u >= 0 && u < T.dur ? { u, imp: T.imp, a: T.ant, fwd } : null; };
 export const impactOf = (m, o) => timing(m, o).imp;
 export const durOf = (m, o) => timing(m, o).dur;
 

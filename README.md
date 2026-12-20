@@ -25,8 +25,10 @@ npm install           # three.js and the fonts, pinned, copied into web/vendor/
 npm run build         # NetHack 5.0.0 + game/patches/ -> web/nethack.wasm
 npm run serve         # http://localhost:8080/
 npm run desktop       # the same game in the desktop shell
-npm run dist          # Windows, macOS and Linux zips in game/dist/
+npm run dist          # Windows, macOS and Linux apps in game/dist/ (on a Mac)
 ```
+
+Sending a build to Steam: `game/steam/README.md`.
 
 `game/nethack` is NetHack's own repository at the tag `NetHack-5.0.0_Released`; every change to it is a patch
 in `game/patches/`, applied by the build. `game/README.md` describes the window port and the renderer.

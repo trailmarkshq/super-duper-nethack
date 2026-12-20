@@ -8,6 +8,7 @@
 //
 // Models are by kind, not by item: a family of body armour, a type of helmet, a weapon family.
 
+import { mantle, followCloak } from "./cloak.js";
 import { Lash } from "./lash.js";
 import { dressRole, roleIdle } from "./roles.js";
 import { heroState, noStep } from "./states.js";
@@ -22,7 +23,7 @@ const WORN = /\((being worn|being donned|being doffed|embedded in your skin)/;
 const WIELD = /\((weapon in (right |left )?hands?|wielded\)|wielded in (right|left)|tethered to)/;
 
 function slotOf(t) {
-  if (/\bshield\b/.test(t)) return "shield";
+  if (/\b(round)?shield\b/.test(t)) return "shield";   // "dwarvish roundshield" is one word
   if (/\b(cloak|cape|cope|piece of cloth|pall|mantelet|robe|smock|apron|mummy wrapping)\b/.test(t)) return "cloak";
   if (/\b(helm|helmet|hat|cap|fedora|cornuthaum|dented pot|kabuto)\b/.test(t)) return "helm";
   if (/\b(gloves|gauntlets|yugake)\b/.test(t)) return "gloves";
@@ -39,16 +40,30 @@ const nameOf = (t) => t.replace(/^[a-z$#] - /, "").replace(/\s*\(.*$/, "").repla
 
 /* the weapon artifacts, by the name NetHack gives them ("long sword named Excalibur", or once known, "Excalibur").
    You can't give an ordinary weapon one of these names (it slips), so the name is enough. */
-const ARTI = /(^|named )(excalibur|stormbringer|mjollnir|cleaver|grimtooth|orcrist|sting|magicbane|frost brand|fire brand|dragonbane|demonbane|werebane|grayswandir|giantslayer|ogresmasher|trollsbane|vorpal blade|snickersnee|sunsword|the staff of aesculapius|staff of aesculapius|the longbow of diana|longbow of diana|the tsurugi of muramasa|tsurugi of muramasa)\b/;
+const ARTI = /(^|named )(excalibur|stormbringer|mjollnir|cleaver|grimtooth|orcrist|sting|magicbane|frost brand|fire brand|dragonbane|demonbane|werebane|grayswandir|giantslayer|ogresmasher|trollsbane|vorpal blade|snickersnee|sunsword|the staff of aesculapius|staff of aesculapius|the longbow of diana|longbow of diana|the tsurugi of muramasa|tsurugi of muramasa|the sceptre of might|sceptre of might)\b/;
+/* Fully identified, an artifact goes by its own name alone ("the blessed +0 Excalibur"), which says nothing of
+   what it is. Swap in the object it's made from (artilist.h) before reading the slot and the weapon family.
+   Not after "named " (the name is already beside the object) or "pole " (a voulge, unidentified, is a "pole cleaver"). */
+const ARTI_BASE = {
+  "excalibur": "long sword", "stormbringer": "runesword", "mjollnir": "war hammer", "cleaver": "battle-axe", "grimtooth": "orcish dagger",
+  "orcrist": "elven broadsword", "sting": "elven dagger", "magicbane": "athame", "frost brand": "long sword", "fire brand": "long sword",
+  "dragonbane": "broadsword", "demonbane": "silver mace", "werebane": "silver saber", "grayswandir": "silver saber", "giantslayer": "long sword",
+  "ogresmasher": "war hammer", "trollsbane": "morning star", "vorpal blade": "long sword", "snickersnee": "katana", "sunsword": "long sword",
+  "sceptre of might": "mace", "staff of aesculapius": "quarterstaff", "longbow of diana": "bow", "tsurugi of muramasa": "tsurugi",
+  "mitre of holiness": "helm of brilliance", "eyes of the overworld": "pair of lenses", "eye of the aethiopica": "amulet of esp",
+};
+const ARTI_NAME = new RegExp("(?<!named |pole )\\b(the )?(" + Object.keys(ARTI_BASE).join("|") + ")\\b");
+const unArtifact = (t) => t.replace(ARTI_NAME, (m, the, a) => ARTI_BASE[a]);
 
 /* the gear from perm_invent's lines (the inventory menu's items) */
 export function parseGear(items) {
   const g = {};
   for (const it of items || []) {
-    const raw = (it.text || "").toLowerCase(); if (!raw) continue;
+    const told = (it.text || "").toLowerCase(); if (!told) continue;
+    const raw = unArtifact(told);
     if (WORN.test(raw)) { const s = slotOf(raw); if (s && !g[s]) g[s] = nameOf(raw); }
     if (WIELD.test(raw)) {
-      const n = nameOf(raw), glow = /glowing/.test(raw), two = /weapon in hands/.test(raw), art = ARTI.test(n);
+      const n = nameOf(raw), glow = /glowing/.test(raw), two = /weapon in hands/.test(raw), art = ARTI.test(nameOf(told));
       if (/wielded in left/.test(raw) || g.wep) { if (!g.off) g.off = { n, glow, art }; } else g.wep = { n, glow, two, art };
     }
     if (/\(in quiver\)/.test(raw) && /\b(arrows?|bolts?|ya)\b/.test(raw)) g.quiver = true;
@@ -68,12 +83,12 @@ export const gearKey = (g, lamp) => JSON.stringify(g) + (lamp ? "L" : "");
 // ------------------------------------------------------------ families
 export function weaponKind(n) {
   const r = [
-    [/unicorn horn/, "horn"], [/pick-axe|mattock|broad pick/, "pick"], [/crossbow/, "crossbow"], [/\bbow\b|yumi/, "bow"],
+    [/unicorn horn/, "horn"], [/crossbow bolt/, "pebble"], [/rubber hose/, "hose"], [/grappling hook/, "grapnel"], [/pick-axe|mattock|broad pick/, "pick"], [/crossbow/, "crossbow"], [/\bbow\b|yumi/, "bow"],
     [/\bsling\b/, "sling"], [/whip/, "whip"], [/\blance\b/, "lance"], [/trident/, "trident"], [/spear|javelin/, "spear"],
-    [/naginata|polearm|poleaxe|halberd|glaive|bardiche|voulge|spetum|ranseur|partisan|guisarme|bec de corbin|lucern|fauchard|pole cleaver|pole-sickle|pruning hook|\bfork\b/, "polearm"],
+    [/naginata|polearm|poleaxe|halberd|glaive|bardiche|voulge|spetum|ranseur|partisan|guisarme|bec de corbin|lucern|fauchard|pole cleaver|pole[- ]sickle|pruning hook|\bfork\b/, "polearm"],
     [/quarterstaff|\bstaff\b|^bo$/, "staff"], [/battle-axe|double-headed axe/, "axe2"], [/\baxe\b/, "axe"], [/flail|nunchaku/, "flail"],
     [/morning star/, "mstar"], [/\bmace\b/, "mace"], [/hammer|mallet/, "hammer"], [/club|aklys/, "club"],
-    [/dagger|knife|stiletto|athame|scalpel|crysknife|shito/, "dagger"], [/two-handed sword|tsurugi|claymore/, "great"],
+    [/dagger|knife|stiletto|athame|scalpel|crysknife|shito|worm tooth/, "dagger"], [/two-handed sword|tsurugi|claymore/, "great"],
     [/scimitar|saber|sabre|katana|samurai sword|curved sword/, "curved"], [/short sword|wakizashi/, "short"],
     [/sword|ninja-to|broadsword/, "long"], [/boomerang/, "boomerang"], [/corpse/, "corpse"],
     [/arrows?\b|bolts?\b|\bya\b|darts?\b|shuriken|throwing star|rocks?\b|stones?\b|gems?\b|flint/, "pebble"],
@@ -265,7 +280,7 @@ function buildPeg(k, gear, lamp) {
   if (g.lenses) for (const sd of [-1, 1]) part(k.To(hr * .2, hr * .04, 4, 10), metal("#8a8f92"), sd * hr * .3, -hr * .02, hr * .9, hd);
 
   // ---- a cloak: an open cone over the shoulders, longer behind than in front
-  if (cloak && !robe && !/apron|smock|mummy/.test(cloak)) pegCloak(k, inner, cloak, cloakM, metal);
+  if (cloak && !robe && !/apron|smock|mummy/.test(cloak)) mantle(k, cloak, cloakM, metal);
 
   // ---- arms: short, from the shoulders, jointed at the elbow, mittened
   const shY = .56, shX = male ? .097 : female ? .078 : .085;   // a man's shoulders a little broader, a woman's a little narrower
@@ -277,10 +292,10 @@ function buildPeg(k, gear, lamp) {
      hangs with a soft crook. The hand stays exactly where it was (weapons, shields and the lamp hang off that
      point); only the path to it bends. Thick at the shoulder, thinner to the wrist, a cuff, a mitten with a thumb.
      A free hand's forearm (parts.fores) lags behind the swing as you walk (pegIdle). */
-  const arm = (sd, hand) => {
+  const arm = (sd, hand, bendTo) => {
     const am = grp(inner, sd * shX, shY, 0), Hn = [hand[0] - sd * shX, hand[1] - shY, hand[2]];
     const S = new THREE.Vector3(), Hv = new THREE.Vector3(...Hn), L = Hv.length(), dir = Hv.clone().normalize();
-    const bend = new THREE.Vector3(sd * .6, -1, -.9); bend.addScaledVector(dir, -bend.dot(dir)).normalize();   // (back as much as down: from above, a dropped elbow alone doesn't show)
+    const bend = bendTo ? new THREE.Vector3(...bendTo) : new THREE.Vector3(sd * .6, -1, -.9); bend.addScaledVector(dir, -bend.dot(dir)).normalize();   // (back as much as down: from above, a dropped elbow alone doesn't show)
     const E = S.clone().lerp(Hv, .42).addScaledVector(bend, L * .42);
     /* sleeves, not tubes: full at the shoulder, easing in at the elbow; cloth opens into a bell at the wrist with
        the hand coming out of it, armour and leather close round it at a cuff */
@@ -305,12 +320,36 @@ function buildPeg(k, gear, lamp) {
     am.userData.rx = 0; return { am, hand: Hn, fore };
   };
   const wep = g.wep, wk = wep ? weaponKind(wep.n) : null, two = !!(wep && wep.two), shield = g.shield, off = g.off;
-  const R = wep ? arm(-1, [-.21, .4, .14]) : arm(-1, [-.2, .33, .03]);
-  if (wep) { const w = buildWeapon(k, R.am, wk, wep, metal); w.position.set(...R.hand); w.scale.setScalar(1.45); parts.weapon = w; parts.lash = w.userData.lash || null; }
+  const TG = two && !shield && !off ? twoGrip(wk) : null;
+  const R = TG ? arm(-1, TG.hand) : wep ? arm(-1, [-.21, .4, .14]) : arm(-1, [-.2, .33, .03]);
+  if (wep) {
+    const w = buildWeapon(k, R.am, wk, wep, metal); w.position.set(...R.hand); w.scale.setScalar(1.45); parts.weapon = w; parts.lash = w.userData.lash || null;
+    if (TG) w.rotation.set(TG.rx, 0, TG.rz);
+    w.userData.rx0 = w.rotation.x; w.userData.rz0 = w.rotation.z;   // its rest, which the idle sway, the blows and the shoulder rest come back to
+  }
   let L, pivotAt;
   if (shield) { L = arm(1, [.21, .42, .13]); const sg = buildShield(k, L.am, shield, L.hand, metal); }
   else if (off) { L = arm(1, [.21, .4, .14]); const w = buildWeapon(k, L.am, weaponKind(off.n), off, metal); w.position.set(...L.hand); w.scale.setScalar(1.45); }
-  else if (two) L = arm(1, [-.06, .4, .2]);
+  else if (TG) {
+    /* the other hand on the grip too: the arm is built reaching to where the grip is at rest, then hung from a
+       shoulder of its own that turns it after the grip wherever the blow or the idle takes it (twoHands) */
+    const w = parts.weapon, at = new THREE.Vector3(0, TG.u0 * w.scale.y, 0).applyEuler(w.rotation).add(w.position).add(R.am.position);
+    L = arm(1, at.toArray(), TG.bend);
+    const S = grp(inner, ...L.am.position.toArray()); S.add(L.am); L.am.position.set(0, 0, 0);
+    const d = at.clone().sub(S.position), len = d.length(), d0 = d.clone().normalize();
+    /* let go (the blade up on the shoulder), the hand goes to the hip, the elbow out: the arm turned whole, so the
+       point it reaches is on the body's side where the hand just sinks into the cloth, as far down as the arm is long */
+    const E = L.fore.position.clone(), e0 = E.addScaledVector(d0, -E.dot(d0)).normalize();
+    let hip = null, hd = 1e9;
+    for (let y = .12; y <= .5; y += .005) {
+      const r = rAt(y) - .004, P = new THREE.Vector3(r * Math.cos(.32), y, r * Math.sin(.32)), dd = Math.abs(P.distanceTo(S.position) - len);
+      if (dd < hd) { hd = dd; hip = P; }
+    }
+    const d1 = hip.sub(S.position).normalize(), e1 = new THREE.Vector3(1, .15, -.4); e1.addScaledVector(d1, -e1.dot(d1)).normalize();
+    const frame = (dv, ev) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(dv, ev, new THREE.Vector3().crossVectors(dv, ev)));
+    parts.grip = { u: TG.u, u0: TG.u0, dir: d0, len, hipQ: frame(d1, e1).multiply(frame(d0, e0).invert()) };
+    L = { am: S };
+  }
   else if (lamp) { L = arm(1, [.25, .55, .12]); pivotAt = [.25, .53, .12]; }
   else L = arm(1, [.2, .33, .03]);
   parts.arms = [R.am, L.am]; parts.hangs = [!wep, !(shield || off || two || pivotAt)];
@@ -411,16 +450,6 @@ function pegSuit(k, body, s, metal) {
   } else shell(mat("#4a4238"), .2, .64, 1.04);
 }
 
-/* a cloak over the cone: open in front, hanging from the shoulders, stirring when you walk */
-function pegCloak(k, inner, c, m, metal) {
-  const { part, Co } = k;
-  const top = .63, ch = /opera/.test(c) ? .6 : .56, cg = k.parts.cape = k.grp(inner, 0, top, -.012);
-  const r0 = rAt(top) + .022, r1 = rAt(top - ch) + .05;
-  part(new THREE.CylinderGeometry(r0, r1, ch, 10, 2, true, PI * .3, PI * 1.4), m, 0, -ch / 2, 0, cg);
-  if (/opera/.test(c)) part(new THREE.CylinderGeometry(r0 * 1.7, r0 * 1.05, .1, 9, 1, true, PI * .65, PI * .7), m, 0, .02, -.01, cg);   // the high collar
-  if (/ornamental|cope/.test(c)) part(new THREE.TorusGeometry((r0 + r1) / 2, .009, 4, 12, PI * 1.4), metal("#9a8240"), 0, -ch * .5, 0, cg).rotation.set(PI / 2, 0, PI * .3 - PI / 2);
-  if (/tattered/.test(c)) for (let q = 0; q < 6; q++) { const a = PI * (.42 + q * .23); part(Co(.03, .08, 3), m, Math.sin(a) * r1, -ch - .025, Math.cos(a) * r1, cg).rotation.x = PI; }
-}
 
 /* the lamp, exactly as before: a cage and a bulb on a pivot the swing physics moves */
 function buildLamp(k, at) {
@@ -641,6 +670,42 @@ function flatGeo(sh, depth, side) {
   return geo;
 }
 
+/* a two-handed weapon ("weapon in hands"): where the right hand holds it (the figure's frame), how it sits, and the
+   stretch of it the left hand may take hold of (u: along the weapon's own +y, its hand at 0; u0 where it rests).
+   Blades, axes and picks come round to the front in a guard, the point up and out to the right, the left hand
+   under the right on the grip, held well out from the body; a haft (a polearm) stays upright, the left hand higher up it. */
+const ELBOW_OUT = [1, -.6, .5];   // the reaching arm's elbow out, down and a little forward: dropped back (the usual bend), it runs through the body
+function twoGrip(wk) {
+  if (wk === "staff") return null;   // the quarterstaff stays a walking staff, in the one hand (the user's call)
+  if (/polearm|spear|trident|lance/.test(wk || "")) return { hand: [-.13, .38, .2], rx: .5, rz: .06, u: [.06, .16], u0: .1, bend: ELBOW_OUT };
+  const u = wk === "great" ? [-.1, -.045] : /axe/.test(wk || "") ? [-.14, -.05] : /pick|hammer|mace|mstar|club/.test(wk || "") ? [-.11, -.045] : [-.08, -.04];
+  return { hand: [-.06, .42, .28], rx: .6, rz: .5, u, u0: u[0] + (u[1] - u[0]) * .35, bend: ELBOW_OUT };
+}
+/* every frame, after the blows and the idle have moved the weapon arm: the other arm turned (and let a hair longer
+   or shorter) to the point on the grip nearest its reach. */
+const _gv = new THREE.Vector3(), _gb = new THREE.Vector3(), _gq = new THREE.Quaternion(), _gh = new THREE.Quaternion();
+export function twoHands(e) {
+  const p = e.parts, G = p.grip, w = p.weapon; if (!G || !w || !p.arms) return;
+  const A = p.arms[0], S = p.arms[1];
+  let bd = 1e9, dist = G.len;
+  for (let i = 0; i <= 8; i++) {
+    const u = G.u[0] + (G.u[1] - G.u[0]) * i / 8;
+    _gv.set(0, u * w.scale.y, 0).applyQuaternion(w.quaternion).add(w.position).applyQuaternion(A.quaternion).add(A.position).sub(S.position);
+    const l = _gv.length(), d = Math.abs(l - G.len) + Math.abs(u - G.u0) * .3;
+    if (d < bd) { bd = d; dist = l; _gb.copy(_gv); }
+  }
+  /* it holds on while the grip is in its reach, give or take a few per cent (an arm let longer than that shows);
+     beyond, it lets go and goes to the hip, as with the blade up on the shoulder. The let-go eases, frame to frame. */
+  const reach = e.posed ? 1.18 : 1.04;   // (in a blow it may stretch: too quick to see, and the hands stay together)
+  const ratio = G.ratio = dist / G.len, want = ratio > reach || ratio < .8 ? 0 : 1;
+  G.hold = (G.hold ?? want) + (want - (G.hold ?? want)) * .18;
+  const hold = G.hold * G.hold * (3 - 2 * G.hold);
+  _gq.setFromUnitVectors(G.dir, _gb.normalize());
+  if (hold < .999) S.quaternion.copy(_gh.copy(G.hipQ).slerp(_gq, hold));
+  else S.quaternion.copy(_gq);
+  S.scale.setScalar(1 + (Math.min(e.posed ? 1.12 : 1.03, Math.max(.94, ratio)) - 1) * hold);
+}
+
 /* a weapon in a hand: +y runs from the grip to the point, tipped forward a little */
 function buildWeapon(k, am, kind, w, metal) {
   const { part, Sp, Cy, Co, B, mat } = k;
@@ -717,6 +782,29 @@ function buildWeapon(k, am, kind, w, metal) {
       const lash = new Lash(hide, { len: /bullwhip/.test(n) ? 1.0 : .8, anchor: new THREE.Vector3(0, .11, 0) });
       g.add(lash.mesh); g.userData.lash = lash; g.rotation.x = .3; break;
     }
+    case "hose": {   // a length of rubber hose: one end in the fist, the rest hanging, springy, its end on the floor (lash.js)
+      const rub = mat("#26262a", { roughness: .42 });
+      part(Cy(.008, .008, .1, 6), rub, 0, .025, 0, g);   // the end in the fist, sticking out above it
+      const lash = new Lash(rub, { kind: "hose", len: .52, n: 14, r0: .0115, r1: .0115, sides: 6, anchor: new THREE.Vector3(0, .075, 0) });
+      g.add(lash.mesh); g.userData.lash = lash; g.rotation.x = .3; break;
+    }
+    case "grapnel": {   // a grappling hook: an iron grapnel dangling on a short drop of rope from the fist, the rest coiled over it
+      const iron = metal("#5c5e60", { roughness: .42 }), rope = mat("#8a7a56", { roughness: .9 });
+      for (const [r, y, rz] of [[.028, .005, .2], [.025, -.004, -.15]]) { const h = part(k.To(r, .0042, 4, 12), rope, 0, y, .004, g); h.rotation.set(0, PI / 2, rz); }   // the hank
+      // the hook, built with its eye up +y and hung by it: a shank, a ring, a crown, and three flukes curling up to barbed points
+      const hook = new THREE.Group(); g.add(hook);
+      part(Cy(.0042, .0048, .066, 5), iron, 0, .033, 0, hook);
+      const eye = part(k.To(.0075, .0022, 4, 8), iron, 0, .072, 0, hook); eye.rotation.y = PI / 2;
+      part(Sp(.0075, 6, 4), iron, 0, 0, 0, hook);
+      for (let q = 0; q < 3; q++) {
+        const a = q * PI * 2 / 3, cx = Math.cos(a), cz = Math.sin(a);
+        const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, .002, 0), new THREE.Vector3(cx * .034, -.004, cz * .034), new THREE.Vector3(cx * .032, .03, cz * .032));
+        part(new THREE.TubeGeometry(curve, 6, .0034, 4), iron, 0, 0, 0, hook);
+        const pt = part(Co(.0042, .014, 4), iron, cx * .03, .036, cz * .03, hook); pt.rotation.set(-cz * .45, 0, cx * .45);   // its point, turned in a little
+      }
+      const lash = new Lash(rope, { kind: "rope", len: .15, n: 14, r0: .0068, r1: .0068, sides: 4, anchor: new THREE.Vector3(0, -.01, 0), end: hook, endOff: .072 });
+      g.add(lash.mesh); g.userData.lash = lash; g.rotation.x = .2; break;
+    }
     case "horn": { const h = part(Co(.022, .3, 6), mat("#d2ccbc", { roughness: .4 }), 0, .15, 0, g); h.rotation.y = 0; for (let q = 0; q < 4; q++) part(k.To(.022 - q * .005, .003, 3, 8), mat("#b9b2a0"), 0, .05 + q * .06, 0, g).rotation.x = PI / 2 + .3; break; }
     case "boomerang": part(B(.18, .02, .04), wood, .05, .05, 0, g).rotation.z = .6; part(B(.18, .02, .04), wood, -.04, .05, 0, g).rotation.z = -.6; break;
     case "pebble": part(Sp(.022, 5, 4), mat("#6d675e"), 0, .02, 0, g); break;
@@ -763,8 +851,9 @@ function pegIdle(e, t) {
   solveLegs(p);
   if (p.arms) p.arms.forEach((a, q) => { a.rotation.x = p.hangs[q] ? (q ? -.4 : .4) * sw : .05 * Math.sin(t * 1.3 + q); });
   if (p.fores) p.fores.forEach((f, q) => { if (p.hangs[q]) f.rotation.x = -.12 * m - Math.max(0, (q ? 1 : -1) * Math.cos(W)) * .35 * m; });   // a free forearm folds a little as it swings forward
-  if (p.cape) p.cape.rotation.x = .04 + .14 * m + .025 * Math.sin(t * 1.6);
-  if (p.weapon) p.weapon.rotation.z = .03 * Math.sin(t * 1.1);
+  if (p.cloth) followCloak(p.cloth, e.group.rotation.y, m, W, sdt);   // the cape trails and swings (cloak.js)
+  if (p.cape) p.cape.rotation.x = 0;
+  if (p.weapon) p.weapon.rotation.z = (p.weapon.userData.rz0 || 0) + .03 * Math.sin(t * 1.1);
   // standing, the head turns now and then to look about; walking, it faces the way it goes
   const look = Math.sin(t * .31 + ph) * Math.sin(t * .17 + ph * 2), hy = (1 - m) * .45 * Math.sign(look) * Math.min(1, Math.abs(look) * 2.2);
   if (p.head) { p.head.rotation.y += (hy - p.head.rotation.y) * .06; p.head.rotation.x = .04 * Math.sin(t * 2.1 + .6) - .06 * m; }

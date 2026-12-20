@@ -397,7 +397,7 @@ export function overlap(e, dt, on) {
   S.v += (-S.x * 160 - S.v * 9 + drive * 12) * dt; S.x += S.v * dt; S.x = clamp(S.x, -.9, .9);
   if (Math.abs(S.x) < 1e-4 && !on) return;
   if (p.hoodTip) p.hoodTip.rotation.x += S.x;
-  if (p.cape) p.cape.rotation.x -= S.x * .5;
+  if (p.cape) p.cape.rotation.x = Math.max(0, -S.x * .14);   // (the cloth cape, cloak.js: it trails on its own)
 }
 
 /* the food in the hand: a small lump in its colour, at the mitten's tip */
@@ -508,7 +508,7 @@ function splinters(w, x, z, ux, uz, n, boom) {
   }
 }
 /* water kicked up out of a pool */
-function splash(w, x, z, ux, uz) {
+export function splash(w, x, z, ux, uz) {
   const L = w.bitList; if (!L) return; const R = Math.random;
   for (let q = 0; q < 26; q++) { const a = Math.atan2(uz, ux) + (R() - .5) * 2.2, v = .6 + R() * 1.4; L.push({ x, y: .05, z, vx: Math.cos(a) * v, vy: 1 + R() * 1.8, vz: Math.sin(a) * v, g: 8, drag: .6, life: .5 + R() * .4, age: 0, c: [.75, .82, .9], add: true, sz: R() < .5 ? 1 : 2 }); }
 }

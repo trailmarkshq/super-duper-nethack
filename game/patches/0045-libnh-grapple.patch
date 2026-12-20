@@ -1,0 +1,139 @@
+diff --git a/include/extern.h b/include/extern.h
+index 75976e0d9..cc4d71b41 100644
+--- a/include/extern.h
++++ b/include/extern.h
+@@ -4067,6 +4067,14 @@ extern void free_nhuuid(void);
+ #define RH_KICK_SHATTER 6 /* the door shatters to pieces (no door) */
+ #define RH_KICK_BOOM 7    /* the door was booby-trapped */
+ #define RH_KICK_SPLASH 8  /* water or lava splashed */
++#define RH_EV_GRAPPLE 17  /* the hero casts a grappling hook at x,y (patch 0045); outcome last */
++#define RH_GRAP_NOTHING 0 /* "Nothing happens.": it lands and is pulled back */
++#define RH_GRAP_SNAG 1    /* "You snag an object from the floor!" */
++#define RH_GRAP_PULL 2    /* "You pull in the newt!": the monster (did) comes to the hero */
++#define RH_GRAP_HIT 3     /* it strikes the monster there (a thrown hit or miss follows) */
++#define RH_GRAP_YANK 4    /* "You are yanked toward the floor!" */
++#define RH_GRAP_SLICE 5   /* "The hook slices through the water." */
++#define RH_GRAP_SELF 6    /* "You hook yourself!" */
+ #define RH_WAND_ZAP 0     /* someone zaps: x,y is the square it's pointed at */
+ #define RH_WAND_TOOK 1    /* an immediate wand or spell visibly took on someone */
+ #define RH_FLY_BACK (-13) /* a tethered weapon on its way back (style of a step) */
+@@ -4105,6 +4113,8 @@ extern void sdnethack_shield(coordxy, coordxy, int);
+ extern void sdnethack_kick(coordxy, coordxy);
+ extern void sdnethack_kick_is(int);
+ extern void sdnethack_kick_blow(int, struct monst *, coordxy, coordxy);
++extern void sdnethack_grapple(coordxy, coordxy, int, struct monst *);
++#define SDNETHACK_GRAPPLE(x, y, o, m) sdnethack_grapple((x), (y), (o), (m))
+ #define SDNETHACK_KICK(x, y) sdnethack_kick((x), (y))
+ #define SDNETHACK_KICK_IS(o) sdnethack_kick_is(o)
+ #define SDNETHACK_KICK_BLOW(t, m, x, y) sdnethack_kick_blow((t), (m), (x), (y))
+@@ -4124,6 +4134,7 @@ extern unsigned sdnethack_travel_ends;
+ #define SDNETHACK_KICK(x, y) do { } while (0)
+ #define SDNETHACK_KICK_IS(o) do { } while (0)
+ #define SDNETHACK_KICK_BLOW(t, m, x, y) do { } while (0)
++#define SDNETHACK_GRAPPLE(x, y, o, m) do { } while (0)
+ #define SDNETHACK_SHIELD_KIND(k) ((void) 0)
+ #define SDNETHACK_SHIELD(x, y, k) do { } while (0)
+ #define SDNETHACK_MAGIC(m, t) do { } while (0)
+diff --git a/src/apply.c b/src/apply.c
+index 344630a08..ac3afa005 100644
+--- a/src/apply.c
++++ b/src/apply.c
+@@ -3732,6 +3732,7 @@ use_grapple(struct obj *obj)
+     int res = ECMD_OK, typ, tohit;
+     boolean save_confirm;
+     coord cc;
++    coordxy tx, ty; /* sdnethack 0045: the square aimed at */
+     struct monst *mtmp;
+     struct obj *otmp;
+ 
+@@ -3809,6 +3810,7 @@ use_grapple(struct obj *obj)
+        any engraving at the target location is unaffected */
+     if (tohit == 2 || !rn2(2))
+         u_wipe_engr(rnd(2));
++    tx = cc.x, ty = cc.y; /* sdnethack 0045: enexto() below moves cc */
+ 
+     /* What did you hit? */
+     switch (tohit) {
+@@ -3817,6 +3819,7 @@ use_grapple(struct obj *obj)
+         break;
+     case 1: /* Object */
+         if ((otmp = svl.level.objects[cc.x][cc.y]) != 0) {
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_SNAG, (struct monst *) 0);
+             You("snag an object from the %s!", surface(cc.x, cc.y));
+             (void) pickup_object(otmp, 1L, FALSE);
+             /* If pickup fails, leave it alone */
+@@ -3836,6 +3839,7 @@ use_grapple(struct obj *obj)
+             (void) attack_checks(mtmp, uwep);
+             flags.confirm = save_confirm;
+             check_caitiff(mtmp); /* despite fact there's no damage */
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_PULL, mtmp);
+             You("pull in %s!", mon_nam(mtmp));
+             mtmp->mundetected = 0;
+             rloc_to(mtmp, cc.x, cc.y);
+@@ -3846,15 +3850,18 @@ use_grapple(struct obj *obj)
+             (void) attack_checks(mtmp, uwep);
+             flags.confirm = save_confirm;
+             check_caitiff(mtmp);
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_HIT, mtmp);
+             (void) thitmonst(mtmp, uwep);
+             return ECMD_TIME;
+         }
+         FALLTHROUGH;
+     /*FALLTHRU*/
+     case 3: /* Surface */
+-        if (IS_AIR(levl[cc.x][cc.y].typ) || is_pool(cc.x, cc.y))
++        if (IS_AIR(levl[cc.x][cc.y].typ) || is_pool(cc.x, cc.y)) {
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_SLICE, (struct monst *) 0);
+             pline_The("hook slices through the %s.", surface(cc.x, cc.y));
+-        else {
++        } else {
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_YANK, (struct monst *) 0);
+             You("are yanked toward the %s!", surface(cc.x, cc.y));
+             hurtle(sgn(cc.x - u.ux), sgn(cc.y - u.uy), 1, FALSE);
+             spoteffects(TRUE);
+@@ -3862,6 +3869,7 @@ use_grapple(struct obj *obj)
+         return ECMD_TIME;
+     default: /* Yourself (oops!) */
+         if (P_SKILL(typ) <= P_BASIC) {
++            SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_SELF, (struct monst *) 0);
+             You("hook yourself!");
+             losehp(Maybe_Half_Phys(rn1(10, 10)), "a grappling hook",
+                    KILLED_BY);
+@@ -3869,6 +3877,7 @@ use_grapple(struct obj *obj)
+         }
+         break;
+     }
++    SDNETHACK_GRAPPLE(tx, ty, RH_GRAP_NOTHING, (struct monst *) 0);
+     pline1(nothing_happens);
+     return ECMD_TIME;
+ }
+diff --git a/sys/libnh/libnhmain.c b/sys/libnh/libnhmain.c
+index dd3e31be8..fca6d4d43 100644
+--- a/sys/libnh/libnhmain.c
++++ b/sys/libnh/libnhmain.c
+@@ -1105,6 +1105,25 @@ sdnethack_kick_blow(int type, struct monst *mon, coordxy x, coordxy y)
+     rh_ev[n][5] = y;
+ }
+ 
++/* A grappling hook cast (patch 0045): from the hero at the square x,y they
++   aimed at, with how it went (RH_GRAP_*) and, when a monster's pulled in or
++   struck, which one.  Recorded as NetHack says it, so a hit or a miss on the
++   monster comes after it, as a thrown one does.  Nothing here changes game
++   state. */
++void
++sdnethack_grapple(coordxy x, coordxy y, int outcome, struct monst *mtmp)
++{
++    int n = rh_ev_n;
++
++    sdnethack_event(RH_EV_GRAPPLE, &gy.youmonst, &gy.youmonst);
++    if (rh_ev_n == n)
++        return;
++    rh_ev[n][4] = x;
++    rh_ev[n][5] = y;
++    rh_ev[n][6] = mtmp ? rh_id(mtmp) : -2;
++    rh_ev[n][7] = outcome;
++}
++
+ /* A potion's bottle breaks (patch 0028): on someone's head, or on the floor
+    (mtmp is null).  Recorded just before NetHack says so, and only where it
+    does: the hero's own head, or a square the hero can see.  Nothing about

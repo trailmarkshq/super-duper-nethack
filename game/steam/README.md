@@ -1,0 +1,66 @@
+# Steam
+
+Super-duper NetHack on Steam is app 5716070. The desktop builds go out on Steam only (see the root README).
+No Steamworks SDK is linked: its licence doesn't sit with NetHack's copyleft. Steam Cloud works without it
+(Auto-Cloud).
+
+## Making a build and sending it
+
+```sh
+cd game
+npm run dist                                  # Windows, macOS and Linux apps in dist/build/ (+ a zip of each)
+STEAM_USER=<login> sh steam/upload.sh         # all three, one depot each; not set live
+```
+
+`npm run dist` needs a committed tree and a Mac (the Mac app is signed with `codesign`; its icon needs Xcode 26+).
+It rebuilds the engine first, checks NetHack's change notices (licence section 2a), trims the apps, flips
+Electron's fuses, and flattens the Mac app's frameworks: SteamPipe drops symlinks, and Electron's frameworks are
+made of them (Trailmarks crashed on launch with "Library missing: Electron Framework" until it fixed that).
+See `scripts/dist.mjs` and `scripts/mac-frameworks.mjs`.
+
+`upload.sh` refuses builds from uncommitted changes (`--dirty` sends one anyway, for testing on a closed branch),
+apps from different builds, and a Mac app with symlinks. Then set the build live for a branch in Steamworks:
+App Admin > SteamPipe > Builds. Try a new build on a private branch first.
+
+## Steamworks settings (App Admin)
+
+**Depots** (SteamPipe > Depots): one per system, ids as in `upload.sh`:
+
+| Depot   | Operating system | Holds                                  |
+| ------- | ---------------- | -------------------------------------- |
+| 5716071 | Windows, 64-bit  | `Super-duper NetHack-win32-x64/`       |
+| 5716072 | macOS            | `Super-duper NetHack-darwin-universal/`|
+| 5716073 | Linux + SteamOS  | `Super-duper NetHack-linux-x64/`       |
+
+All three must be in the package (Packages & DLC).
+
+**Launch options** (Installation > General):
+
+| OS      | Executable                  | Arguments      |
+| ------- | --------------------------- | -------------- |
+| Windows | `super-duper-nethack.exe`   |                |
+| macOS   | `Super-duper NetHack.app`   |                |
+| Linux   | `super-duper-nethack`       | `--no-sandbox` |
+
+Linux needs `--no-sandbox`: a Steam depot can't carry Chromium's setuid sandbox helper, and Steam's container
+(and Ubuntu 24.04 and later, outside it) blocks the user namespaces Chromium would use instead, so Electron
+won't start. It has to be on the command line (Chromium sets up its sandbox before the app's own code runs). The
+app is only ever its own files with the network shut, so the sandbox has little to keep out there.
+On Linux, pick Steam Linux Runtime 3.0 (sniper) for the app: it has the libraries Electron needs.
+
+**Steam Cloud** (Auto-Cloud): `save/` and `keep/` in the app's data folder: Windows
+`%AppData%/Super-duper NetHack`, macOS `~/Library/Application Support/Super-duper NetHack`, Linux
+`~/.config/Super-duper NetHack`.
+
+## What the apps do (electron/main.cjs)
+
+- The game is served from its own files on `app://game/`; every http/ws request is refused, so nothing is ever
+  fetched from the network. Links open in the player's browser.
+- Saves, bones and scores are real files in the data folder (Steam Cloud syncs them); closing the window, Steam's
+  Stop button, logging out or shutting down saves the game in progress first.
+- Only one copy runs at a time (two would write over each other's saves).
+- The page gets clipboard writes (photo mode's copy), full screen and storage; every other permission is refused.
+- Windows under Steam: the GPU runs in the app's own process, so Steam's overlay finds the frames.
+- macOS: Game Mode in full screen (`LSSupportsGameMode`).
+- Fuses off: running as plain Node, `NODE_OPTIONS`, `--inspect`, file:// pages' extra rights.
+- Not packed into an asar archive: the game's files stay readable beside the app, as its source is open anyway.

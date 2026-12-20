@@ -312,7 +312,8 @@ export function roleIdle(e, t, m) {
     if (kk > .001) {
       p.arms[0].rotation.x += (-.95 - p.arms[0].rotation.x) * kk; p.arms[0].rotation.z = -.25 * kk;
       if (p.arms[1]) p.arms[1].rotation.x += (.5 - p.arms[1].rotation.x) * kk;
-      p.weapon.rotation.x = .55 + (-.42 - .55) * kk; p.weapon.rotation.z = .03 * Math.sin(t * 1.1) + .1 * kk;   // up from the raised fist, back over the shoulder
+      const rx0 = p.weapon.userData.rx0 ?? .55, rz0 = p.weapon.userData.rz0 || 0;
+      p.weapon.rotation.x = rx0 + (-.42 - rx0) * kk; p.weapon.rotation.z = rz0 * (1 - kk) + .03 * Math.sin(t * 1.1) + .1 * kk;   // up from the raised fist, back over the shoulder
     }
   }
   // a lawful glint: now and then the eyes catch a star's flare

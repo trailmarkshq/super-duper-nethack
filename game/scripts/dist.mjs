@@ -94,6 +94,7 @@ for (const f of readdirSync(join(GAME, "web"))) {
   if (PAGES.has(f) || /\.(js|wasm)$/.test(f)) cpSync(join(GAME, "web", f), join(STAGE, "web", f));
 }
 cpSync(join(GAME, "web/vendor"), join(STAGE, "web/vendor"), { recursive: true });
+cpSync(join(GAME, "web/audio"), join(STAGE, "web/audio"), { recursive: true });   // the sounds (CC0; their credits inside)
 cpSync(join(GAME, "electron/main.cjs"), join(STAGE, "main.cjs"));
 cpSync(join(GAME, "electron/preload.cjs"), join(STAGE, "preload.cjs"));
 cpSync(join(GAME, "electron/icon.png"), join(STAGE, "icon.png"));

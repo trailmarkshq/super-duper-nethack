@@ -68,7 +68,7 @@ const SMP = {
   heardDoor: { pk: -22, busG: .94, gen: ["heard-door"] },
   heardReg: { pk: -22, busG: .94, gen: ["heard-register"] },
   // air and tap: the hero's attack, one sound for every blow they swing (the user's pick of the generated blows)
-  strike:   { pk: -22, busG: 1, file: "hit-flesh-4.mp3" },
+  strike:   { pk: -22, busG: 1, url: "./audio/strike.mp3" },   // Hit Impact Sword 3, CogFireStudios (CC0; the user's pick 2026-12-21)
 };
 const SILENT = [];   // a slot picked as "Silence": nothing plays, and nothing stands in for it
 export const STYLES = { hush: "Air and tap", film: "Cinematic", dry: "Close and dry", lofi: "Lo-fi", sparse: "Sparse" };
@@ -83,8 +83,12 @@ export const OFFERED = ["hush"];   // what Look → Sound and F8 offer (the olde
    reflections (echoNet), the first about 12 dB under the step. */
 const HUSH = { recDb: -4.5, airK: 0, echoG: .4 };   // echoG: the echo's first reflections peak about -40, 13 dB under the step (measured)
 const GLOOM_HP = 141;   // the highpass on the lightest floors (Dlvl 1–2): the gloom's rumble taken out
-const AIR_GEN = "./sounds/gen/room-1-loop.wav";   // the air: generated room-1, its drip cut, looped (15.3 s)
-const AIR_GEHENNOM = "./sounds/air/gehennom.wav";   // Gehennom's own: Grubzyy's dungeon loop, the far choir (the user's idea, 2026-12-10)
+/* The sounds the game ships, in web/audio/ (tracked, credited in audio/CREDITS.txt and licenses/THIRD-PARTY-NOTICES):
+   all CC0 recordings, none generated (the user, 2026-12-21: with so little sound, no AI-made sound). They replaced
+   the generated air (room-1, 15 s: its few events came round again and again) and the generated attack.
+   web/sounds/ is the local workshop (git-ignored): candidates and the older experiments, never shipped. */
+const AIR_MAIN = "./audio/air.mp3";   // the air: ShadowMaker - Crypt, TheMovieMacher (2.5 min, even, no events; picked 2026-12-21)
+const AIR_GEHENNOM = "./audio/gehennom.wav";   // Gehennom's own: Grubzyy's dungeon loop, the far choir (the user's idea, 2026-12-10)
 /* the weave: the air never plays as a loop. Stretches of 7-13 s from anywhere in the recording, each a hair off
    pitch, crossfaded over 3 s at equal power, so nothing in it comes back on a beat (the user found the 15 s loop
    repetitive in play). Gehennom's loop is music-like and plays whole. sdnethack.sound.weave = false: plain loop */
@@ -253,17 +257,28 @@ export class Sound {
     return Math.pow(10, (P.gloomDb + comp * k) / 20);
   }
   /* air and tap, a test on localhost (Look → Air): play another recording as the level's air, through the same
-     gloom, voice and level. url null = the generated air (room-1-loop). Kept in localStorage across reloads. */
+     gloom, voice and level. url null = the game's own air (AIR_MAIN). Kept in localStorage across reloads. */
   get airUrl() { try { return localStorage.getItem("sdnethack-air-test") || null; } catch (e) { return null; } }
   async setAir(url, keep = true) {
     if (keep) try { if (url) localStorage.setItem("sdnethack-air-test", url); else localStorage.removeItem("sdnethack-air-test"); } catch (e) { /* no storage */ }
     else this.airOverride = url;   // air.html: only this page
     if (!this.ctx) return false;
-    const A = await this.loadAir(url || AIR_GEN); if (!A) return false;
+    const A = await this.loadAir(url || AIR_MAIN); if (!A) return false;
     await this.ensureAir(); return true;
   }
+  /* the attack, the same kind of test (air.html, 2026-12-21: CC0 candidates for the generated clink): another
+     recording as the strike, cut and played as the strike is. url null = the game's own (SMP.strike.url) */
+  get strikeUrl() { try { return localStorage.getItem("sdnethack-strike-test") || null; } catch (e) { return null; } }
+  async setStrike(url, keep = true) {
+    if (keep) try { if (url) localStorage.setItem("sdnethack-strike-test", url); else localStorage.removeItem("sdnethack-strike-test"); } catch (e) { /* no storage */ }
+    if (!this.ctx || !this.smp) return false;
+    const C = this.strikeCache ||= new Map(), k = url || SMP.strike.url;
+    if (!C.has(k)) C.set(k, this.decode(k).then((A) => A || (C.delete(k), null)));
+    const A = await C.get(k); if (!A) return false;
+    const set = [A]; set.db = 0; this.smp.strike = set; this.genUsed.strike = url || SMP.strike.url; return true;
+  }
   /* the recording the air plays on ordinary levels: the test's choice, or ours */
-  airBase() { return this.airOverride !== undefined ? this.airOverride || AIR_GEN : this.airUrl || AIR_GEN; }
+  airBase() { return this.airOverride !== undefined ? this.airOverride || AIR_MAIN : this.airUrl || AIR_MAIN; }
   /* air and tap: the air this place should have (Gehennom its own, elsewhere airBase), crossfaded in if it isn't */
   async ensureAir() {
     const B = this.bed; if (!B || this.S !== "hush") return;
@@ -276,15 +291,16 @@ export class Sound {
     this.smp.room = [A]; this.roomSmp(A, want, weave);
   }
   /* one air, decoded and measured once (air.html loads them all up front) */
-  loadAir(url) { const k = url || AIR_GEN, C = this.airCache ||= new Map(); if (!C.has(k)) C.set(k, this.decode(k, true).then((A) => A || (C.delete(k), null))); return C.get(k); }
+  loadAir(url) { const k = url || AIR_MAIN, C = this.airCache ||= new Map(); if (!C.has(k)) C.set(k, this.decode(k, true).then((A) => A || (C.delete(k), null))); return C.get(k); }
   /* fetch and decode the recordings; each one measured (peak, loudness) and its leading silence skipped */
   async loadSmp() {
     this.smp = {}; this.rr = {};
     if (typeof fetch !== "function" || this.ctx.startRendering) return;   // offline renders (the test page's measurer) stay synthesised
-    const decode = (u) => this.decode(u, u === AIR_GEN || u === this.airUrl);
-    // the generated sounds and the picks made on sfx.html
+    const decode = (u) => this.decode(u, u === AIR_MAIN || u === this.airUrl);
+    // the generated sounds and the picks made on sfx.html (the older styles only; air and tap plays what it ships)
+    const hush = this.mode === "hush";
     let man = null, picks = {};
-    try { const r = await fetch(new URL("./sounds/gen/manifest.json", import.meta.url), { cache: "no-store" }); if (r.ok) man = await r.json(); } catch (e) { /* none */ }
+    if (!hush) try { const r = await fetch(new URL("./sounds/gen/manifest.json", import.meta.url), { cache: "no-store" }); if (r.ok) man = await r.json(); } catch (e) { /* none */ }
     try { picks = JSON.parse(localStorage.getItem("rehack-gen-picks") || "{}"); } catch (e) { /* none */ }
     const choose = (slots) => {
       for (const k of slots) {
@@ -295,11 +311,11 @@ export class Sound {
       const s = man.find((q) => q.k === slots[0]); return s?.c.length ? { files: s.c, db: 0 } : null;
     };
     this.genUsed = {};
-    const hush = this.mode === "hush";
-    for (const k of hush ? ["strike"] : Object.keys(SMP).filter((q) => !SMP[q].file)) (async () => {
-      const g = hush ? { files: [k === "room" ? "room-1-loop.wav" : SMP[k].file], db: 0 } : man && SMP[k].gen ? choose(SMP[k].gen) : null;   // air and tap: the edited room-1 (the user's pick, its drip cut)
+    // air and tap loads only the attack here (the air comes with the level: ensureAir)
+    for (const k of hush ? ["strike"] : Object.keys(SMP).filter((q) => !SMP[q].url)) (async () => {
+      const g = hush ? { files: [this.strikeUrl || SMP[k].url], db: 0 } : man && SMP[k].gen ? choose(SMP[k].gen) : null;
       if (g === "silence") { this.smp[k] = SILENT; this.genUsed[k] = "silence"; return; }
-      const urls = hush && k === "room" ? [this.airUrl || AIR_GEN] : g ? g.files.map((f) => `./sounds/gen/${f}`) : SMP[k].u ? [`./sounds/${k}.mp3`] : [];
+      const urls = hush ? g.files : g ? g.files.map((f) => `./sounds/gen/${f}`) : SMP[k].u ? [`./sounds/${k}.mp3`] : [];
       const set = (await Promise.all(urls.map(decode))).filter(Boolean); if (!set.length) return;
       set.db = g?.db || 0; this.smp[k] = set; this.genUsed[k] = g ? g.files : "recording";
       if (k === "room") this.roomSmp();

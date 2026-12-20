@@ -55,6 +55,7 @@ jobs:
           mkdir -p site/licenses
           cp game/web/index.html game/web/text.html game/web/*.js game/web/nethack.wasm site/
           cp -R game/web/vendor site/vendor
+          cp -R game/web/audio site/audio
           cp LICENSE site/licenses/LICENSE.txt
           cp game/licenses/*.txt site/licenses/
           cp game/web/vendor/LICENSE-* game/web/vendor/OFL-* site/licenses/

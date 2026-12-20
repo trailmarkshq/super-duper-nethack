@@ -1,0 +1,14 @@
+Sounds in Super-duper NetHack
+=============================
+
+All three are CC0 (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/),
+from freesound.org (its high-quality previews). No credit is required; it is given gladly.
+None of the game's sounds is AI-generated. The footsteps and other taps are synthesised in
+web/sound.js.
+
+air.mp3       the dungeon's air:         "ShadowMaker - Crypt" by TheMovieMacher
+              https://freesound.org/s/468235/
+strike.mp3    the hero's blows:          "Hit Impact Sword 3" by CogFireStudios
+              https://freesound.org/s/547042/
+gehennom.wav  the air of Gehennom:       "A_Dungeon_Ambience_Loop.wav" by Grubzyy
+              https://freesound.org/s/422720/  (decoded to WAV so it loops without a gap)

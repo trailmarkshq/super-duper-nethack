@@ -160,6 +160,15 @@ export class Sound {
   get full() { return this.on && this.mode !== "hush"; }   // the style frames' whole set: events, lamp, water, feet
   get S() { return this.mode === "off" ? "film" : this.mode; }   // the style in force
 
+  /* the audio device opened and the graph built ahead, behind the loading screen (main.js), held suspended so
+     nothing plays before a key: on the first key all that was about 200ms in one frame, the first step's hitch
+     (2026-12-21). The browser allows a context before a gesture, it just starts suspended; unlock resumes it */
+  prepare() {
+    if (this.mode === "off" || this.ctx) return;
+    const C = globalThis.AudioContext || globalThis.webkitAudioContext; if (!C) return;
+    this.build(new C({ latencyHint: "interactive" }));
+    if (this.ctx.state === "running") this.ctx.suspend();   // (a desktop window may start it running)
+  }
   /* the browser lets audio start only from a key or a click */
   unlock() {
     if (this.mode === "off") return;   // off costs nothing: no audio graph, no files loaded

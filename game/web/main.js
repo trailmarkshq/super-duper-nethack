@@ -449,7 +449,7 @@ const Module = {
       exit.addEventListener("click", () => { exit.disabled = true; DISK.quit(); });
     }
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);
-    warming.finally(() => { loading.hidden = true; });
+    warming.finally(() => { try { sound?.prepare(); } catch (e) { console.warn("sound", e); } loading.hidden = true; });   // (the audio opened behind the gears too: sound.js prepare)
     document.body.classList.add("ready");
   },
   print: (s) => console.log("[stdout]", s),

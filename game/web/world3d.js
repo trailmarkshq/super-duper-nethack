@@ -159,6 +159,10 @@ const FLOOR_PX = 48;
 /* a floor wanted at once (a level's first build, a chunk's first floor) is painted first at FLOOR_PX_FAST, as fast as
    the floor always was, and again at FLOOR_PX a slice a frame after (buildFloorChunk), swapped in when done */
 const FLOOR_PX_FAST = 32;
+/* a chunk's first floor while walking (a part of the map nothing was known of comes into view) is painted coarser
+   still, and the full floor follows a slice a frame: at FLOOR_PX_FAST that first floor was about 70ms in one frame,
+   a hitch on the step that showed it (2026-12-21, profiled: "the occasional little freeze on actions") */
+const FLOOR_PX_STEP = 16;
 const K = { STONE: 0, WALL: 1, ROOM: 2, CORR: 3, DOOR: 4, POOL: 5, LAVA: 6, FEAT: 7, TREE: 8, BARS: 9, ICE: 10, FOUNT: 11 };
 const TYP_K = new Uint8Array(128);
 for (let t = 1; t <= 12; t++) TYP_K[t] = K.WALL;
@@ -1185,7 +1189,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       return;
     }
     jobs.delete(c); this.dropFloor(c);
-    const it = this.paintFloor(c, key, FLOOR_PX_FAST); let r; while (!(r = it.next()).done);
+    const it = this.paintFloor(c, key, this.builtOnce ? FLOOR_PX_STEP : FLOOR_PX_FAST); let r; while (!(r = it.next()).done);
     this.installFloor(c, r.value, group);
     fine();
   }

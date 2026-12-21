@@ -60,7 +60,7 @@ On Linux, pick Steam Linux Runtime 3.0 (sniper) for the app: it has the librarie
   Stop button, logging out or shutting down saves the game in progress first.
 - Only one copy runs at a time (two would write over each other's saves).
 - The page gets clipboard writes (photo mode's copy), full screen and storage; every other permission is refused.
-- Windows: Steam's overlay is off by default. Drawing in the app's own process lets it find the frames, but that made play hitch now and then (2026-12-21), so it's only on with the launch option `--steam-overlay`, which a player can add in Steam (Properties > Launch Options).
+- Windows under Steam: the GPU runs in the app's own process, so Steam's overlay finds the frames.
 - macOS: Game Mode in full screen (`LSSupportsGameMode`).
 - Fuses off: running as plain Node, `NODE_OPTIONS`, `--inspect`, file:// pages' extra rights.
 - Not packed into an asar archive: the game's files stay readable beside the app, as its source is open anyway.

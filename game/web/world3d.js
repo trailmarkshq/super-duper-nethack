@@ -80,7 +80,7 @@ import { heroMotion, monMotion, forBody, impactOf, durOf, poseAt, poseHero, unpo
 
 import * as THREE from "./three.js";
 // the Look settings players see (index.html); the rest is tuning, shown on localhost only, and players get its defaults
-const LOOK_PLAYER = new Set(["v", "memo", "px", "grain", "mark", "fig", "film", "blood", "acts", "ss", "tilt", "lens", "run", "cineC", "nudge", "breathe", "float", "edge"]);
+const LOOK_PLAYER = new Set(["v", "memo", "px", "grain", "mark", "fig", "film", "blood", "acts", "ss", "tilt", "lens", "run", "cineC", "nudge", "breathe", "float", "jolt", "edge"]);
 // (the light loop's skip of lights that add nothing, and r128's light falloff: three.js)
 const N = W * H;
 const idx = (x, y) => y * W + x;
@@ -8162,6 +8162,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     this.lookY = (this.lookY || 0) + (wayY * .45 - (this.lookY || 0)) * Math.min(1, dt * (this.trans ? 12 : 4));
     const sw = look.steady !== false ? [Math.sin(t * .13) * sway, Math.cos(t * .11) * sway] : [0, 0];   // steady pixels: the camera's breath moves it, never turns it
     cam.lookAt(this.camLook.x + sw[0], .25 + this.lookY, this.camLook.z + sw[1]);
+    if (this.shake && (reduceMotion || this.look.jolt === false)) this.shake = null;   // Look > Camera "Screen jolts" off (Steam's Camera Comfort)
     if (this.shake && !reduceMotion) {   // the hurt jolt: whole pixels, along the push and a little across it, gone in half a second
       const S = this.shake, u = t - S.at;
       if (u >= .5) this.shake = null;
@@ -8624,7 +8625,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   /* ---------------- look controls (remembered per viewer) ---------------- */
   // (LOOK_PLAYER, at the top: the ones players see)
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 40, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 45, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: false, mark: "letter", fig: 1.1, v: 8 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
+    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 40, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 45, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: false, jolt: true, mark: "letter", fig: 1.1, v: 8 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -8677,6 +8678,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     bindCheck("cValue", "value", () => {});
     bindCheck("cExpo", "expo", () => {});
     bindCheck("cFloat", "float", () => {});
+    bindCheck("cJolt", "jolt", () => {});
     bindCheck("cGlint", "glint", () => {});
     bindCheck("cEntrance", "surface", () => {});   // (the way in above ground: parked, 2026-12-14)
     bindCheck("cBlood", "blood", (v) => { this.stainU.value.x = v ? 1 : 0; });

@@ -56,7 +56,9 @@ let world = null, view, warming = Promise.resolve();
 if (mode3d) {
   const { World3D } = await import("./world3d.js");
   const { View3D } = await import("./view3d.js");
+  performance.mark("start:world");
   world = new World3D(document.querySelector("#view"));
+  performance.mark("start:world built");
   if (!world.ok) document.querySelector("#nogl").hidden = false;
   view = new View3D(document.querySelector("#hud"), world);
   /* the shaders, compiled behind the title while the engine loads, not on arriving (world3d warmUp): the gears

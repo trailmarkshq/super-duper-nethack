@@ -3382,19 +3382,56 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.warmKeep || this.warming || /[?&]nowarm/.test(location.search)) return;
     this.warming = true;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // the gears are up first
-    const t0 = performance.now();
+    const t0 = performance.now(), mark = (m) => performance.mark("warm:" + m);
     try {
+      mark("start");
       warmBounce(this);
+      mark("bounce");
       const g = this.warmGroup();
+      mark("stand-ins");
       for (const s of this.standIn()) g.add(s);
-      g.position.set(0, -500, 0);   // out of every camera: compiled, never drawn
-      this.scene.add(g);
+      mark("room");
       const t1 = performance.now();
-      if (this.renderer.compileAsync) await this.renderer.compileAsync(this.scene, this.cam); else this.renderer.compile(this.scene, this.cam);
-      this.scene.remove(g);
-      this.renderer.compile(this.dustScene, this.cam);   // (the motes, and the daylight's on Dlvl 1's stair)
+      /* Compiled a few stand-ins at a time, with a breath for the loading screen now and then. The browser's GPU
+         process both compiles shaders and draws the page, so while it compiles nothing on screen moves, not even
+         the gears (they turn on the compositor, which needs it too). On a Mac all 111 programs take a second or
+         two; on a Windows PC Direct3D's compiler can take ten times that, and in one go the gears stood still
+         for most of it (the user's first play on PC, 2026-12-21: "it wasn't a great first play experience").
+         So: a batch, wait till it's compiled, and after every BREATH_EVERY ms of that, wait for the page to be
+         drawn again and let the gears turn for BREATH_MS. And the world isn't drawn meanwhile (tick): a draw
+         finishes each new shader on the spot. Measured on a slow GPU (SwiftShader, standing in for a weak PC):
+         ready in 14-17 s instead of 15-26, longest still picture 4-5 s instead of 6-16; on an M2 about 0.7 s
+         slower (3.8 s instead of 3.1). The world's own first frames, which compiled its full-screen passes and
+         froze the start for seconds, now come last, behind the gears. */
+      /* (a batch size that grew while batches went quickly was tried: the page ran ahead of a slow GPU, and the
+         freezes grew back) */
+      const BATCH = 4, BREATH_EVERY = 400, BREATH_MS = 120;
+      const parts = [...g.children], bin = new THREE.Group();
+      bin.position.set(0, -500, 0);   // out of every camera: compiled, never drawn
+      this.scene.add(bin);
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // (a frame that has really been drawn)
+      const compile = async (sc, cam) => { if (this.renderer.compileAsync) await this.renderer.compileAsync(sc, cam); else this.renderer.compile(sc, cam); };
+      // the full-screen passes (the picture's own look, ambient occlusion, the upscale) and the motes first
+      for (const [sc, cam] of [[this.postScene, this.postCam], [this.upScene, this.postCam], [this.aoScene, this.postCam], [this.dustScene, this.cam]]) if (sc) await compile(sc, cam);
+      mark("passes");
+      let since = performance.now(), breaths = 0;
+      let batches = 0;
+      for (let i = 0; i < parts.length;) {
+        const take = parts.slice(i, i + BATCH); i += take.length;
+        for (const o of take) bin.add(o);
+        await compile(this.scene, this.cam);
+        bin.clear();   // (compiled: the programs stay, held by the materials warmKeep keeps)
+        mark("batch " + ++batches);
+        if (performance.now() - since > BREATH_EVERY) { await frame(); await new Promise((r) => setTimeout(r, BREATH_MS)); breaths++; since = performance.now(); }
+      }
+      this.scene.remove(bin);
+      /* and the first real frames while the gears are still up: whatever only a draw compiles is done here, behind
+         the title, not on the first step */
+      this.warming = false;
+      await frame(); await new Promise((r) => setTimeout(r, BREATH_MS)); await frame();
+      mark("done");
       this.warmMs = performance.now() - t0;
-      console.log(`[world3d] warmed behind the title: ${this.renderer.info.programs.length} programs, ${(t1 - t0).toFixed(0)}ms building, ${(performance.now() - t1).toFixed(0)}ms compiling`);
+      console.log(`[world3d] warmed behind the title: ${this.renderer.info.programs.length} programs, ${(t1 - t0).toFixed(0)}ms building, ${(performance.now() - t1).toFixed(0)}ms compiling in ${batches} batches, ${breaths} breaths`);
     } catch (e) { console.warn("[world3d] warm-up:", e); }
     this.warming = false;
   }
@@ -8149,7 +8186,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
 
     P.group.visible = this.active && !(this.grave && this.grave.buried);
     this.lampFl = fl; this.lampReach = reach;
-    if (this.photo?.on) this.photo.draw(); else this.draw(ov, t);
+    /* not while the warm-up compiles (behind the title nothing of the world shows yet): a draw uses each new shader
+       at once, and three reads its log, which makes the browser finish that compile there and then, holding the
+       page and the GPU, and the loading screen's gears with them */
+    if (this.warming) {} else if (this.photo?.on) this.photo.draw(); else this.draw(ov, t);
   }
 
   /* Camera float (Look): a film camera is never quite dead still, even locked off: a heavy head on a tripod drifts

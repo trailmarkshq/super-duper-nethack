@@ -1,8 +1,10 @@
-// Build the desktop releases: Windows, macOS and Linux apps in game/dist/build/ (what game/steam/upload.sh
-// sends to Steam), and a zip of each in game/dist/.
+// Build the desktop releases: Windows and macOS apps in game/dist/build/ (what game/steam/upload.sh sends to
+// Steam), and a zip of each in game/dist/. Linux is built only when asked for: 1.0.0 ships without it (untested;
+// Linux and the Steam Deck run the Windows app through Proton), see steam/README.md.
 //
-//   npm run dist                 all three (needs a clean git tree: builds must match a commit)
+//   npm run dist                 Windows and macOS (needs a clean git tree: builds must match a commit)
 //   npm run dist -- mac win      some of them
+//   npm run dist -- linux        the Linux app (not uploaded)
 //   npm run dist -- --dirty      allow uncommitted changes (for testing; don't upload those)
 //   npm run dist -- --no-build   don't run scripts/build.sh first (the wasm on disk is used as it is)
 //
@@ -41,7 +43,8 @@ const dirty = args.includes("--dirty");
 const noBuild = args.includes("--no-build");
 const wanted = args.filter((a) => !a.startsWith("--"));
 const TARGETS = { win: ["win32", "x64"], mac: ["darwin", "universal"], linux: ["linux", "x64"] };
-const targets = wanted.length ? wanted : Object.keys(TARGETS);
+const SHIPPED = ["win", "mac"];
+const targets = wanted.length ? wanted : SHIPPED;
 for (const t of targets) if (!TARGETS[t]) throw new Error(`unknown target ${t} (win, mac, linux)`);
 
 const sh = (cmd, a, o = {}) => execFileSync(cmd, a, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", ...o });

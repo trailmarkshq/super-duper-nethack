@@ -9,8 +9,8 @@ By Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam.
 ## Play
 
 - **In the browser, free:** the GitHub Pages version (link once public).
-- **Desktop (Windows, macOS, Linux):** on Steam (link once the store page is up). To make a desktop build
-  yourself, see below.
+- **Desktop (Windows, macOS):** on Steam (link once the store page is up); Linux and the Steam Deck run the
+  Windows version through Proton. To make a desktop build yourself, see below.
 - A plain text mode is included (`text.html`), for browsers without WebGL.
 
 ## Build from source
@@ -25,7 +25,7 @@ npm install           # three.js and the fonts, pinned, copied into web/vendor/
 npm run build         # NetHack 5.0.0 + game/patches/ -> web/nethack.wasm
 npm run serve         # http://localhost:8080/
 npm run desktop       # the same game in the desktop shell
-npm run dist          # Windows, macOS and Linux apps in game/dist/ (on a Mac)
+npm run dist          # Windows and macOS apps in game/dist/ (on a Mac); add -- linux for Linux
 ```
 
 Sending a build to Steam: `game/steam/README.md`.

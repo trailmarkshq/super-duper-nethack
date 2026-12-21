@@ -8,8 +8,8 @@ No Steamworks SDK is linked: its licence doesn't sit with NetHack's copyleft. St
 
 ```sh
 cd game
-npm run dist                                  # Windows, macOS and Linux apps in dist/build/ (+ a zip of each)
-STEAM_USER=<login> sh steam/upload.sh         # all three, one depot each; not set live
+npm run dist                                  # Windows and macOS apps in dist/build/ (+ a zip of each)
+STEAM_USER=<login> sh steam/upload.sh         # both, one depot each; not set live
 ```
 
 `npm run dist` needs a committed tree and a Mac (the Mac app is signed with `codesign`; its icon needs Xcode 26+).
@@ -30,9 +30,15 @@ App Admin > SteamPipe > Builds. Try a new build on a private branch first.
 | ------- | ---------------- | -------------------------------------- |
 | 5716071 | Windows, 64-bit  | `Super-duper NetHack-win32-x64/`       |
 | 5716072 | macOS            | `Super-duper NetHack-darwin-universal/`|
-| 5716073 | Linux + SteamOS  | `Super-duper NetHack-linux-x64/`       |
+| 5716073 | Linux + SteamOS  | `Super-duper NetHack-linux-x64/` (not shipped in 1.0.0) |
 
-All three must be in the package (Packages & DLC).
+Windows and macOS must be in the packages (Packages & DLC).
+
+**Linux is left out of 1.0.0.** Its app was never tried on a Linux machine with Steam, so the Linux depot is out of
+the packages, Linux/SteamOS is unticked in the supported systems, and there is no Linux launch option. Linux
+players and the Steam Deck run the Windows app through Proton (the Deck does it by itself). To ship Linux later:
+test it (a Linux PC with Steam, e.g. Bazzite from a USB stick, on a private branch), `npm run dist -- win mac linux`,
+put the Linux depot back in `upload.sh` and the packages, tick Linux + SteamOS, and add the launch option below.
 
 **Launch options** (Installation > General):
 
@@ -40,7 +46,7 @@ All three must be in the package (Packages & DLC).
 | ------- | --------------------------- | -------------- |
 | Windows | `super-duper-nethack.exe`   |                |
 | macOS   | `Super-duper NetHack.app`   |                |
-| Linux   | `super-duper-nethack`       | `--no-sandbox` |
+| Linux   | `super-duper-nethack`       | `--no-sandbox` (when Linux ships) |
 
 Linux needs `--no-sandbox`: a Steam depot can't carry Chromium's setuid sandbox helper, and Steam's container
 (and Ubuntu 24.04 and later, outside it) blocks the user namespaces Chromium would use instead, so Electron

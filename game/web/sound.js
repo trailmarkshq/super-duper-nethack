@@ -68,7 +68,7 @@ const SMP = {
   heardDoor: { pk: -22, busG: .94, gen: ["heard-door"] },
   heardReg: { pk: -22, busG: .94, gen: ["heard-register"] },
   // air and tap: the hero's attack, one sound for every blow they swing (the user's pick of the generated blows)
-  strike:   { pk: -22, busG: 1, url: "./audio/strike.mp3" },   // Hit Impact Sword 3, CogFireStudios (CC0; the user's pick 2026-12-21)
+  strike:   { pk: -22, busG: 1, url: "./audio/strike.mp3" },   // hit-flesh-4: generated (ElevenLabs via fal.ai, 2026-12-02), the user's pick
 };
 const SILENT = [];   // a slot picked as "Silence": nothing plays, and nothing stands in for it
 export const STYLES = { hush: "Air and tap", film: "Cinematic", dry: "Close and dry", lofi: "Lo-fi", sparse: "Sparse" };
@@ -83,11 +83,12 @@ export const OFFERED = ["hush"];   // what Look → Sound and F8 offer (the olde
    reflections (echoNet), the first about 12 dB under the step. */
 const HUSH = { recDb: -4.5, airK: 0, echoG: .4 };   // echoG: the echo's first reflections peak about -40, 13 dB under the step (measured)
 const GLOOM_HP = 141;   // the highpass on the lightest floors (Dlvl 1–2): the gloom's rumble taken out
-/* The sounds the game ships, in web/audio/ (tracked, credited in audio/CREDITS.txt and licenses/THIRD-PARTY-NOTICES):
-   all CC0 recordings, none generated (the user, 2026-12-21: with so little sound, no AI-made sound). They replaced
-   the generated air (room-1, 15 s: its few events came round again and again) and the generated attack.
+/* The sounds the game ships, in web/audio/ (tracked, credited in audio/CREDITS.txt and licenses/THIRD-PARTY-NOTICES).
+   The air and the attack are AI-generated (ElevenLabs via fal.ai), which Steam's content survey discloses; Gehennom's
+   air is a CC0 recording. (2026-12-21: CC0 recordings replaced the two for a day, a crypt air and a sword hit, picked
+   by ear on air.html; after playing with them the user went back to these.)
    web/sounds/ is the local workshop (git-ignored): candidates and the older experiments, never shipped. */
-const AIR_MAIN = "./audio/air.mp3";   // the air: ShadowMaker - Crypt, TheMovieMacher (2.5 min, even, no events; picked 2026-12-21)
+const AIR_MAIN = "./audio/air.wav";   // the air: generated room-1, its drip cut, looped (15.3 s; woven in play)
 const AIR_GEHENNOM = "./audio/gehennom.wav";   // Gehennom's own: Grubzyy's dungeon loop, the far choir (the user's idea, 2026-12-10)
 /* the weave: the air never plays as a loop. Stretches of 7-13 s from anywhere in the recording, each a hair off
    pitch, crossfaded over 3 s at equal power, so nothing in it comes back on a beat (the user found the 15 s loop

@@ -37,10 +37,10 @@ Emscripten runtime (the JavaScript glue in web/nethack.js)
   Open Source License: LICENSE-Emscripten.txt
 
 Sounds (web/audio/; credits also in web/audio/CREDITS.txt)
-  All CC0 1.0 (public domain dedication), from freesound.org. None is AI-generated.
-  air.mp3       "ShadowMaker - Crypt" by TheMovieMacher      https://freesound.org/s/468235/
-  strike.mp3    "Hit Impact Sword 3" by CogFireStudios       https://freesound.org/s/547042/
-  gehennom.wav  "A_Dungeon_Ambience_Loop.wav" by Grubzyy     https://freesound.org/s/422720/
+  air.wav       AI-generated with ElevenLabs sound effects (via fal.ai), December 2026
+  strike.mp3    AI-generated with ElevenLabs sound effects (via fal.ai), December 2026
+  gehennom.wav  "A_Dungeon_Ambience_Loop.wav" by Grubzyy, CC0 1.0 (public domain
+                dedication), https://freesound.org/s/422720/
 
 Desktop builds only:
 

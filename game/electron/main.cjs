@@ -17,10 +17,13 @@ protocol.registerSchemesAsPrivileged([
 
 if (!app.requestSingleInstanceLock()) app.quit();   // two copies would write over each other's saves
 
-// Started by Steam on Windows: Steam's overlay (Shift+Tab, F12 screenshots) hooks the process that draws, and
-// Chromium draws in a separate GPU process through DirectComposition; draw in this process, without it, so the
-// overlay finds the frames. No Steamworks SDK involved. (macOS: Steam's overlay doesn't reach Electron apps.)
-if (process.platform === "win32" && (process.env.SteamGameId || process.env.SteamAppId)) {
+// Steam's overlay on Windows (Shift+Tab, F12 screenshots) hooks the process that draws, and Chromium draws in a
+// separate GPU process through DirectComposition. Drawing in this process, without it, lets the overlay find the
+// frames, but it puts every bit of GPU work (drawing, shader compiles, uploads) on the thread that also takes the
+// keys and schedules the frames: play hitched now and then on a Windows PC (the user, 2026-12-21: "the occasional
+// little freeze on actions", not in a browser). So only on request: Steam > Properties > Launch Options
+// "--steam-overlay". No Steamworks SDK involved. (macOS: Steam's overlay doesn't reach Electron apps.)
+if (process.platform === "win32" && process.argv.includes("--steam-overlay")) {
   app.commandLine.appendSwitch("in-process-gpu");
   app.commandLine.appendSwitch("disable-direct-composition");
 }

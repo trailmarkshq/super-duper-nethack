@@ -13,7 +13,9 @@ const attrCls = (a) => ({ [ATR.BOLD]: " bold", [ATR.DIM]: " dim", [ATR.ITALIC]: 
 const FADE = [0.26, 0.44, 0.68];
 /* the answers to a question, as buttons that type their key (the item questions get the side
    panel instead, see syncChoices) */
-const WORD = { y: "yes", n: "no", q: "quit", a: "all" };
+/* (q is NetHack's "stop asking", the same as Esc: "Sell it? [ynaq]" ends the selling, a [ynq] skips the rest;
+   it never quits the game, whose own question is only [yn]. It said "quit" until 2026-12-21: confusing in shops) */
+const WORD = { y: "yes", n: "no", q: "cancel", a: "all" };
 const kb = (code, k, label, cls) => `<button data-key="${code}"${cls ? ` class="${cls}"` : ""}><kbd>${esc(k)}</kbd>${label ? `<span>${esc(label)}</span>` : ""}</button>`;
 /* a letter's word: the stock ones, else the capitalised word in the question that starts with it
    ("Which ring-finger, Right or Left? [rl]"); the question's own first word doesn't count */

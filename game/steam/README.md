@@ -62,5 +62,6 @@ On Linux, pick Steam Linux Runtime 3.0 (sniper) for the app: it has the librarie
 - The page gets clipboard writes (photo mode's copy), full screen and storage; every other permission is refused.
 - Windows under Steam: the GPU runs in the app's own process, so Steam's overlay finds the frames.
 - macOS: Game Mode in full screen (`LSSupportsGameMode`).
+- Full screen or a window: the ? panel's button, F11 or Alt+Enter (and macOS's own menu and green button). Which one, and a window's size and place (maximised or not), are kept in `window.json` in the data folder; a place no longer on any screen opens centred instead. (Never `fullscreen: false` in the window's options: on macOS that disables full screen for the window.)
 - Fuses off: running as plain Node, `NODE_OPTIONS`, `--inspect`, file:// pages' extra rights.
 - Not packed into an asar archive: the game's files stay readable beside the app, as its source is open anyway.

@@ -12,5 +12,9 @@ contextBridge.exposeInMainWorld("sdnethackDisk", {
   store: (dir, files) => ipcRenderer.invoke("disk-store", dir, files),
   storeSync: (dir, files) => ipcRenderer.sendSync("disk-store-sync", dir, files),
   onFlush: (fn) => { flush = fn; },
-  quit: () => ipcRenderer.send("quit"),   // Look's Exit: closes the window (which saves first, as its close button does)
+  quit: () => ipcRenderer.send("quit"),
+  // the ? panel's Full screen / Window button (also F11 and Alt+Enter, main.cjs); onFullscreen hears either way
+  fullscreen: () => ipcRenderer.send("fullscreen-toggle"),
+  isFullscreen: () => ipcRenderer.sendSync("fullscreen-state"),
+  onFullscreen: (fn) => ipcRenderer.on("fullscreen", (e, on) => fn(on)),   // Look's Exit: closes the window (which saves first, as its close button does)
 });

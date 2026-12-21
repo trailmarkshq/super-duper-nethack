@@ -1,7 +1,7 @@
 // Super-duper NetHack, desktop build: the web game in an Electron window.
 // The page is served from the app's own files under app://game/ (nothing is fetched from the network), and
 // saves, bones and scores are real files in the app's data folder, where Steam Cloud can sync them.
-const { app, BrowserWindow, Menu, ipcMain, protocol, net, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, protocol, net, screen, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -76,6 +76,9 @@ ipcMain.on("disk-store-sync", (ev, name, files) => {
   try { store(name, files); ev.returnValue = true; } catch (e) { console.error("disk-store-sync", e); ev.returnValue = false; }
 });
 
+// the ? panel's Full screen / Window button, and what it says
+ipcMain.on("fullscreen-toggle", (ev) => { const w = BrowserWindow.fromWebContents(ev.sender); if (w) w.setFullScreen(!w.isFullScreen()); });
+ipcMain.on("fullscreen-state", (ev) => { ev.returnValue = !!BrowserWindow.fromWebContents(ev.sender)?.isFullScreen(); });
 // Look's Exit: the window closes the usual way (the page saves first), and with the last window the app goes
 ipcMain.on("quit", (ev) => BrowserWindow.fromWebContents(ev.sender)?.close());
 
@@ -86,9 +89,17 @@ const writePrefs = (p) => { try { fs.writeFileSync(PREFS(), JSON.stringify(p)); 
 
 function createWindow() {
   const prefs = readPrefs();
+  /* the window as it was left (its size and place, maximised or not), when that place is still on a screen (a
+     monitor may have gone); else 1600x900 in the middle */
+  const b = prefs.bounds, onScreen = b && screen.getAllDisplays().some((d) => { const a = d.workArea;
+    return b.x < a.x + a.width - 100 && b.x + b.width > a.x + 100 && b.y >= a.y - 10 && b.y < a.y + a.height - 100; });
   const win = new BrowserWindow({
-    width: 1600, height: 900, minWidth: 960, minHeight: 540,
-    fullscreen: !!prefs.fullscreen,
+    ...(onScreen ? { x: b.x, y: b.y, width: Math.max(960, b.width), height: Math.max(540, b.height) } : { width: 1600, height: 900 }),
+    minWidth: 960, minHeight: 540,
+    /* (only when it's to start full screen: on macOS an explicit fullscreen: false disables full screen for the
+       window, its green button and setFullScreen too, so a player who once chose a window could never go back) */
+    ...(prefs.fullscreen ? { fullscreen: true } : {}),
+    fullscreenable: true,
     backgroundColor: "#000000",
     title: "Super-duper NetHack",
     // Windows and macOS take the icon from the executable; Linux needs it on the window
@@ -104,7 +115,7 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => { if (prefs.maximized && !prefs.fullscreen) win.maximize(); win.show(); });
 
   // F11 and Alt+Enter toggle full screen; nothing else is taken from the game (NetHack uses the Ctrl keys)
   win.webContents.on("before-input-event", (e, input) => {
@@ -114,9 +125,16 @@ function createWindow() {
       win.setFullScreen(!win.isFullScreen());
     }
   });
-  const remember = () => writePrefs({ ...readPrefs(), fullscreen: win.isFullScreen() });
+  const remember = () => { writePrefs({ ...readPrefs(), fullscreen: win.isFullScreen() }); win.webContents.send("fullscreen", win.isFullScreen()); };
   win.on("enter-full-screen", remember);
   win.on("leave-full-screen", remember);
+  // a window's size and place, kept as it's left (not while full screen or maximised: those come back by themselves)
+  let boundsTO = null;
+  const keepBounds = () => { clearTimeout(boundsTO); boundsTO = setTimeout(() => {
+    if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return;
+    const p = { ...readPrefs(), maximized: win.isMaximized() }; if (!win.isMaximized()) p.bounds = win.getBounds(); writePrefs(p);
+  }, 400); };
+  for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, keepBounds);
 
   // the game never navigates away; outside links open in the player's browser
   const outside = (url) => { if (/^https?:/.test(url)) shell.openExternal(url); };

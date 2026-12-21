@@ -178,7 +178,8 @@ body.film.playing #here:not([hidden]){display:flex;gap:8px;align-items:baseline;
 .ctl .seg button[aria-pressed=true]{color:var(--bone);border-color:var(--ember);background:rgba(233,161,91,.12);box-shadow:inset 0 0 0 1px var(--ember)}
 #help button.exit{display:flex;justify-content:center;width:100%;margin-top:12px;font:inherit;font-size:11px;letter-spacing:.18em;text-transform:uppercase;background:transparent;cursor:pointer;padding:8px 12px;color:var(--bone-dim);border:1px solid var(--rule)}
 #help button.exit:hover{color:var(--ember);border-color:var(--ember)}
-#help button.exit[hidden],#help .exitnote[hidden],#help .credit [hidden]{display:none}
+#help button.exit[hidden],#help .exitnote[hidden],#help .credit [hidden],#help .desk[hidden]{display:none}
+#help #helpScreen + #helpExit{margin-top:6px}
 #help .exitnote{margin:6px 0 0;text-align:center}
 .ctl .tune{grid-column:1 / -1;margin-top:6px;padding-top:8px;border-top:1px dashed var(--rule)}
 .ctl .tune summary{cursor:pointer;list-style:none;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--bone-faint)}
@@ -513,8 +514,10 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
           <dt>F2</dt><dd>text map</dd>
           <dt>F8</dt><dd>sound on/off (fn+F8 on a Mac)</dd>
           <dt>F9</dt><dd>photo mode</dd>
+          <dt class="desk" hidden>F11</dt><dd class="desk" hidden>full screen or a window (fn+F11 on a Mac; or Alt+Enter)</dd>
         </dl>
         <p><a class="leave" href="text.html">Switch to plain text mode</a></p>
+        <button type="button" class="exit" id="helpScreen" hidden>Window</button>
         <button type="button" class="exit" id="helpExit" hidden>Exit game</button>
         <p class="exitnote" id="helpExitNote" hidden>Your game is saved first.</p>
         <p class="credit">Super-duper NetHack 1.0.0 by Trailmarks HQ<br>on NetHack 5.0.0 by the NetHack DevTeam<br>Free software under the NetHack General Public License,<br>with no warranty. Its license and complete source code

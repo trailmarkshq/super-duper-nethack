@@ -441,6 +441,14 @@ const Module = {
     const exit = document.querySelector("#helpExit");
     // the credit's line on the license and source: in the install folder (desktop) or on GitHub (the browser)
     if (DISK) for (const [sel, show] of [[".credit .src-desk", true], [".credit .src-web", false]]) { const el = document.querySelector(sel); if (el) el.hidden = !show; }
+    // the desktop's Full screen / Window button above it, saying what it does next, and the F11 line in the key list
+    const scr = document.querySelector("#helpScreen");
+    if (scr && DISK?.fullscreen) {
+      const say = (on) => { scr.textContent = on ? "Window" : "Full screen"; };
+      say(DISK.isFullscreen()); DISK.onFullscreen(say); scr.hidden = false;
+      scr.addEventListener("click", () => DISK.fullscreen());
+      for (const el of document.querySelectorAll("#help .desk")) el.hidden = false;
+    }
     if (exit && DISK?.quit) {
       const note = document.querySelector("#helpExitNote");   // (the game is what's saved, not the settings: they keep themselves)
       const label = () => { if (note) note.hidden = !(document.body.classList.contains("playing") && !port.ended && !WIZ); };

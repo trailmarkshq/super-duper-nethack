@@ -62,6 +62,12 @@ const LEAN_FLOOR = .86;   // the tension lean never takes the camera nearer than
 /* the scroll wheel goes a little nearer than that (2026-11-26, user: "just a bit further"); ZOOM_MIN still sets
    the floors the camera's own lean-ins are measured from */
 const ZOOM_IN = .7;
+/* the default view fits a number of squares to the window (frame's base), so a big monitor showed the same few
+   squares, much bigger: the simple bodies are made to be seen from further off, and what's fine on a laptop was
+   too close on a 1440p monitor (the user, 2026-12-21). Above VIEW_REF_H points tall, every distance the camera
+   keeps (the default view, a fight's close-in, the lean, the nearest you can scroll) grows with the window's
+   height, so a square stays about the size it is on a laptop. Not when recording (rec.html's framing) */
+const VIEW_REF_H = 960;
 const TOP_THING = .66, TOP_MON = .76, TOP_FIG = .8;   // the overview's letters: things' as big as the remembered ones, creatures' a little bigger since a figure stands on them, and the figures sized to match
 /* how long a monster takes from square to square, by its species' speed (MONS[6]; 12 is a man's): NetHack has no
    clock but the turn, so this isn't real time, only the character of it. A dog (18) takes two quick steps while you
@@ -782,11 +788,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     // the angle and the aim come round by themselves, quickly, from where they are
     this.camFrom = { t, tilt: this.camTilt, x: this.camLook.x, z: this.camLook.z, ov: this.overview || 0, d: null };
   }
+  viewK() { return this.rec ? 1 : Math.max(1, innerHeight / VIEW_REF_H); }   // (VIEW_REF_H)
   /* how far off the camera is at zoom z, when nothing pulls at it but the lean (frame's own sums) */
   ownDist(z, lean = 1) {
     const cam = this.cam, tanh = Math.tan(cam.fov * Math.PI / 360), asp = cam.aspect, ov = sm(Math.min(1, Math.max(0, (z - 1.5) / (this.zoomMax - 1.5))));
     const tilt = (this.look.tilt * (1 - ov) + 86 * ov) * Math.PI / 180, fit = Math.max((W + 1) / (asp * 2 * tanh), (H + 4) / (2 * tanh));
-    const n = Math.min(z, Math.max(z * lean, Math.min(z, LEAN_FLOOR), ZOOM_MIN * .72)) * Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
+    const n = Math.min(z, Math.max(z * lean, Math.min(z, LEAN_FLOOR), ZOOM_MIN * .72)) * Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh)) * this.viewK();
     return n + (fit * 1.02 - n) * ov;
   }
 
@@ -8081,7 +8088,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        straight down and drifts from the hero to the middle of the map, until all 80x21 fits */
     const tanh = Math.tan(cam.fov * Math.PI / 360), asp = cam.aspect, t0r = look.tilt * Math.PI / 180;
     const fitDist = Math.max((W + 1) / (asp * 2 * tanh), (H + 4) / (2 * tanh));
-    this.zoomMax = Math.max(2, fitDist / Math.max(10 * Math.sin(t0r) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh)));
+    this.zoomMax = Math.max(2, fitDist / (Math.max(10 * Math.sin(t0r) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh)) * this.viewK()));
     if (this.zoom > this.zoomMax) this.zoom = this.zoomMax;
     // a fight brings the camera down out of the overview too (see FIGHT_ZOOM below)
     const kc = this.kc;   // the killcam: a little lower, closer and to one side
@@ -8114,7 +8121,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        when it's over goes back out to the default view at most (fkH). Zoomed in closer than that, it leaves you there: a fight never pulls the
        camera back out. */
     const FIGHT_ZOOM = this.swal ? .8 - .2 * sm(this.haltK) : .8;   // (swallowed, there's less to see)
-    const base = Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh));
+    const base = Math.max(10 * Math.sin(tilt) / (2 * tanh), (asp < 1 ? 9 : 17) / (asp * 2 * tanh)) * this.viewK();   // (a big window sees further: VIEW_REF_H)
     // dying, the camera comes in slowly on the body
     this.finK = (this.finK || 0) + ((this.fin && !kc ? 1 : 0) - (this.finK || 0)) * Math.min(1, dt * (this.fin ? .9 : 3));
     /* the lean: a little closer when things are tense, never as close as a fight brings you (2026-12-02: at .28 it

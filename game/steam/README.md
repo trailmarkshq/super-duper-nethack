@@ -69,5 +69,6 @@ On Linux, pick Steam Linux Runtime 3.0 (sniper) for the app: it has the librarie
 - Windows under Steam: the GPU runs in the app's own process, so Steam's overlay finds the frames.
 - macOS: Game Mode in full screen (`LSSupportsGameMode`).
 - Full screen or a window: the ? panel's button, F11 or Alt+Enter (and macOS's own menu and green button). Which one, and a window's size and place (maximised or not), are kept in `window.json` in the data folder; a place no longer on any screen opens centred instead. (Never `fullscreen: false` in the window's options: on macOS that disables full screen for the window.)
+- `startup-log.txt` in the data folder, written afresh at each start: the main events, the GPU, the page's warm-up and engine timings and its long frames, and when the window stopped answering. Ask a player with a slow start for it.
 - Fuses off: running as plain Node, `NODE_OPTIONS`, `--inspect`, file:// pages' extra rights.
 - Not packed into an asar archive: the game's files stay readable beside the app, as its source is open anyway.

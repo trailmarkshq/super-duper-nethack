@@ -82,6 +82,28 @@ ipcMain.on("fullscreen-state", (ev) => { ev.returnValue = !!BrowserWindow.fromWe
 // Look's Exit: the window closes the usual way (the page saves first), and with the last window the app goes
 ipcMain.on("quit", (ev) => BrowserWindow.fromWebContents(ev.sender)?.close());
 
+// ---- start-up log ----------------------------------------------------------------------------------------
+/* startup-log.txt in the data folder, written afresh at each start: when the app's main events came, when the
+   window stopped and started answering, the GPU, and the page's own timings (main.js: the warm-up, the engine,
+   "Who are you?", every frame that took long). For a slow start on someone's PC (2026-12-21: 10-15 s of nothing
+   between the gears and "Who are you?" on the user's Windows PC, not on a Mac): they send this file. */
+const T0 = Date.now(), mainLog = [];
+let pageLog = "";
+const writeStartLog = () => {
+  if (!app.isReady()) return;
+  const head = `Super-duper NetHack ${app.getVersion()}, ${process.platform} ${process.arch}, Electron ${process.versions.electron}, started ${new Date(T0).toISOString()}`
+    + `\nswitches: ${["in-process-gpu", "disable-direct-composition", "force_high_performance_gpu"].filter((s) => app.commandLine.hasSwitch(s)).join(", ") || "none"}`;
+  try { fs.writeFileSync(path.join(DATA(), "startup-log.txt"), `${head}\n\n${mainLog.join("\n")}\n\n${pageLog}\n`); } catch { /* not important */ }
+};
+const slog = (s) => { mainLog.push(`${((Date.now() - T0) / 1000).toFixed(2)} s  ${s}`); writeStartLog(); };
+ipcMain.on("startup-log", (ev, text) => { pageLog = String(text).slice(0, 30000); writeStartLog(); });
+app.on("child-process-gone", (e, d) => slog(`child process gone: ${d.type} ${d.reason} ${d.exitCode}`));
+app.whenReady().then(() => {
+  slog("app ready");
+  try { const f = app.getGPUFeatureStatus(); slog(`gpu features: webgl2 ${f.webgl2}, compositing ${f.gpu_compositing}, rasterization ${f.rasterization}`); } catch { /* */ }
+  app.getGPUInfo("basic").then((i) => slog(`gpu: ${JSON.stringify((i.gpuDevice || []).map((d) => ({ active: d.active, vendor: d.vendorId, device: d.deviceId, driver: d.driverVersion })))}`)).catch(() => {});
+});
+
 // ---- window ----------------------------------------------------------------------------------------------
 const PREFS = () => path.join(DATA(), "window.json");
 const readPrefs = () => { try { return JSON.parse(fs.readFileSync(PREFS(), "utf8")); } catch { return { fullscreen: true }; } };
@@ -115,7 +137,11 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.once("ready-to-show", () => { if (prefs.maximized && !prefs.fullscreen) win.maximize(); win.show(); });
+  win.once("ready-to-show", () => { slog("ready to show"); if (prefs.maximized && !prefs.fullscreen) win.maximize(); win.show(); });
+  slog("window made");
+  win.webContents.once("did-finish-load", () => slog("page loaded"));
+  win.on("unresponsive", () => slog("window NOT ANSWERING"));
+  win.on("responsive", () => slog("window answering again"));
 
   // F11 and Alt+Enter toggle full screen; nothing else is taken from the game (NetHack uses the Ctrl keys)
   win.webContents.on("before-input-event", (e, input) => {

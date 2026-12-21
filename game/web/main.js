@@ -52,6 +52,28 @@ if (mode3d && new URLSearchParams(location.search).has("rec")) {
     clearTimeout(idleTimer); idleTimer = setTimeout(() => document.body.classList.add("idle"), 1500);
   });
 }
+/* the desktop's startup-log.txt (electron/main.cjs writes it): the start's milestones (performance marks: the
+   world, the warm-up, the engine, "Who are you?") and every frame that took more than 0.2 s, the first two minutes */
+const startGaps = [];
+if (globalThis.sdnethackDisk?.log) {
+  let last = performance.now();
+  const rec = (t) => { if (t - last > 200) startGaps.push([Math.round(last), Math.round(t - last)]); last = t; if (t < 120000) requestAnimationFrame(rec); };
+  requestAnimationFrame(rec);
+  setTimeout(() => startLog(0), 120000);
+}
+function startLog(delay) {
+  const log = globalThis.sdnethackDisk?.log;
+  if (!log) return;
+  setTimeout(() => {
+    const s = (ms) => (ms / 1000).toFixed(2).padStart(7) + " s";
+    const marks = performance.getEntriesByType("mark").filter((m) => !/^warm:batch /.test(m.name));
+    const batches = performance.getEntriesByType("mark").filter((m) => /^warm:batch /.test(m.name)).length;
+    const w = world?.renderer;
+    log([`page (from its start; ${innerWidth}x${innerHeight} at ${devicePixelRatio}x${w ? `, ${w.info.programs.length} programs` : ""}, warm-up ${world?.warmMs ? Math.round(world.warmMs) + " ms" : "-"}, ${batches} batches)`]
+      .concat(marks.map((m) => `${s(m.startTime)}  ${m.name}`))
+      .concat(["", "frames longer than 0.2 s (started at, lasted):"], startGaps.map(([t, d]) => `${s(t)}  ${s(d)}`)).join("\n"));
+  }, delay);
+}
 let world = null, view, warming = Promise.resolve();
 if (mode3d) {
   const { World3D } = await import("./world3d.js");
@@ -429,6 +451,7 @@ const Module = {
     addEventListener("pageshow", (e) => { if (e.persisted && hangup) location.reload(); });
   }],
   onRuntimeInitialized() {
+    performance.mark("engine:runtime");
     /* the desktop build's bones and scores go back now, not in preRun: the engine's own empty record, logfile
        and xlogfile are made between the two, and made over one already there they stop it from starting
        (the first death or quit would have been the last game). The browser's come later anyway, from IndexedDB. */
@@ -470,7 +493,14 @@ const Module = {
       exit.addEventListener("click", () => { exit.disabled = true; DISK.quit(); });
     }
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);
-    warming.finally(() => { try { sound?.prepare(); } catch (e) { console.warn("sound", e); } loading.hidden = true; });   // (the audio opened behind the gears too: sound.js prepare)
+    warming.finally(() => { try { sound?.prepare(); } catch (e) { console.warn("sound", e); } });   // (the audio opened behind the gears too: sound.js prepare)
+    performance.mark("engine:up");
+    /* the gears turn till "Who are you?" (or the saved games) is on screen, not just till the warm-up ends: on the
+       user's PC the engine's start took 10-15 s more after it, with nothing on screen (2026-12-21) */
+    const subs = document.querySelector("#subs");
+    const asked = () => { loading.hidden = true; performance.mark("engine:asked"); startLog(5000); };
+    if (!subs) asked();
+    else { const mo = new MutationObserver(() => { if (subs.querySelector("p.prompt, p.saves")) { mo.disconnect(); asked(); } }); mo.observe(subs, { childList: true, subtree: true }); }
     document.body.classList.add("ready");
   },
   print: (s) => console.log("[stdout]", s),

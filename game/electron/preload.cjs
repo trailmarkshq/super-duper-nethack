@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld("sdnethackDisk", {
   // the ? panel's Full screen / Window button (also F11 and Alt+Enter, main.cjs); onFullscreen hears either way
   fullscreen: () => ipcRenderer.send("fullscreen-toggle"),
   isFullscreen: () => ipcRenderer.sendSync("fullscreen-state"),
-  onFullscreen: (fn) => ipcRenderer.on("fullscreen", (e, on) => fn(on)),   // Look's Exit: closes the window (which saves first, as its close button does)
+  onFullscreen: (fn) => ipcRenderer.on("fullscreen", (e, on) => fn(on)),
+  log: (text) => ipcRenderer.send("startup-log", text),   // the page's half of startup-log.txt (main.cjs)   // Look's Exit: closes the window (which saves first, as its close button does)
 });

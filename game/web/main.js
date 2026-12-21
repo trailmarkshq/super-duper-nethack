@@ -381,10 +381,17 @@ function strToBin(s) { const b = new Uint8Array(s.length); for (let i = 0; i < s
    (^G makes a monster, ^W wishes, ^V level-teleports). The published page never has it. */
 const WIZ = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has("wiz");
 const KEEP = WIZ ? "/keep-wiz" : "/keep";   // wizard mode's dead and scores stay out of the real games
+let runtimeIsUp;
+const runtimeUp = new Promise((r) => { runtimeIsUp = r; });   // the engine's runtime is initialized (its own files unpacked)
 const Module = {
   arguments: WIZ ? ["-D"] : [],
   noExitRuntime: true,
   preRun: [(M) => {
+    /* NetHack starts once the warm-up is done: the engine loads alongside it, but its first question waits. Before,
+       on a slow PC you could answer "Who are you?" and pick a role while the gears still turned, and the game began
+       with nothing drawn (no draws while warming: world3d tick) for the 10-15 s the warm-up had left. */
+    M.addRunDependency("warm-up");
+    warming.finally(() => M.removeRunDependency("warm-up"));
     M.FS.writeFile(RCFILE, RC);
     M.ENV.NETHACKOPTIONS = RCFILE;   // a leading '/' makes NetHack read it as a config file
     // emscripten defaults USER to "web_user"; unset it so NetHack asks the name
@@ -401,8 +408,13 @@ const Module = {
         M.FS.syncfs(true, (err) => {
           if (err) { console.warn("loading saves failed; not writing any back this time", err); return resolve(); }
           savesLoaded = true; syncedAt = Date.now();
-          try { restoreKept(M); } catch (e) { console.warn("loading bones and scores failed", e); }
-          try { unstash(M, resolve); } catch (e) { console.warn("putting back the closing save failed", e); resolve(); }
+          /* the bones and scores go back once the engine is up (as the desktop's do: onRuntimeInitialized). Since
+             NetHack waits for the warm-up, IndexedDB can be back first, and the engine's own files, unpacked
+             after preRun, then met these and it wouldn't start (ErrnoError) */
+          runtimeUp.then(() => {
+            try { restoreKept(M); } catch (e) { console.warn("loading bones and scores failed", e); }
+            try { unstash(M, resolve); } catch (e) { console.warn("putting back the closing save failed", e); resolve(); }
+          });
         }));
     } catch (e) {
       console.warn("no persistent saves:", e);
@@ -421,6 +433,7 @@ const Module = {
        and xlogfile are made between the two, and made over one already there they stop it from starting
        (the first death or quit would have been the last game). The browser's come later anyway, from IndexedDB. */
     if (DISK) try { restoreKept(this); } catch (e) { console.warn("loading bones and scores failed", e); }
+    runtimeIsUp();   // (the browser's bones and scores, once IndexedDB is back: preRun)
     // the wizard check matches the OS account (emscripten's "web_user"), so let anyone be one
     if (WIZ) try { this.FS.writeFile("/sysconf", this.FS.readFile("/sysconf", { encoding: "utf8" }).replace(/^WIZARDS=.*$/m, "WIZARDS=*")); } catch (e) { console.warn("wizard mode:", e); }
     port.attach(this);

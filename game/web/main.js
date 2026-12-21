@@ -435,14 +435,17 @@ const Module = {
       hangupDone?.(true);
     };
     if (DISK) DISK.onFlush(() => hangUp(this).then(() => { copyKept(this); return diskStore(this); }));
-    /* the desktop build's Exit, at the foot of Look: it closes the window, which saves a game in progress the same
-       way as the close button does (wizard mode's games are never saved, so that one is just Exit) */
-    const exit = document.querySelector("#lookExit");
+    /* the desktop build's Exit, in the ? panel (it was at the foot of Look until 2026-12-21): it closes the window,
+       which saves a game in progress the same way as the close button does (wizard mode's games are never saved,
+       so that one is just Exit) */
+    const exit = document.querySelector("#helpExit");
+    // the credit's line on the license and source: in the install folder (desktop) or on GitHub (the browser)
+    if (DISK) for (const [sel, show] of [[".credit .src-desk", true], [".credit .src-web", false]]) { const el = document.querySelector(sel); if (el) el.hidden = !show; }
     if (exit && DISK?.quit) {
-      const note = document.querySelector("#lookExitNote");   // (the game is what's saved, not the settings: they keep themselves)
+      const note = document.querySelector("#helpExitNote");   // (the game is what's saved, not the settings: they keep themselves)
       const label = () => { if (note) note.hidden = !(document.body.classList.contains("playing") && !port.ended && !WIZ); };
       label(); exit.hidden = false;
-      document.querySelector("#look")?.addEventListener("toggle", label);
+      document.querySelector("#help")?.addEventListener("toggle", label);
       exit.addEventListener("click", () => { exit.disabled = true; DISK.quit(); });
     }
     this.ccall("shim_graphics_set_callback", null, ["string"], ["sdnethackShim"]);

@@ -176,11 +176,10 @@ body.film.playing #here:not([hidden]){display:flex;gap:8px;align-items:baseline;
 .ctl .seg button + button{border-left:0}
 .ctl .seg button:hover{color:var(--bone)}
 .ctl .seg button[aria-pressed=true]{color:var(--bone);border-color:var(--ember);background:rgba(233,161,91,.12);box-shadow:inset 0 0 0 1px var(--ember)}
-.ctl button.exit{grid-column:1 / -1;display:flex;align-items:baseline;font:inherit;font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;background:transparent;cursor:pointer;padding:9px 12px}
-.ctl button.exit{justify-content:center;margin-top:8px;color:var(--bone-dim);border:1px solid var(--rule)}
-.ctl button.exit:hover{color:var(--ember);border-color:var(--ember)}
-.ctl button.exit[hidden],.ctl .exitnote[hidden]{display:none}
-.ctl .exitnote{margin:-4px 0 0;text-align:center;max-width:none}
+#help button.exit{display:flex;justify-content:center;width:100%;margin-top:12px;font:inherit;font-size:11px;letter-spacing:.18em;text-transform:uppercase;background:transparent;cursor:pointer;padding:8px 12px;color:var(--bone-dim);border:1px solid var(--rule)}
+#help button.exit:hover{color:var(--ember);border-color:var(--ember)}
+#help button.exit[hidden],#help .exitnote[hidden],#help .credit [hidden]{display:none}
+#help .exitnote{margin:6px 0 0;text-align:center}
 .ctl .tune{grid-column:1 / -1;margin-top:6px;padding-top:8px;border-top:1px dashed var(--rule)}
 .ctl .tune summary{cursor:pointer;list-style:none;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--bone-faint)}
 .ctl .tune summary::-webkit-details-marker{display:none}
@@ -423,7 +422,7 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 <div id="hud" class="term">
   <div class="msg" aria-live="polite"></div>
   <div id="tag">
-    <div class="mark"><span class="fancy"><span class="super">Super-duper</span> <span class="big">NetHack</span></span> <span class="ver"><span>NetHack version 5.0.0</span> <span>Super-duper version 0.0.1 by Trailmarks HQ</span></span></div>
+    <div class="mark"><span class="fancy"><span class="super">Super-duper</span> <span class="big">NetHack</span></span> <span class="ver"><span>NetHack version 5.0.0</span> <span>Super-duper version 1.0.0 by Trailmarks HQ</span></span></div>
     <div class="loading"><span class="gears" aria-hidden="true"><i class="a"><svg viewBox="-9 -9 18 18"><circle r="7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-dasharray="1.7 1.965"/><circle r="5.60" fill="currentColor"/><circle r="1.8" fill="var(--void)"/></svg></i><i class="b"><svg viewBox="-6 -6 12 12"><circle r="4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-dasharray="1.5 1.64"/><circle r="2.90" fill="currentColor"/><circle r="1.1" fill="var(--void)"/></svg></i></span>Lighting the lamp&hellip;</div>
   </div>
   <aside class="invpanel" hidden aria-label="Inventory"></aside>
@@ -472,8 +471,6 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
         <label class="chk" for="cBreathe"><input id="cBreathe" type="checkbox"> The frame closes in when it's bad</label>
         <label class="chk" for="cFloat"><input id="cFloat" type="checkbox"> Camera float (a slow drift of a pixel or so)</label>
         <label class="chk" for="cEdge"><input id="cEdge" type="checkbox"> Stop at map edges</label>
-        <button type="button" class="exit" id="lookExit" hidden>Exit game</button>
-        <p class="exitnote" id="lookExitNote" hidden>Your game is saved first.</p>
         <!-- tuning: on localhost only (add ?player to see the menu as players do). Players get these at their defaults. -->
         <details class="tune">
           <summary>Tuning</summary>
@@ -518,7 +515,10 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
           <dt>F9</dt><dd>photo mode</dd>
         </dl>
         <p><a class="leave" href="text.html">Switch to plain text mode</a></p>
-        <p class="credit">Super-duper NetHack by Trailmarks HQ<br>on NetHack 5.0.0 by the NetHack DevTeam<br>under the NetHack General Public License</p>
+        <button type="button" class="exit" id="helpExit" hidden>Exit game</button>
+        <p class="exitnote" id="helpExitNote" hidden>Your game is saved first.</p>
+        <p class="credit">Super-duper NetHack 1.0.0 by Trailmarks HQ<br>on NetHack 5.0.0 by the NetHack DevTeam<br>Free software under the NetHack General Public License,<br>with no warranty. Its license and complete source code
+          <span class="src-desk" hidden><br>come with the game: the <i>licenses</i> and <i>source</i> folders<br>where it's installed (on Steam: Manage, Browse local files).</span><span class="src-web"><br>are at <a href="https://github.com/trailmarkshq/super-duper-nethack" target="_blank" rel="noopener">github.com/trailmarkshq/super-duper-nethack</a>.</span></p>
       </div>
     </details>
   </div>

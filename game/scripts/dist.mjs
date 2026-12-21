@@ -82,6 +82,9 @@ const commit = sh("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO }).trim()
 // the engine, built from NetHack 5.0.0 + patches/ as they are now (build.sh refuses a nethack/ that doesn't match)
 if (!noBuild) execFileSync("sh", [join(GAME, "scripts/build.sh")], { stdio: "inherit" });
 if (!existsSync(join(GAME, "web/nethack.wasm"))) throw new Error("web/nethack.wasm is missing: run scripts/build.sh first");
+// the version players see (the title's line and the ? panel's credit) is written in index.html: it must be this one
+{ const page = readFileSync(join(GAME, "web/index.html"), "utf8");
+  for (const s of [`Super-duper version ${VERSION} by`, `Super-duper NetHack ${VERSION} by`]) if (!page.includes(s)) throw new Error(`web/index.html doesn't say "${s}": update the version there (package.json is ${VERSION})`); }
 
 // ---- stage the app ---------------------------------------------------------------------------------------
 sh("node", [join(GAME, "scripts/vendor.mjs")]);

@@ -8137,7 +8137,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.fkUp && !this.fkOut && fk < .02 && !this.swal && !this.kc) { this.zoom = Math.min(this.zoom, 1); this.fkOut = true; this.fkUp = false; }
     if (cm) { if (cm.d === null) cm.d = cm.tilt - tilt; tilt += cm.d * cmK; }
     this.camTilt = tilt;
-    const flt = this.camFloat(t, dt, ov), sway = reduceMotion || this.floatK > .001 ? 0 : .08, hd = dist * Math.cos(tilt);   // (the old slow sway stands in when the float is off)
+    const flt = this.camFloat(t, dt, ov), sway = 0, hd = dist * Math.cos(tilt);   // (the old slow sway that stood in when the float was off: gone too, 2026-12-21; with the float off the camera holds still)
     cam.far = dist * 2 + 30; cam.updateProjectionMatrix();
     if (sv) this.camLook.set(sv.x + (this.camTarget.x - sv.x) * lv * .6, 0, sv.z + (this.camTarget.z - sv.z) * lv * .6);
     else if (look.edge) { const c2 = this.clampView(this.camTarget.x, this.camTarget.z, this.camYaw, tilt, dist, .5), ik = sm(this.inK = (this.inK || 0) + ((this.swal && !this.swal.out ? 1 : 0) - (this.inK || 0)) * Math.min(1, dt * 1.8));   // (swallowed, there's no map to keep in view)
@@ -8613,7 +8613,7 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
   /* ---------------- look controls (remembered per viewer) ---------------- */
   // (LOOK_PLAYER, at the top: the ones players see)
   initLook() {
-    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 40, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 45, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: true, mark: "letter", fig: 1.1, v: 7 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
+    const look = this.look = { bounce: 16, glass: true, px: 2, grain: .6, tilt: 40, yaw: 0, mem: true, memo: "built", mem3d: true, post: false, ao: true, relief: true, nudge: true, fog: true, fogDark: true, lens: 45, hal: .1, edge: true, ss: true, cineL: true, cineC: true, fixtures: true, fill: 1, reach: false, film: true, breathe: true, run: 10, flora: 0, acts: true, steady: true, value: true, glint: true, surface: false, blood: true, expo: true, float: false, mark: "letter", fig: 1.1, v: 8 };   // fig: every figure, hero and monsters, this much larger (2026-12-02 experiment: easier to see)
     try {
       const s = JSON.parse(localStorage.getItem("sdnethack-game-look") || "null");
       if (s && s.v === 1) { if (s.tilt === 60) delete s.tilt; if (s.lens === 42) delete s.lens; s.v = 2; }   // the old defaults move to the new, lower and longer ones
@@ -8631,7 +8631,9 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
       if (s && s.v === 5) { if (s.hal === 0) delete s.hal; s.v = 6; }
       // then tilt 40° and a 45mm lens (were 50° and 40mm; the user, 2026-12-21): kept only where someone had set their own
       if (s && s.v === 6) { if (s.tilt === 50) delete s.tilt; if (s.lens === 40) delete s.lens; s.v = 7; }
-      if (s && s.v === 7) Object.assign(look, s);
+      // then the camera float off (it didn't play out well on a PC monitor; the user, 2026-12-21)
+      if (s && s.v === 7) { if (s.float === true) delete s.float; s.v = 8; }
+      if (s && s.v === 8) Object.assign(look, s);
     } catch (e) { /* no storage */ }
     const save = () => { try { localStorage.setItem("sdnethack-game-look", JSON.stringify(look)); } catch (e) { /* no storage */ } };
     const bindRange = (id, key, fmt, apply) => {

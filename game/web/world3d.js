@@ -55,6 +55,7 @@ const KILLCAM = false;
 /* the closest you can scroll in: as close as a fight brings you (FIGHT_ZOOM in frame). Nearer, the simple bodies
    are seen too well (their facets, joins and flat tops show), and bigger pixels don't hide that */
 const ZOOM_MIN = .8;
+const PX_REF_H = 960;   // a window this tall or less keeps the Look's pixel size; a taller one gets bigger pixels (resize)
 /* camera float (camFloat): how far it drifts, in the picture's own pixels, across and up; and how much more when it's tense */
 const FLOAT_PX = [2.2, 1.4], FLOAT_TENSE = 1.3;   // (2026-12-10: up from [1.4, .9], to see it stronger)
 const METER_TO = .72, METER_MIN = -.9;   // metered light (meterTick): where the bright end of the picture should sit, and how far down it may go
@@ -8100,9 +8101,10 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     while (tier < 2 && ovS > T_[tier] + .025) tier++;
     while (tier > 0 && ovS < T_[tier - 1] - .025) tier--;
     this.pxTier = tier;
-    let pxEff = tier === 2 ? (innerWidth * this.frameH < 1.8e6 ? 1 : px2) : tier === 1 ? px2 : look.px;
+    const pxk = this.pxK || 1;   // (a big window's pixels are bigger: resize)
+    let pxEff = this.pxAt(tier === 2 ? (innerWidth * this.frameH / (pxk * pxk) < 1.8e6 ? 1 : px2) : tier === 1 ? px2 : look.px);
     if (this.rec && pxEff !== look.px && !this.recFits(pxEff)) pxEff = look.px;   // recording: only whole screen pixels
-    if (pxEff !== (this.pxEff || look.px) && this.rt && this.upMat) { this.pxEff = pxEff; this.resize(); }
+    if (pxEff !== (this.pxEff || this.pxAt(look.px)) && this.rt && this.upMat) { this.pxEff = pxEff; this.resize(); }
     let tilt = ((look.tilt - (nudge * 7 + fk * 4) * (1 - ov) - (kc ? 5 * (1 - .8 * kc.high) : 0)) * (1 - ov) + 86 * ov) * Math.PI / 180;
     { let dy = (kc ? kc.side * 12 : look.yaw * (1 - ov)) * Math.PI / 180 - this.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.camYaw += dy * Math.min(1, dt * 6); }
     this.glyphMat.uniforms.uYaw.value = this.camYaw;
@@ -8322,8 +8324,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
        was most of the frame. So it's marched once per pixel of the game's own size, into a small picture of its
        own, and the post pass looks it up there (smoothly: fog is soft). Close in it's marched where it's used */
     const pxNow = this.pxEff || this.look.px;
-    if (pm.uFog.value > .5 && pxNow < this.look.px && !this.fogFull) {
-      const k = pxNow / this.look.px, fw = Math.max(16, Math.ceil(this.rtW * k)), fh = Math.max(12, Math.ceil(this.rtH * k));
+    if (pm.uFog.value > .5 && pxNow < this.pxAt(this.look.px) && !this.fogFull) {
+      const k = pxNow / this.pxAt(this.look.px), fw = Math.max(16, Math.ceil(this.rtW * k)), fh = Math.max(12, Math.ceil(this.rtH * k));
       if (!this.fogLoRT) this.fogLoRT = new THREE.WebGLRenderTarget(fw, fh, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: renderer.extensions.has("EXT_color_buffer_float") ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false });
       else if (this.fogLoRT.width !== fw || this.fogLoRT.height !== fh) this.fogLoRT.setSize(fw, fh);
       pm.uFogPass.value = 1; pm.uRes.value.set(fw, fh);
@@ -8337,6 +8339,8 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.grabNow && this.stillCb) { this.grabNow = false; try { this.stillCb(renderer.domElement.toDataURL("image/jpeg", .9)); } catch (e) { console.warn("still", e); } }
   }
 
+  pxAt(px) { const v = px * (this.pxK || 1), r = Math.round(v); return Math.abs(v - r) < .15 ? r : v; }
+
   resize() {
     /* film framing: the picture is a 2.39:1 frame between real black bars, which carry the text.
        On tall screens the frame keeps at least 62% of the height rather than becoming a slit. */
@@ -8349,7 +8353,12 @@ float memK(){ return uMem3*(1.0-smoothstep(0.15,0.85,texture2D(tVis,vWPos.xz/uGr
     if (this.rec) bar = Math.round(bar / this.look.px) * this.look.px;
     this.bar = bar; document.documentElement.style.setProperty("--bar", bar + "px");
     document.body.classList.toggle("film", !!this.look.film);
-    let w = W0, h = H0 - 2 * bar, px = this.pxEff || this.look.px, fw = w, fh = h;
+    /* a big window's pixels are bigger: the picture keeps about as many rows as on a laptop (the look is in its
+       coarse pixels, and on a 1440p monitor at a fixed size it had nearly three times as many; the user was
+       lukewarm playing on one, 2026-12-21). Up to PX_REF_H tall nothing changes (the user's MacBook Air); above, the pixel size
+       grows with the window's height (pxAt: snapped to a whole screen pixel when it's close). Not when recording */
+    this.pxK = this.rec ? 1 : Math.max(1, H0 / PX_REF_H);
+    let w = W0, h = H0 - 2 * bar, px = this.pxEff || this.pxAt(this.look.px), fw = w, fh = h;
     this.frameH = h;
     const ph = this.photo?.on && !this.photo.playing ? this.photo : null;
     if (this.photo?.playing) px = this.photo.s.px;   // a setup played in: the game's frame, the photograph's pixels

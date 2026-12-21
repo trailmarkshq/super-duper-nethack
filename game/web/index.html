@@ -538,8 +538,15 @@ body.photo #hud,body.photo #subs,body.photo .bar,body.photo #pack,body.photo #he
 <script type="module" src="main.js"></script>
 <script>
   // the title stays until you start: the first key or click takes it away. On pointerup, not pointerdown:
-  // taking it away slides the name prompt up, and a press on a saved name would lose its click as it moves
-  for (const ev of ["keydown", "pointerup"]) addEventListener(ev, () => document.body.classList.add("untitled"), { once: true, capture: true });
+  // taking it away slides the name prompt up, and a press on a saved name would lose its click as it moves.
+  // Not while the gears turn (the loading line, main.js): a click then took the title and the gears away, and
+  // nothing came till "Who are you?" did (on a slow PC, 10-15 s of an empty screen)
+  const untitle = () => {
+    if (document.querySelector(".loading")?.hidden === false) return;
+    document.body.classList.add("untitled");
+    for (const ev of ["keydown", "pointerup"]) removeEventListener(ev, untitle, { capture: true });
+  };
+  for (const ev of ["keydown", "pointerup"]) addEventListener(ev, untitle, { capture: true });
   // Look and ? give the keyboard straight back, or the next key you play draws a focus ring on them
   for (const el of document.querySelectorAll("#look > summary, #help > summary, #look .tune > summary")) el.addEventListener("click", () => el.blur());
   // Look's two big choices are rows of buttons over the selects the game listens to (world3d, main.js):

@@ -204,6 +204,7 @@ window.addEventListener("keyup", (e) => held.delete(e.key));
 window.addEventListener("blur", () => held.clear());
 
 window.addEventListener("keydown", (e) => {
+  if (!loading.hidden) return;   // the gears are turning: NetHack isn't asking yet, and a stray key shouldn't land in "Who are you?"
   if (e.key === "F2" && mode3d) { e.preventDefault(); view.toggleDebug(); return; }
   // a performance readout (perfhud.js); Shift+F3: the torches' shadows off and on
   if (e.key === "F3" && world) { e.preventDefault(); import("./perfhud.js").then((m) => e.shiftKey ? m.toggleFixShadows(world) : m.togglePerfHud(world)); return; }

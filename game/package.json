@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "description": "NetHack 5.0.0 in lamplit 3D",
+  "author": "Trailmarks HQ <support@trailmarkshq.com> (https://trailmarkshq.com)",
+  "homepage": "https://store.steampowered.com/app/5716070/",
+  "repository": { "type": "git", "url": "git+https://github.com/trailmarkshq/super-duper-nethack.git", "directory": "game" },
+  "bugs": "https://github.com/trailmarkshq/super-duper-nethack/issues",
   "license": "SEE LICENSE IN ../LICENSE",
   "scripts": {
     "postinstall": "node scripts/vendor.mjs",

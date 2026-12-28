@@ -5,12 +5,16 @@ Super-duper NetHack is NetHack 5.0.0 by the NetHack DevTeam, with a 3D window po
 engine changes by Trailmarks HQ (November-December 2026). Every change to NetHack's own source is
 listed, as a patch, in game/patches/ in the source.
 
+Developer and publisher: Trailmarks HQ, https://trailmarkshq.com
+On Steam:                https://store.steampowered.com/app/5716070/
+Source:                  https://github.com/trailmarkshq/super-duper-nethack
+
 The whole game is distributed under the NetHack General Public License (NGPL), in
 LICENSE.txt in this folder. NetHack: Copyright (c) Stichting Mathematisch Centrum,
 Amsterdam, 1985. NetHack may be freely redistributed. See license for details.
 
-The complete source of this build is in source/ next to this folder (and at the
-project's public repository). Under the NGPL you may copy, change and share it.
+The complete source of a desktop build is in source/ next to this folder; the browser
+version's is at the address above. Under the NGPL you may copy, change and share it.
 THERE IS NO WARRANTY; see section 6 of the license.
 
 

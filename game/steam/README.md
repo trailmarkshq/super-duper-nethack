@@ -1,6 +1,7 @@
 # Steam
 
-Super-duper NetHack on Steam is app 5716070. The desktop builds go out on Steam only (see the root README).
+[Super-duper NetHack on Steam](https://store.steampowered.com/app/5716070/) is app 5716070, developed and published by
+[Trailmarks HQ](https://trailmarkshq.com). The desktop builds go out on Steam only (see the root README).
 No Steamworks SDK is linked: its licence doesn't sit with NetHack's copyleft. Steam Cloud works without it
 (Auto-Cloud).
 

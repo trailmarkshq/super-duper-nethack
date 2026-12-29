@@ -53,7 +53,7 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir -p site/licenses
-          cp game/web/index.html game/web/text.html game/web/*.js game/web/nethack.wasm site/
+          cp game/web/index.html game/web/text.html game/web/*.js game/web/*.png game/web/nethack.wasm site/
           cp -R game/web/vendor site/vendor
           cp -R game/web/audio site/audio
           cp LICENSE site/licenses/LICENSE.txt

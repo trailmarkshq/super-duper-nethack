@@ -62,6 +62,8 @@
   .c5{color:var(--c5)} .c6{color:var(--c6)} .c7{color:var(--c7)} .c9{color:var(--c9)} .c10{color:var(--c10)}
   .c11{color:var(--c11)} .c12{color:var(--c12)} .c13{color:var(--c13)} .c14{color:var(--c14)} .c15{color:var(--c15)}
   footer { margin-top: 12px; color: var(--dim); font-size: 12px; }
+  footer a { color: inherit; }
+  footer [hidden] { display: none; }
 </style>
 </head>
 <body data-view="text">
@@ -78,7 +80,7 @@
   </div>
   <div class="history"></div>
   <pre class="errors" hidden></pre>
-  <footer>Keys as in tty NetHack with number_pad on: digits or arrows move (two arrows at once for diagonals), Shift+arrow runs, letters are commands (k kick, l loot), Ctrl/Option for ^ and M- commands. <code>?</code> for help.<br>Super-duper NetHack by Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam, under the NetHack General Public License.</footer>
+  <footer>Keys as in tty NetHack with number_pad on: digits or arrows move (two arrows at once for diagonals), Shift+arrow runs, letters are commands (k kick, l loot), Ctrl/Option for ^ and M- commands. <code>?</code> for help.<br>Super-duper NetHack by Trailmarks HQ, on NetHack 5.0.0 by the NetHack DevTeam, under the NetHack General Public License.<span class="credit"><span class="src-web"><br>For Windows and Mac: <a href="https://store.steampowered.com/app/5716070/" target="_blank" rel="noopener">Super-duper NetHack on Steam</a>. More from Trailmarks HQ: <a href="https://trailmarkshq.com" target="_blank" rel="noopener">trailmarkshq.com</a>. Source: <a href="https://github.com/trailmarkshq/super-duper-nethack" target="_blank" rel="noopener">GitHub</a>.</span></span></footer>
   <script type="module" src="main.js"></script>
 </body>
 </html>
